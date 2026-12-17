@@ -1,0 +1,3 @@
+[
+  {"id":"service","ip":"portal.example.test/192.0.2.10","port":"443","severity":"INFO","finding":"HTTP"},
+  {"id":"SSLv2","ip":"portal

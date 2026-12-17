@@ -70,7 +70,7 @@ class Finding(SQLModel, table=True):
     module: str
     target: str
     title: str
-    severity: str = "info"   # high, medium, low, info, unrated
+    severity: str = "info"   # critical, high, medium, low, info, unrated
     detail: str = ""
     raw_file: str = ""       # file in the job folder this finding came from
     triage: str = "new"      # new, confirmed, false_positive, needs_manual

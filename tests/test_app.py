@@ -96,7 +96,14 @@ def test_full_flow_nmap_feeds_web_modules(client):
     findings = json.loads(client.get(f"/jobs/{res['job_id']}/files/findings.json").text)
     assert findings["parse_status"] == "ok" and len(findings["findings"]) == 3
 
-    for module_id in ("whatweb", "nikto"):
+    # testssl.sh is only offered HTTPS targets
+    page = client.get(f"/engagements/{eid}").text
+    testssl_panel = page.split('data-module="testssl"', 1)[1].split('class="card panel"', 1)[0]
+    assert "https://portal.example.test:8443" in testssl_panel and "http://portal.example.test" not in testssl_panel
+    bad = client.post(f"/engagements/{eid}/modules/testssl/run", data={"target": "http://portal.example.test"})
+    assert bad.status_code == 400
+
+    for module_id in ("whatweb", "nikto", "testssl"):
         res = client.post(f"/engagements/{eid}/modules/{module_id}/run",
                           data={"target": "https://portal.example.test"}).json()
         assert wait_for(client, res["job_id"]) == "finished"
@@ -104,6 +111,7 @@ def test_full_flow_nmap_feeds_web_modules(client):
     page = client.get(f"/engagements/{eid}").text
     assert "Potentially sensitive path: /.git/HEAD" in page
     assert "The anti-clickjacking X-Frame-Options header is not present" in page
+    assert "ROBOT: VULNERABLE (NOT ok)" in page and "sev-critical" in page
 
     activity = client.get(f"/engagements/{eid}/activity").text
     assert "job queued" in activity and "job finished" in activity and "scope changed" in activity

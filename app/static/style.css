@@ -41,6 +41,7 @@ h1 { font-size: 18px; font-weight: 600; margin: 0; }
 .pill-ended, .pill-danger, .status-failed { background: var(--danger-bg); color: var(--danger); }
 .pill-accent, .status-running { background: var(--accent-bg); color: var(--accent); }
 .status-stopped, .pill-neutral { background: var(--neutral-bg); color: var(--text-2); }
+.sev-critical { background: var(--danger); color: var(--surface); }
 .sev-high { background: var(--danger-bg); color: var(--danger); }
 .sev-medium { background: var(--warning-bg); color: var(--warning); }
 .sev-low { background: var(--accent-bg); color: var(--accent); }

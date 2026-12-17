@@ -52,7 +52,7 @@ class Context:
 @dataclass
 class FindingData:
     title: str
-    severity: str = "info"   # high, medium, low, info, unrated
+    severity: str = "info"   # critical, high, medium, low, info, unrated
     target: str = ""
     detail: str = ""
     raw_file: str = ""
@@ -106,6 +106,10 @@ class Module:
 
     def version_command(self) -> list[str] | None:
         return None
+
+    def accepts_target(self, target: str) -> bool:
+        """Narrow the in-scope targets offered to this module (e.g. HTTPS only)."""
+        return True
 
     def input_files(self, opts: dict[str, str]) -> list[str]:
         """Files the job reads (e.g. wordlists). Their SHA-256 is recorded in versions.txt."""

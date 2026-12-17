@@ -4,7 +4,7 @@ RunBook is a single-user web portal for the routine checks of a web application 
 
 You set up an engagement with its dates and in-scope targets. Then you run tools one at a time, check each command before it runs, and watch the output live. RunBook keeps the raw output of every job as evidence and parses it into findings you can triage. It handles the repeatable baseline, so you have more time for manual testing.
 
-**First modules:** Nmap, WhatWeb, Nikto and Feroxbuster. Web services that Nmap finds become targets for the web tools.
+**Modules:** Nmap, WhatWeb, testssl.sh, Nikto and Feroxbuster. Web services that Nmap finds become targets for the web tools.
 
 ## What it does
 
@@ -15,7 +15,7 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
 - **Live output** with terminal colours, streamed as the tool prints it.
 - **Evidence for every job**, kept unmodified in its own folder (see below).
 - **Findings and triage.** Every finding links to the raw file it came from. You can mark findings as new, confirmed, false positive or needs manual check, and add notes. If a parser can't read the output, the job shows **"Parse failed: check raw output"**. RunBook never shows a clean result it couldn't confirm.
-- **Burp support.** Set an upstream proxy on the engagement and WhatWeb, Nikto and Feroxbuster send their traffic through it. Nmap can't use a proxy, and its panel says so.
+- **Burp support.** Set an upstream proxy on the engagement and WhatWeb, testssl.sh, Nikto and Feroxbuster send their traffic through it. Nmap can't use a proxy, and its panel says so.
 - **Activity log** of scope changes, every job, and every triage change, as an evidence trail.
 
 ## Install on Kali
@@ -29,7 +29,7 @@ bash setup.sh
 `setup.sh` creates a Python virtual environment, installs the dependencies, creates `config.toml`, checks for the tools and runs the tests. If any tools are missing, it prints the `apt` command to install them, for example:
 
 ```bash
-sudo apt update && sudo apt install -y nmap whatweb nikto feroxbuster seclists
+sudo apt update && sudo apt install -y nmap whatweb testssl.sh nikto feroxbuster seclists
 ```
 
 Run RunBook as your normal user, not root.
@@ -57,7 +57,7 @@ RunBook has no login, because it's designed for one user reaching it only throug
 1. Select **New engagement**. Enter the dates, then the targets from the statement of work, one per line, in the production or non-production box.
 2. On the engagement page, use **Check** in the scope bar to confirm a target is treated as you expect.
 3. Run **Nmap** against a hostname or IP. The web services it finds appear under *Discovered services*, and in-scope ones are added to the target dropdowns of the web modules.
-4. Run **WhatWeb**, **Nikto** and **Feroxbuster** against the web targets. Check each command preview first.
+4. Run **WhatWeb**, **testssl.sh**, **Nikto** and **Feroxbuster** against the web targets. Check each command preview first.
 5. Triage the findings, and use the evidence links to check them against the raw output.
 
 ### How scope matching works
@@ -94,6 +94,7 @@ Re-running a test always creates a new folder. You can set a different results f
 - **Nikto** sometimes exits with code 1 after a completed scan, so RunBook accepts exit codes 0 and 1 for Nikto. The output is parsed either way. Its findings are marked *unrated*, because Nikto doesn't rate severity.
 - **Feroxbuster** runs with `--quiet` so progress bars don't flood the live output, and `--no-state` so it doesn't leave state files behind. Wordlists are read from the folders in `wordlist_dirs` in `config.toml`.
 - **WhatWeb** results are informational: detected technologies and disclosed versions.
+- **testssl.sh** is only offered `https://` targets, and is given `host:port` rather than the full URL. Kali installs it as `testssl`; `testssl.sh` on PATH also works. Findings keep testssl.sh's own ratings (CRITICAL, HIGH, MEDIUM, LOW; WARN becomes *unrated*), and checks rated OK or INFO aren't listed as findings. Exit codes below 241 mean the scan completed; 241 and above are testssl.sh's own errors, such as failing to connect. `--warnings batch` stops it pausing for confirmation. On production targets, *First only (--ip one)* is selected so it doesn't test every address a host resolves to.
 - Output stays plain if a tool turns off colour when it isn't talking to a real terminal. RunBook runs tools under a pseudo-terminal to avoid that, and to stop them buffering output.
 
 ## Adding a tool
@@ -129,4 +130,4 @@ Stack: Python 3.11+, FastAPI, Uvicorn, SQLite (SQLModel), Jinja2 templates, plai
 
 ## Not built yet
 
-TLS checks (testssl.sh), a built-in security headers and cookie check, per-target authentication (session cookies or headers), evidence export and deletion, a Docker image, reporting, retest comparison, notifications, and a "run baseline" sequence.
+A built-in security headers and cookie check, per-target authentication (session cookies or headers), evidence export and deletion, a Docker image, reporting, retest comparison, notifications, and a "run baseline" sequence.

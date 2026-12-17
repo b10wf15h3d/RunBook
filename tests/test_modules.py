@@ -55,3 +55,14 @@ def test_ferox_command_and_wordlist():
     assert cmd[:3] == ["feroxbuster", "-u", "https://a.test"]
     assert cmd[cmd.index("-s") + 1:cmd.index("-s") + 3] == ["200", "204"]
     assert "-k" in cmd and "--json" in cmd
+
+
+def test_testssl_command():
+    from modules.testssl import module as testssl
+    opts = testssl.resolve_options({}, production=False)
+    cmd = testssl.build_command("https://portal.example.test:8443/app", opts, Context())
+    assert cmd == ["testssl", "--jsonfile", "testssl.json", "--warnings", "batch", "portal.example.test:8443"]
+    prod = testssl.resolve_options({"profile": "vulns"}, production=True)
+    cmd = testssl.build_command("https://portal.example.test", prod, Context(proxy="http://127.0.0.1:8080"))
+    assert cmd[5:] == ["-U", "--ip", "one", "--proxy", "127.0.0.1:8080", "portal.example.test:443"]
+    assert testssl.accepts_target("https://a.test") and not testssl.accepts_target("http://a.test")

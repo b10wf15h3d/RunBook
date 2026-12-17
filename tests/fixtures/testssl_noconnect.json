@@ -1,0 +1,3 @@
+[
+  {"id":"scanProblem","ip":"portal.example.test/192.0.2.10","port":"443","severity":"FATAL","finding":"Fatal error: Can't connect to 192.0.2.10:443"}
+]

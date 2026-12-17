@@ -1,0 +1,17 @@
+[
+  {"id":"engine_problem","ip":"/","port":"443","severity":"WARN","finding":"No engine or GOST support via engine with your /usr/bin/openssl"},
+  {"id":"service","ip":"portal.example.test/192.0.2.10","port":"443","severity":"INFO","finding":"HTTP"},
+  {"id":"SSLv2","ip":"portal.example.test/192.0.2.10","port":"443","severity":"OK","finding":"not offered"},
+  {"id":"SSLv3","ip":"portal.example.test/192.0.2.10","port":"443","severity":"OK","finding":"not offered"},
+  {"id":"TLS1","ip":"portal.example.test/192.0.2.10","port":"443","severity":"LOW","finding":"offered (deprecated)"},
+  {"id":"TLS1_1","ip":"portal.example.test/192.0.2.10","port":"443","severity":"LOW","finding":"offered (deprecated)"},
+  {"id":"TLS1_2","ip":"portal.example.test/192.0.2.10","port":"443","severity":"OK","finding":"offered"},
+  {"id":"TLS1_3","ip":"portal.example.test/192.0.2.10","port":"443","severity":"OK","finding":"offered with final"},
+  {"id":"cipherlist_3DES_IDEA","ip":"portal.example.test/192.0.2.10","port":"443","severity":"MEDIUM","cwe":"CWE-310","finding":"offered"},
+  {"id":"HSTS","ip":"portal.example.test/192.0.2.10","port":"443","severity":"LOW","finding":"not offered"},
+  {"id":"cert_expirationStatus","ip":"portal.example.test/192.0.2.10","port":"443","severity":"OK","finding":"64 >= 30 days"},
+  {"id":"SWEET32","ip":"portal.example.test/192.0.2.10","port":"443","severity":"LOW","cve":"CVE-2016-2183 CVE-2016-6329","cwe":"CWE-327","finding":"uses 64 bit block ciphers"},
+  {"id":"heartbleed","ip":"portal.example.test/192.0.2.10","port":"443","severity":"OK","cve":"CVE-2014-0160","cwe":"CWE-119","finding":"not vulnerable, no heartbeat extension"},
+  {"id":"ROBOT","ip":"portal.example.test/192.0.2.10","port":"443","severity":"CRITICAL","cve":"CVE-2017-17382 CVE-2017-17427","cwe":"CWE-203","finding":"VULNERABLE (NOT ok)"},
+  {"id":"scanTime","ip":"portal.example.test/192.0.2.10","port":"443","severity":"INFO","finding":"74"}
+]

@@ -26,12 +26,12 @@ fi
 echo
 echo "Checking tools:"
 missing=()
-for tool in nmap whatweb nikto feroxbuster; do
+for tool in nmap whatweb nikto feroxbuster testssl; do
   if command -v "$tool" >/dev/null 2>&1; then
     echo "  found    $tool"
   else
     echo "  missing  $tool"
-    missing+=("$tool")
+    [[ $tool == testssl ]] && missing+=("testssl.sh") || missing+=("$tool")
   fi
 done
 if [[ ! -d /usr/share/seclists ]]; then

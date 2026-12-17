@@ -42,7 +42,7 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
         except ScopeError:
             return
         matched, production = in_scope(entries, target)
-        if matched and str(target) not in seen:
+        if matched and module.accepts_target(str(target)) and str(target) not in seen:
             seen[str(target)] = production
 
     for entry in entries:

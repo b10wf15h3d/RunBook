@@ -90,3 +90,31 @@ def test_ferox_empty_is_not_clean(tmp_path):
     result = ferox.parse(stage(tmp_path, "ferox_empty.json", "ferox.json"), "x")
     assert result.status == "empty"
     assert "may not have completed" in result.summary
+
+
+# --- testssl.sh ------------------------------------------------------------------
+from modules.testssl import module as testssl  # noqa: E402
+
+
+def test_testssl(tmp_path):
+    result = testssl.parse(stage(tmp_path, "testssl.json", "testssl.json"), "https://portal.example.test")
+    assert result.status == "ok"
+    by_title = {f.title: f for f in result.findings}
+    assert by_title["ROBOT: VULNERABLE (NOT ok)"].severity == "critical"
+    assert by_title["cipherlist_3DES_IDEA: offered"].severity == "medium"
+    assert by_title["TLS1: offered (deprecated)"].severity == "low"
+    assert "CVE-2016-2183" in by_title["SWEET32: uses 64 bit block ciphers"].detail
+    assert not any(t.startswith(("heartbleed", "TLS1_2", "service", "scanTime")) for t in by_title)
+    assert result.summary == "1 critical, 1 medium, 4 low; 6 check(s) OK"
+    assert not any(t.startswith("engine_problem") for t in by_title)  # about the scanner, not the target
+
+
+def test_testssl_malformed(tmp_path):
+    with pytest.raises(ParseError):
+        testssl.parse(stage(tmp_path, "testssl_malformed.json", "testssl.json"), "x")
+
+
+def test_testssl_cannot_connect_is_not_clean(tmp_path):
+    result = testssl.parse(stage(tmp_path, "testssl_noconnect.json", "testssl.json"), "x")
+    assert result.status == "empty"
+    assert "Can't connect" in result.summary

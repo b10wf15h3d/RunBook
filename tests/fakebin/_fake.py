@@ -13,6 +13,7 @@ TOOLS = {
     "whatweb": ("--version", "--log-json=", "whatweb.json"),
     "nikto": ("-Version", "-output", "nikto.json"),
     "feroxbuster": ("--version", "-o", "ferox.json"),
+    "testssl": ("--version", "--jsonfile", "testssl.json"),
 }
 
 

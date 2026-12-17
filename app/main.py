@@ -25,7 +25,7 @@ from app.scope import ScopeError, check_target, engagement_status, in_scope, nor
 APP_DIR = Path(__file__).resolve().parent
 TRIAGE = {"new": "New", "confirmed": "Confirmed", "false_positive": "False positive",
           "needs_manual": "Needs manual check"}
-SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2, "unrated": 3, "info": 4}
+SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "unrated": 4, "info": 5}
 
 
 @asynccontextmanager
@@ -202,6 +202,8 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
             else:
                 panel["error"] = ("No suitable targets in scope. Add a hostname or IP to scope."
                                   if module.target_type == "host" else
+                                  "No suitable targets in scope. Add an https:// URL, hostname or IP to scope."
+                                  if module.id == "testssl" else
                                   "No suitable targets in scope. Add a URL, hostname or IP to scope.")
         except ValueError as exc:
             panel["error"] = str(exc)
