@@ -117,6 +117,44 @@
     showThemeIcon();
   }
 
+  // --- scope upload (engagement form) ----------------------------------------------
+  // Reads a .txt file in the browser and adds its targets to the scope box. Nothing is uploaded
+  // to the server until the form is saved, when every target is validated as usual.
+  const MAX_SCOPE_FILE = 1024 * 1024;
+  document.querySelectorAll("input.scope-upload").forEach((input) => {
+    const box = document.getElementById(input.dataset.target);
+    const result = input.closest(".upload-row").querySelector(".upload-result");
+    const report = (message, ok) => { result.textContent = message; result.className = "upload-result small " + (ok ? "ok" : "error"); };
+    input.addEventListener("change", () => {
+      const file = input.files && input.files[0];
+      input.value = "";   // allow choosing the same file again
+      if (!file) return;
+      if (!/\.txt$/i.test(file.name)) { report(file.name + " isn't a .txt file. Only .txt files are accepted.", false); return; }
+      if (file.size > MAX_SCOPE_FILE) { report(file.name + " is larger than 1 MB.", false); return; }
+      const reader = new FileReader();
+      reader.onerror = () => report("Couldn't read " + file.name + ".", false);
+      reader.onload = () => {
+        const text = String(reader.result || "");
+        if (text.includes("\u0000")) { report(file.name + " doesn't look like a text file.", false); return; }
+        const existing = new Set(box.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+        const lines = text.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/).map((l) => l.trim());
+        const added = [];
+        let duplicates = 0;
+        for (const line of lines) {
+          if (!line || line.startsWith("#")) continue;
+          if (existing.has(line)) { duplicates++; continue; }
+          existing.add(line);
+          added.push(line);
+        }
+        if (!added.length) { report(duplicates ? "No new targets in " + file.name + "." : file.name + " has no targets.", false); return; }
+        box.value = (box.value.trim() ? box.value.replace(/\s+$/, "") + "\n" : "") + added.join("\n");
+        report("Added " + added.length + " target" + (added.length === 1 ? "" : "s") + " from " + file.name +
+               (duplicates ? " (" + duplicates + " already listed)" : "") + ". They're checked when you save.", true);
+      };
+      reader.readAsText(file);
+    });
+  });
+
   // --- stop everything ----------------------------------------------------------
   const stopAll = document.getElementById("stop-all");
   if (stopAll) {

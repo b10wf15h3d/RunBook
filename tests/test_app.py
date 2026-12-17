@@ -497,3 +497,10 @@ def test_deleted_engagement_not_shown_in_other_engagements_logs(client):
     client.post(f"/engagements/{gone}/delete", data={"confirm_name": "Client secret name"})
     assert "Client secret name" not in client.get(f"/engagements/{keep}/activity").text
     assert "Client secret name" in client.get("/activity").text
+
+
+def test_engagement_form_has_txt_only_upload(client):
+    page = client.get("/engagements/new").text
+    assert page.count('class="scope-upload"') == 2
+    assert page.count('accept=".txt,text/plain"') == 2
+    assert 'data-target="scope-prod"' in page and 'data-target="scope-nonprod"' in page

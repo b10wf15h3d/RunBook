@@ -18,15 +18,26 @@
     </div>
     <div class="grid-2">
       <label>Production targets
-        <textarea name="prod" rows="6" placeholder="https://portal.acme-client.com&#10;api.acme-client.com&#10;203.0.113.10">{{ values.prod }}</textarea>
+        <textarea name="prod" id="scope-prod" rows="6" placeholder="https://portal.acme-client.com&#10;api.acme-client.com&#10;203.0.113.10">{{ values.prod }}</textarea>
         <small>One per line. Gentler defaults are used for these.</small>
+        <span class="upload-row">
+          <span class="button upload-button" role="button" tabindex="0">Upload .txt
+            <input type="file" class="scope-upload" data-target="scope-prod" accept=".txt,text/plain" aria-label="Upload production targets from a .txt file"></span>
+          <span class="upload-result small" aria-live="polite"></span>
+        </span>
       </label>
       <label>Non-production targets
-        <textarea name="nonprod" rows="6" placeholder="https://staging.acme-client.com">{{ values.nonprod }}</textarea>
+        <textarea name="nonprod" id="scope-nonprod" rows="6" placeholder="https://staging.acme-client.com">{{ values.nonprod }}</textarea>
         <small>One per line.</small>
+        <span class="upload-row">
+          <span class="button upload-button" role="button" tabindex="0">Upload .txt
+            <input type="file" class="scope-upload" data-target="scope-nonprod" accept=".txt,text/plain" aria-label="Upload non-production targets from a .txt file"></span>
+          <span class="upload-result small" aria-live="polite"></span>
+        </span>
       </label>
     </div>
-    <p class="muted small">Scope entries can be URLs, hostnames, IP addresses or CIDR networks. A URL allows only that URL and paths beneath it. A hostname or IP also allows port scanning that host and any web service on it. No DNS lookups are made, so a hostname never matches an IP entry.</p>
+    <p class="muted small">To upload targets, use a plain .txt file with one target per line. Blank lines and lines starting with # are skipped, and targets are added to the box so you can check them before saving.
+      Scope entries can be URLs, hostnames, IP addresses or CIDR networks. A URL allows only that URL and paths beneath it. A hostname or IP also allows port scanning that host and any web service on it. No DNS lookups are made, so a hostname never matches an IP entry.</p>
     <div class="grid-2">
       <label>Upstream proxy (optional)<input name="proxy" value="{{ values.proxy }}" placeholder="http://127.0.0.1:8080"><small>Supporting tools send their traffic through this, e.g. Burp.</small></label>
       <label>Results folder (optional)<input name="results_dir" value="{{ values.results_dir }}" placeholder="Default: results/&lt;engagement&gt;"><small>Where raw evidence for this engagement is saved.</small></label>

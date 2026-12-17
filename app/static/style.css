@@ -136,3 +136,11 @@ input[type="checkbox"] { width: 16px; height: 16px; padding: 0; margin: 2px 0 0;
 .checks li { flex-wrap: wrap; }
 .checks { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .checks li { display: flex; gap: 10px; align-items: baseline; font-size: 13px; }
+
+/* Scope upload */
+.upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.upload-button { position: relative; overflow: hidden; align-self: flex-start; }
+.upload-button input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.upload-button:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.upload-result.ok { color: var(--success); }
+.upload-result.error { color: var(--danger); }

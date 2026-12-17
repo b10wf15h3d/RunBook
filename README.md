@@ -84,7 +84,7 @@ sudo rm /etc/sudoers.d/runbook-installs
 
 ## Using it
 
-1. Select **New engagement**. Enter the dates, then the targets from the statement of work, one per line, in the production or non-production box.
+1. Select **New engagement**. Enter the dates, then the targets from the statement of work, one per line, in the production or non-production box. Or use **Upload .txt** under either box to add targets from a plain `.txt` file with one target per line. Only `.txt` files are accepted (up to 1 MB). Blank lines, `#` comments and targets already listed are skipped. Uploaded targets are added to the box for you to check, and every target is validated when you save.
 2. On the engagement page, use **Check** in the scope bar to confirm a target is treated as you expect.
 3. Run **Nmap** against a hostname or IP. The web services it finds appear under *Discovered services*, and in-scope ones are added to the target dropdowns of the web modules.
 4. Run **Katana**, **WhatWeb**, **shcheck**, **testssl.sh**, **Nikto**, **Nuclei**, **Feroxbuster** and **ffuf** against the web targets. Check each command preview first.
