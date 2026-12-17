@@ -41,6 +41,7 @@ def main(tool: str) -> int:
         print(os.environ.get("FAKE_HELP", HELP))
         return 0
     if version_flag in args:
+        time.sleep(float(os.environ.get("FAKE_VERSION_DELAY", "0")))
         print(f"{tool} 0.0-fake (RunBook test stand-in)")
         return 0
     out = None

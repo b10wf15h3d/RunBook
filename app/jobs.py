@@ -23,16 +23,17 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from sqlmodel import select
+from sqlmodel import select, update
 
 from app.core import engagement_folder, scope_entries
 from app.db import log_activity, session_scope
 from app.models import Engagement, Finding, Job, Service
 from app.registry import get_module
-from app.scope import ScopeError, in_scope, normalise
+from app.scope import ScopeError, check_target, in_scope, normalise
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1b[@-Z\\-_]")
 MAX_MEMORY_LINES = 20000
+KEEP_OUTPUT_FOR_JOBS = 30   # finished jobs whose output stays in memory; older ones reload from stdout.log
 ACTIVE = ("queued", "running")
 
 
@@ -87,17 +88,21 @@ class JobRunner:
             if not job or job.status not in ACTIVE:
                 return False
             if job.status == "queued":
-                job.status = "stopped"
-                job.finished_at = datetime.now()
-                job.summary = "Removed from the queue before it started"
-                session.add(job)
+                # Only succeeds if the worker hasn't claimed the job in the meantime.
+                claimed = session.exec(update(Job).where(Job.id == job_id, Job.status == "queued").values(
+                    status="stopped", finished_at=datetime.now(),
+                    summary="Removed from the queue before it started")).rowcount
                 session.commit()
-                log_activity(session, job.engagement_id, "job stopped", f"Job #{job_id} removed from queue")
-                return True
+                if claimed:
+                    log_activity(session, job.engagement_id, "job stopped", f"Job #{job_id} removed from queue")
+                    return True
         with self._lock:
-            if self._current == job_id and self._proc:
+            if self._current == job_id:
+                # Also covers the moments before the tool starts (e.g. while recording its version):
+                # _run checks this flag before starting the tool.
                 self._stop_requested.add(job_id)
-                self._terminate(self._proc)
+                if self._proc:
+                    self._terminate(self._proc)
                 return True
         return False
 
@@ -157,6 +162,14 @@ class JobRunner:
             for job_id in job_ids:
                 self._output.pop(job_id, None)
 
+    def _trim_output(self) -> None:
+        """Keep live output in memory only for the most recent jobs."""
+        with self._lock:
+            if len(self._output) > KEEP_OUTPUT_FOR_JOBS:
+                for old in sorted(self._output)[: len(self._output) - KEEP_OUTPUT_FOR_JOBS]:
+                    if old != self._current:
+                        self._output.pop(old, None)
+
     def _emit(self, job_id: int, line: str) -> None:
         with self._lock:
             buf = self._output.setdefault(job_id, [])
@@ -183,6 +196,8 @@ class JobRunner:
                 with self._lock:
                     self._current = None
                     self._proc = None
+                    self._stop_requested.discard(job_id)
+                self._trim_output()
 
     def _run(self, job_id: int) -> None:
         with session_scope() as session:
@@ -196,23 +211,47 @@ class JobRunner:
             command: list[str] = json.loads(job.command)
             options: dict[str, str] = json.loads(job.options)
 
+            # Claim the job atomically, so a Stop pressed at the same moment can't be overwritten.
             started = datetime.now()
+            claimed = session.exec(update(Job).where(Job.id == job_id, Job.status == "queued")
+                                   .values(status="running", started_at=started)).rowcount
+            session.commit()
+            if not claimed:
+                return
+            with self._lock:
+                self._current = job_id
+                self._output[job_id] = []
+            session.refresh(job)
+
+            # Scope and dates are checked again now, not just when Run was pressed: the scope may
+            # have been edited, or the engagement may have ended, while the job waited in the queue.
+            result = check_target(engagement, scope_entries(session, engagement.id), job.target)
+            if not result.allowed:
+                job.status = "failed"
+                job.finished_at = datetime.now()
+                job.error = f"Refused when the job was due to start: {result.reason}"
+                session.add(job)
+                session.commit()
+                log_activity(session, job.engagement_id, "job refused", f"Job #{job.id} {module.name} on "
+                             f"{job.target}: {result.reason}")
+                return
+
             folder = engagement_folder(engagement) / module.id / f"{started:%Y-%m-%d_%H%M%S}_job{job.id}"
             folder.mkdir(parents=True, exist_ok=False)
             job.folder = str(folder)
-            job.status = "running"
-            job.started_at = started
             session.add(job)
             session.commit()
-            with self._lock:
-                self._current = job.id
-                self._output[job.id] = []
             log_activity(session, job.engagement_id, "job started", f"Job #{job.id} {module.name} on {job.target}")
             target = job.target
 
         (folder / "command.txt").write_text(shlex.join(command) + "\n", encoding="utf-8")
         self._write_versions(folder, module, options)
-        exit_code = self._execute(job_id, command, folder, module.stdout_file)
+        if job_id in self._stop_requested:
+            exit_code = None   # stopped before the tool started
+            self._emit(job_id, "Stopped before the tool started.")
+            (folder / "stdout.log").write_text(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] Stopped before the tool started.\n")
+        else:
+            exit_code = self._execute(job_id, command, folder, module.stdout_file)
 
         stopped = job_id in self._stop_requested
         self._stop_requested.discard(job_id)
@@ -224,13 +263,17 @@ class JobRunner:
             status = "failed"
 
         findings, services, parse_status, summary = [], [], "", ""
-        try:
-            result = module.parse(folder, target)
-            findings, services, parse_status, summary = result.findings, result.services, result.status, result.summary
-        except Exception as exc:  # ParseError or anything unexpected: never report a clean result
-            parse_status = "failed"
-            summary = f"Parse failed: check raw output ({exc})"
-        if stopped and parse_status != "failed":
+        if exit_code is None:
+            parse_status, summary = "", "Stopped before the tool started"
+        else:
+            try:
+                result = module.parse(folder, target)
+                findings, services = result.findings, result.services
+                parse_status, summary = result.status, result.summary
+            except Exception as exc:  # ParseError or anything unexpected: never report a clean result
+                parse_status = "failed"
+                summary = f"Parse failed: check raw output ({exc})"
+        if stopped and parse_status not in ("failed", ""):
             summary = f"Stopped early, results may be partial. {summary}"
         (folder / "findings.json").write_text(json.dumps({
             "job": job_id, "module": module.id, "target": target, "parse_status": parse_status,
@@ -273,6 +316,8 @@ class JobRunner:
         os.close(slave)
         with self._lock:
             self._proc = proc
+            if job_id in self._stop_requested:   # Stop pressed while the tool was starting
+                self._terminate(proc)
 
         pending = b""
         raw = (folder / raw_name).open("wb") if raw_name else None

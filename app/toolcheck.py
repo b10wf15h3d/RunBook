@@ -259,6 +259,22 @@ class Installer:
         log.flush()
 
     def _run(self, package: str) -> None:
+        ok = False
+        try:
+            ok = self._install(package)
+        except Exception as exc:  # never leave the installer stuck in "running"
+            with self._lock:
+                self.lines.append(f"Install failed unexpectedly: {exc}")
+        finally:
+            with self._lock:
+                self.status = "done" if ok else "failed"
+                self.finished = datetime.now()
+            clear_cache()
+            with session_scope() as session:
+                log_activity(session, None, "tool installed" if ok else "tool install failed",
+                             f"{package}. Log: {self.log_path}")
+
+    def _install(self, package: str) -> bool:
         ok = True
         env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
         with self.log_path.open("w", encoding="utf-8") as log:
@@ -277,13 +293,7 @@ class Installer:
                     self._add(f"Exited with code {proc.returncode}", log)
                     ok = False
                     break
-        with self._lock:
-            self.status = "done" if ok else "failed"
-            self.finished = datetime.now()
-        clear_cache()
-        with session_scope() as session:
-            log_activity(session, None, "tool installed" if ok else "tool install failed",
-                         f"{' '.join(install_commands(package)[-1])}. Log: {self.log_path}")
+        return ok
 
 
 installer = Installer()

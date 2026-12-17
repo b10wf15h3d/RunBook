@@ -398,3 +398,67 @@ def test_pipx_install(client, monkeypatch):
         registry._modules.pop("pytool", None)
         (Path(os.environ["FAKE_INSTALL_DIR"]) / "pytool").unlink(missing_ok=True)
         toolcheck.clear_cache()
+
+
+# --- fixes from the code review --------------------------------------------------
+
+def test_stop_while_recording_version_stops_before_tool_starts(client):
+    os.environ["FAKE_VERSION_DELAY"] = "2"
+    try:
+        eid = make_engagement(client, name="Stop early")
+        res = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "https://portal.example.test"}).json()
+        time.sleep(0.7)
+        assert client.post(f"/jobs/{res['job_id']}/stop").json()["stopped"] is True
+        assert wait_for(client, res["job_id"]) == "stopped"
+        assert "stand-in starting" not in client.get(f"/jobs/{res['job_id']}/files/stdout.log").text
+        assert "Stopped before the tool started" in client.get(f"/jobs/{res['job_id']}").text
+    finally:
+        del os.environ["FAKE_VERSION_DELAY"]
+
+
+def test_queued_job_rechecks_scope_when_it_starts(client):
+    os.environ["FAKE_DELAY"] = "0.4"
+    os.environ["FAKE_LINES"] = "8"
+    try:
+        eid = make_engagement(client, name="Rescope", prod="portal.example.test\nhttps://portal.example.test")
+        first = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
+        queued = client.post(f"/engagements/{eid}/modules/whatweb/run",
+                             data={"target": "https://portal.example.test"}).json()
+        # Take the host out of scope while the WhatWeb job waits in the queue.
+        today = TODAY
+        client.post(f"/engagements/{eid}", data={
+            "name": "Rescope", "client": "ACME", "start_date": (today - timedelta(days=1)).isoformat(),
+            "end_date": (today + timedelta(days=3)).isoformat(), "prod": "other.example.test", "nonprod": ""})
+        wait_for(client, first["job_id"])
+        assert wait_for(client, queued["job_id"]) == "failed"
+        page = client.get(f"/jobs/{queued['job_id']}").text
+        assert "Refused when the job was due to start: Not in scope" in page
+    finally:
+        del os.environ["FAKE_DELAY"], os.environ["FAKE_LINES"]
+
+
+def test_renaming_engagement_keeps_evidence_folder(client):
+    eid = make_engagement(client, name="Before rename")
+    a = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "https://portal.example.test"}).json()
+    wait_for(client, a["job_id"])
+    today = TODAY
+    client.post(f"/engagements/{eid}", data={
+        "name": "After rename", "client": "ACME", "start_date": (today - timedelta(days=1)).isoformat(),
+        "end_date": (today + timedelta(days=3)).isoformat(), "prod": "portal.example.test\nhttps://portal.example.test",
+        "nonprod": ""})
+    b = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "https://portal.example.test"}).json()
+    wait_for(client, b["job_id"])
+    root_a = _job_folder(client, a["job_id"]).parent.parent
+    root_b = _job_folder(client, b["job_id"]).parent.parent
+    assert root_a == root_b and root_a.name == f"before-rename-{eid}"
+
+
+def test_installer_never_stuck(client, missing_tool, monkeypatch):
+    from app import toolcheck
+
+    def boom(package):
+        raise RuntimeError("simulated failure")
+    monkeypatch.setattr(toolcheck, "install_commands", boom)
+    client.post("/tools/install/notatool")
+    assert wait_for_install() == "failed"
+    assert "Install failed unexpectedly: simulated failure" in client.get("/tools").text

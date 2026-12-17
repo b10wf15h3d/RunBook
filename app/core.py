@@ -22,8 +22,14 @@ def slugify(text: str) -> str:
 
 
 def engagement_folder(engagement: Engagement) -> Path:
+    """Where an engagement's evidence goes. The default folder is named after the engagement when its
+    first evidence is saved, and keeps that name if the engagement is renamed later."""
     if engagement.results_dir:
         return Path(engagement.results_dir).expanduser()
+    existing = sorted(p for p in settings.results_dir.glob(f"*-{engagement.id}") if p.is_dir()
+                      and re.fullmatch(rf"[a-z0-9-]*-{engagement.id}", p.name))
+    if existing:
+        return existing[0]
     return settings.results_dir / f"{slugify(engagement.name)}-{engagement.id}"
 
 
