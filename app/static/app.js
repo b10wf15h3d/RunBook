@@ -1,0 +1,283 @@
+/* RunBook front end: command previews, running jobs, live output and triage. No external libraries. */
+(function () {
+  "use strict";
+
+  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  // Convert terminal colour codes to spans. Other escape sequences are dropped.
+  function ansiToHtml(line) {
+    let out = "";
+    let open = false;
+    const parts = line.split(/(\x1b\[[0-9;?]*[ -\/]*[@-~])/);
+    for (const part of parts) {
+      const m = /^\x1b\[([0-9;]*)m$/.exec(part);
+      if (m) {
+        if (open) { out += "</span>"; open = false; }
+        const classes = [];
+        for (const code of (m[1] || "0").split(";")) {
+          const n = parseInt(code || "0", 10);
+          if (n === 1) classes.push("a-bold");
+          else if ((n >= 30 && n <= 37) || (n >= 90 && n <= 97)) classes.push("a-" + n);
+        }
+        if (classes.length) { out += '<span class="' + classes.join(" ") + '">'; open = true; }
+      } else if (!/^\x1b/.test(part)) {
+        out += esc(part.replace(/\x1b[^a-zA-Z]*[a-zA-Z]?/g, ""));
+      }
+    }
+    return out + (open ? "</span>" : "");
+  }
+
+  async function post(url, data) {
+    const body = new URLSearchParams(data || {});
+    const res = await fetch(url, { method: "POST", body });
+    let json = {};
+    try { json = await res.json(); } catch (e) { /* not JSON */ }
+    if (!res.ok) throw new Error(json.error || json.detail || ("Request failed (" + res.status + ")"));
+    return json;
+  }
+
+  // --- live output ------------------------------------------------------------
+  function Console(el, pauseBtn) {
+    let paused = false;
+    let source = null;
+    if (pauseBtn) {
+      pauseBtn.addEventListener("click", () => {
+        paused = !paused;
+        pauseBtn.textContent = paused ? "Resume scroll" : "Pause scroll";
+        if (!paused) el.scrollTop = el.scrollHeight;
+      });
+    }
+    return {
+      attach(jobId, onEnd) {
+        this.close();
+        el.innerHTML = "";
+        source = new EventSource("/jobs/" + jobId + "/stream");
+        source.onmessage = (ev) => {
+          const div = document.createElement("div");
+          div.innerHTML = ansiToHtml(JSON.parse(ev.data)) || "&nbsp;";
+          el.appendChild(div);
+          while (el.childNodes.length > 5000) el.removeChild(el.firstChild);
+          if (!paused) el.scrollTop = el.scrollHeight;
+        };
+        source.addEventListener("end", (ev) => {
+          source.close();
+          source = null;
+          if (onEnd) onEnd(JSON.parse(ev.data));
+        });
+        source.onerror = () => { /* the browser reconnects automatically */ };
+      },
+      close() { if (source) { source.close(); source = null; } },
+    };
+  }
+
+  // --- triage -------------------------------------------------------------------
+  function bindTriage(root) {
+    root.querySelectorAll("select.triage").forEach((sel) => {
+      sel.addEventListener("change", () => post("/findings/" + sel.dataset.id, { triage: sel.value }).catch((e) => alert(e.message)));
+    });
+    root.querySelectorAll("input.notes").forEach((inp) => {
+      let last = inp.value;
+      inp.addEventListener("change", () => {
+        if (inp.value === last) return;
+        post("/findings/" + inp.dataset.id, { notes: inp.value }).then(() => { last = inp.value; }).catch((e) => alert(e.message));
+      });
+    });
+  }
+
+  // --- stop everything ----------------------------------------------------------
+  const stopAll = document.getElementById("stop-all");
+  if (stopAll) {
+    stopAll.addEventListener("click", async () => {
+      if (!confirm("Stop the running job and clear the queue?")) return;
+      try { const r = await post("/stop-all"); stopAll.textContent = "Stopped (" + r.stopped + ")"; setTimeout(() => { stopAll.textContent = "Stop everything"; }, 2500); }
+      catch (e) { alert(e.message); }
+    });
+  }
+
+  // --- module panels ------------------------------------------------------------
+  function bindPanel(panel, onQueued) {
+    const engagement = panel.dataset.engagement;
+    const moduleId = panel.dataset.module;
+    const target = panel.querySelector("select.target");
+    if (!target) return;
+    const preview = panel.querySelector(".preview");
+    const warnings = panel.querySelector(".warnings");
+    const scopeState = panel.querySelector(".scope-state");
+    const runBtn = panel.querySelector(".run");
+    const runError = panel.querySelector(".run-error");
+    let seq = 0;
+
+    function values() {
+      const data = { target: target.value };
+      panel.querySelectorAll("select.opt").forEach((s) => { data[s.name] = s.value; });
+      return data;
+    }
+
+    async function refresh(reset) {
+      const mine = ++seq;
+      const params = new URLSearchParams(values());
+      if (reset) params.set("reset", "1");
+      runError.textContent = "";
+      try {
+        const res = await fetch("/engagements/" + engagement + "/modules/" + moduleId + "/preview?" + params);
+        const data = await res.json();
+        if (mine !== seq) return;
+        if (!res.ok) { preview.textContent = ""; scopeState.textContent = data.error || "Preview failed"; runBtn.disabled = true; return; }
+        if (reset) {
+          for (const [name, value] of Object.entries(data.options)) {
+            const sel = panel.querySelector('select[name="opt_' + name + '"]');
+            if (sel) sel.value = value;
+          }
+        }
+        preview.textContent = data.command;
+        warnings.innerHTML = data.warnings.map((w) => '<div class="note">' + esc(w) + "</div>").join("");
+        scopeState.textContent = data.allowed ? "" : data.reason;
+        runBtn.disabled = false;
+      } catch (e) {
+        if (mine === seq) scopeState.textContent = "Couldn't reach RunBook: " + e.message;
+      }
+    }
+
+    target.addEventListener("change", () => refresh(true));
+    panel.querySelectorAll("select.opt").forEach((s) => s.addEventListener("change", () => refresh(false)));
+
+    panel.querySelector(".copy").addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      try { await navigator.clipboard.writeText(preview.textContent); btn.textContent = "Copied"; }
+      catch (e) { btn.textContent = "Select and copy"; }
+      setTimeout(() => { btn.textContent = "Copy"; }, 1500);
+    });
+
+    runBtn.addEventListener("click", async () => {
+      runError.textContent = "";
+      runBtn.disabled = true;
+      try {
+        const data = values();
+        const optData = {};
+        for (const [k, v] of Object.entries(data)) optData[k] = v;
+        optData.expected_command = preview.textContent;
+        const res = await post("/engagements/" + engagement + "/modules/" + moduleId + "/run", optData);
+        if (!res.matches_preview) {
+          runError.textContent = "Note: the queued command differs from the preview. Check the job page.";
+          preview.textContent = res.command;
+        }
+        runBtn.textContent = "Queued #" + res.job_id;
+        setTimeout(() => { runBtn.textContent = "Run"; }, 2000);
+        onQueued(res.job_id);
+      } catch (e) {
+        runError.textContent = e.message;
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+
+    refresh(false);
+  }
+
+  // --- engagement page ----------------------------------------------------------
+  function initEngagement(engagementId) {
+    const out = document.getElementById("live-output");
+    const title = document.getElementById("live-title");
+    const status = document.getElementById("live-status");
+    const queueInfo = document.getElementById("live-queue");
+    const stopBtn = document.getElementById("live-stop");
+    const consoleView = Console(out, document.getElementById("live-pause"));
+    let attached = null;
+    let lastLatest = null;
+
+    async function refreshSections() {
+      try {
+        const res = await fetch(location.pathname);
+        const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        const fresh = doc.getElementById("refreshable");
+        const current = document.getElementById("refreshable");
+        if (fresh && current) {
+          const openDetails = new Set([...current.querySelectorAll("details[open] summary")].map((s) => s.textContent));
+          current.innerHTML = fresh.innerHTML;
+          current.querySelectorAll("details summary").forEach((s) => { if (openDetails.has(s.textContent)) s.parentElement.open = true; });
+          bindTriage(current);
+        }
+        // Newly discovered services can add targets to the panels, so refresh the target lists too.
+        doc.querySelectorAll(".panel").forEach((freshPanel) => {
+          const panel = document.querySelector('.panel[data-module="' + freshPanel.dataset.module + '"]');
+          const freshSel = freshPanel.querySelector("select.target");
+          const sel = panel && panel.querySelector("select.target");
+          if (freshSel && sel && freshSel.options.length !== sel.options.length) {
+            const keep = sel.value;
+            sel.innerHTML = freshSel.innerHTML;
+            if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+          }
+        });
+      } catch (e) { /* try again on the next change */ }
+    }
+
+    function show(job) {
+      title.textContent = "Job #" + job.id + " · " + job.module + " · " + job.target;
+      status.hidden = false;
+      status.textContent = job.status;
+      status.className = "pill status-" + job.status;
+      stopBtn.hidden = !(job.status === "running" || job.status === "queued");
+      stopBtn.onclick = async () => { try { await post("/jobs/" + job.id + "/stop"); } catch (e) { alert(e.message); } };
+    }
+
+    async function poll() {
+      try {
+        const res = await fetch("/engagements/" + engagementId + "/status");
+        const data = await res.json();
+        queueInfo.textContent = data.queued.length ? "Queue: " + data.queued.length + " waiting" : "";
+        const running = data.running;
+        if (running && attached !== running.id) {
+          attached = running.id;
+          show(running);
+          consoleView.attach(running.id, (end) => {
+            status.textContent = end.status;
+            status.className = "pill status-" + end.status;
+            stopBtn.hidden = true;
+            if (end.summary) {
+              const div = document.createElement("div");
+              div.className = end.parse_status === "failed" || end.parse_status === "empty" ? "a-33" : "a-92";
+              div.textContent = "── " + end.status + ": " + end.summary;
+              out.appendChild(div);
+              out.scrollTop = out.scrollHeight;
+            }
+            refreshSections();
+          });
+        } else if (!running && !attached && data.latest) {
+          attached = data.latest.id;
+          show(data.latest);
+          consoleView.attach(data.latest.id, null);
+        }
+        if (data.latest && lastLatest !== null && data.latest.id !== lastLatest) refreshSections();
+        if (data.latest) lastLatest = data.latest.id;
+      } catch (e) { /* RunBook may be restarting */ }
+    }
+
+    document.querySelectorAll(".panel").forEach((p) => bindPanel(p, () => { setTimeout(poll, 300); }));
+    bindTriage(document);
+
+    const form = document.getElementById("check-form");
+    const result = document.getElementById("check-result");
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      try {
+        const r = await post("/engagements/" + engagementId + "/check", { target: form.elements["target"].value });
+        result.textContent = r.reason;
+        result.style.color = r.allowed ? "var(--success)" : "var(--danger)";
+      } catch (e) { result.textContent = e.message; }
+    });
+
+    poll();
+    setInterval(poll, 2000);
+  }
+
+  // --- job page -----------------------------------------------------------------
+  function initJob(jobId, active) {
+    const consoleView = Console(document.getElementById("live-output"), document.getElementById("live-pause"));
+    const stop = document.getElementById("job-stop");
+    if (stop) stop.addEventListener("click", async () => { try { await post("/jobs/" + jobId + "/stop"); } catch (e) { alert(e.message); } });
+    consoleView.attach(jobId, () => { if (active) setTimeout(() => location.reload(), 600); });
+    bindTriage(document);
+  }
+
+  window.RunBook = { initEngagement, initJob, ansiToHtml };
+})();

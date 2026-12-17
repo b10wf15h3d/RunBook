@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}RunBook{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">RunBook</a>
+  {% if engagement and engagements %}
+  <select class="engagement-switch" aria-label="Engagement" onchange="location.href='/engagements/'+this.value">
+    {% for e in engagements %}
+    <option value="{{ e.id }}" {% if e.id == engagement.id %}selected{% endif %}>{{ e.name }}{% if e.client %} · {{ e.client }}{% endif %}</option>
+    {% endfor %}
+  </select>
+  {% set status = engagement_status(engagement) %}
+  <span class="pill pill-{{ status[1] }}">{{ status[0] }}</span>
+  {% if engagement.proxy %}<span class="pill pill-accent" title="Supporting tools send traffic through this proxy">Proxy {{ engagement.proxy }}</span>{% endif %}
+  {% endif %}
+  <span class="spacer"></span>
+  {% if engagement %}
+  <a class="button" href="/engagements/{{ engagement.id }}/activity">Activity log</a>
+  <a class="button" href="/engagements/{{ engagement.id }}/edit">Edit engagement</a>
+  {% endif %}
+  <button class="button danger" id="stop-all" type="button" title="Stop the running job and clear the queue">Stop everything</button>
+</header>
+<main class="wrap">
+{% block content %}{% endblock %}
+</main>
+<script src="/static/app.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

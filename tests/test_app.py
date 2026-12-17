@@ -1,0 +1,189 @@
+"""End-to-end tests through the web app, using the stand-in tools in tests/fakebin."""
+import json
+import os
+import time
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+TODAY = date.today()
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def make_engagement(client, prod="portal.example.test\nhttps://portal.example.test", nonprod="", **extra):
+    data = {"name": extra.get("name", "ACME test"), "client": "ACME",
+            "start_date": extra.get("start", (TODAY - timedelta(days=1)).isoformat()),
+            "end_date": extra.get("end", (TODAY + timedelta(days=3)).isoformat()),
+            "prod": prod, "nonprod": nonprod, "proxy": extra.get("proxy", "")}
+    res = client.post("/engagements", data=data, follow_redirects=False)
+    assert res.status_code == 303, res.text
+    return int(res.headers["location"].rsplit("/", 1)[1])
+
+
+def wait_for(client, job_id, timeout=20):
+    end = time.time() + timeout
+    while time.time() < end:
+        page = client.get(f"/jobs/{job_id}").text
+        status = page.split('id="job-status">', 1)[1].split("<", 1)[0]
+        if status not in ("queued", "running"):
+            return status
+        time.sleep(0.2)
+    raise AssertionError("job did not finish")
+
+
+def test_form_validation(client):
+    res = client.post("/engagements", data={"name": "", "start_date": "2026-12-10", "end_date": "2026-12-01",
+                                            "prod": "ftp://bad", "nonprod": "", "proxy": "socks"})
+    assert "Name is required" in res.text
+    assert "End date is before the start date" in res.text
+    assert "ftp://bad" in res.text
+    assert "Proxy must look like" in res.text
+
+
+def test_check_target_endpoint(client):
+    eid = make_engagement(client)
+    ok = client.post(f"/engagements/{eid}/check", data={"target": "https://PORTAL.example.test/x"}).json()
+    bad = client.post(f"/engagements/{eid}/check", data={"target": "https://evil.test"}).json()
+    assert ok["allowed"] and not bad["allowed"]
+
+
+def test_full_flow_nmap_feeds_web_modules(client):
+    eid = make_engagement(client, prod="portal.example.test", proxy="http://127.0.0.1:8080")
+    page = client.get(f"/engagements/{eid}").text
+    assert "Nmap" in page and "Feroxbuster" in page and "-T2" in page   # production default in preview
+
+    preview = client.get(f"/engagements/{eid}/modules/nmap/preview",
+                         params={"target": "portal.example.test", "opt_timing": "T3"}).json()
+    assert preview["allowed"] and "-T3" in preview["command"]
+    assert any("Burp" in w for w in preview["warnings"])
+
+    res = client.post(f"/engagements/{eid}/modules/nmap/run",
+                      data={"target": "portal.example.test", "opt_timing": "T3",
+                            "expected_command": preview["command"]}).json()
+    assert res["matches_preview"], res
+    assert wait_for(client, res["job_id"]) == "finished"
+
+    job_page = client.get(f"/jobs/{res['job_id']}").text
+    assert "1 host(s) up, 5 open port(s), 3 web service(s)" in job_page
+    for name in ("command.txt", "versions.txt", "stdout.log", "nmap.xml", "nmap.txt", "findings.json"):
+        assert name in job_page
+    command_file = client.get(f"/jobs/{res['job_id']}/files/command.txt").text.strip()
+    assert command_file == preview["command"]
+    assert "\x1b" not in client.get(f"/jobs/{res['job_id']}/files/stdout.log").text
+
+    # Discovered web services are now targets for the web modules
+    page = client.get(f"/engagements/{eid}").text
+    assert "https://portal.example.test:8443" in page
+
+    preview = client.get(f"/engagements/{eid}/modules/feroxbuster/preview",
+                         params={"target": "https://portal.example.test:8443", "reset": "1"}).json()
+    assert "--rate-limit 10" in preview["command"] and "-p http://127.0.0.1:8080" in preview["command"]
+    res = client.post(f"/engagements/{eid}/modules/feroxbuster/run",
+                      data={"target": "https://portal.example.test:8443"}).json()
+    assert wait_for(client, res["job_id"]) == "finished"
+    versions = client.get(f"/jobs/{res['job_id']}/files/versions.txt").text
+    assert "sha256" in versions and "0.0-fake" in versions
+
+    findings = json.loads(client.get(f"/jobs/{res['job_id']}/files/findings.json").text)
+    assert findings["parse_status"] == "ok" and len(findings["findings"]) == 3
+
+    for module_id in ("whatweb", "nikto"):
+        res = client.post(f"/engagements/{eid}/modules/{module_id}/run",
+                          data={"target": "https://portal.example.test"}).json()
+        assert wait_for(client, res["job_id"]) == "finished"
+
+    page = client.get(f"/engagements/{eid}").text
+    assert "Potentially sensitive path: /.git/HEAD" in page
+    assert "The anti-clickjacking X-Frame-Options header is not present" in page
+
+    activity = client.get(f"/engagements/{eid}/activity").text
+    assert "job queued" in activity and "job finished" in activity and "scope changed" in activity
+
+
+def test_run_refuses_out_of_scope_and_bad_options(client):
+    eid = make_engagement(client, prod="https://portal.example.test")
+    bad_target = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "https://evil.test"})
+    assert bad_target.status_code == 400 and "in-scope" in bad_target.json()["error"]
+    bad_opt = client.post(f"/engagements/{eid}/modules/whatweb/run",
+                          data={"target": "https://portal.example.test", "opt_aggression": "4"})
+    assert bad_opt.status_code == 400
+    # A URL scope entry doesn't allow port scanning the host
+    no_host = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"})
+    assert no_host.status_code == 400
+
+
+def test_run_refused_outside_dates(client):
+    past = TODAY - timedelta(days=10)
+    eid = make_engagement(client, name="Old", start=past.isoformat(), end=(past + timedelta(days=2)).isoformat())
+    res = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"})
+    assert res.status_code == 400 and "ended" in res.json()["error"]
+
+
+def test_parse_failure_is_never_clean(client):
+    os.environ["FAKE_NIKTO_FIXTURE"] = "nikto_malformed.json"
+    try:
+        eid = make_engagement(client, name="Parse fail")
+        res = client.post(f"/engagements/{eid}/modules/nikto/run", data={"target": "https://portal.example.test"}).json()
+        assert wait_for(client, res["job_id"]) == "finished"
+        page = client.get(f"/jobs/{res['job_id']}").text
+        assert "Parse failed: check raw output" in page
+    finally:
+        del os.environ["FAKE_NIKTO_FIXTURE"]
+
+
+def test_stop_and_stop_all(client):
+    os.environ["FAKE_DELAY"] = "0.5"
+    os.environ["FAKE_LINES"] = "40"
+    try:
+        eid = make_engagement(client, name="Stopping")
+        first = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
+        second = client.post(f"/engagements/{eid}/modules/whatweb/run",
+                             data={"target": "https://portal.example.test"}).json()
+        time.sleep(1.5)
+        status = client.get(f"/engagements/{eid}/status").json()
+        assert status["running"]["id"] == first["job_id"]
+        assert [j["id"] for j in status["queued"]] == [second["job_id"]]
+        assert client.post("/stop-all").json()["stopped"] == 2
+        assert wait_for(client, first["job_id"]) == "stopped"
+        assert wait_for(client, second["job_id"]) == "stopped"
+        log = client.get(f"/jobs/{first['job_id']}/files/stdout.log").text
+        assert "line 1 of 40" in log and "line 40 of 40" not in log
+    finally:
+        del os.environ["FAKE_DELAY"], os.environ["FAKE_LINES"]
+
+
+def test_stream_replays_output(client):
+    eid = make_engagement(client, name="Stream")
+    res = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "https://portal.example.test"}).json()
+    wait_for(client, res["job_id"])
+    with client.stream("GET", f"/jobs/{res['job_id']}/stream") as stream:
+        body = "".join(stream.iter_text())
+    assert "line 5 of 5" in body and "event: end" in body
+
+
+def test_triage_update(client):
+    eid = make_engagement(client, name="Triage")
+    res = client.post(f"/engagements/{eid}/modules/nikto/run", data={"target": "https://portal.example.test"}).json()
+    wait_for(client, res["job_id"])
+    findings = json.loads(client.get(f"/jobs/{res['job_id']}/files/findings.json").text)
+    assert findings["findings"]
+    page = client.get(f"/jobs/{res['job_id']}").text
+    finding_id = int(page.split('class="triage" data-id="', 1)[1].split('"', 1)[0])
+    assert client.post(f"/findings/{finding_id}", data={"triage": "confirmed"}).json()["triage"] == "confirmed"
+    assert client.post(f"/findings/{finding_id}", data={"triage": "bogus"}).status_code == 400
+
+
+def test_file_route_blocks_traversal(client):
+    eid = make_engagement(client, name="Files")
+    res = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "https://portal.example.test"}).json()
+    wait_for(client, res["job_id"])
+    assert client.get(f"/jobs/{res['job_id']}/files/..%2F..%2Fconfig.toml").status_code == 404

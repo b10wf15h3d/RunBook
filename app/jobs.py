@@ -1,0 +1,339 @@
+"""The job runner: one job at a time, live output, evidence folders, parsing.
+
+Jobs run in a background thread inside the portal process, so they carry on if the
+browser is closed. Each tool runs under a pseudo-terminal so it doesn't buffer its
+output, and in its own process group so Stop can end it and anything it started.
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import pty
+import queue
+import re
+import shlex
+import signal
+import struct
+import subprocess
+import termios
+import threading
+import traceback
+from datetime import datetime
+from pathlib import Path
+
+from sqlmodel import select
+
+from app.core import engagement_folder, scope_entries
+from app.db import log_activity, session_scope
+from app.models import Engagement, Finding, Job, Service
+from app.registry import get_module
+from app.scope import ScopeError, in_scope, normalise
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1b[@-Z\\-_]")
+MAX_MEMORY_LINES = 20000
+ACTIVE = ("queued", "running")
+
+
+def strip_ansi(text: str) -> str:
+    return ANSI_RE.sub("", text)
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+class JobRunner:
+    def __init__(self) -> None:
+        self._queue: "queue.Queue[int]" = queue.Queue()
+        self._lock = threading.Lock()
+        self._output: dict[int, list[str]] = {}
+        self._proc: subprocess.Popen | None = None
+        self._current: int | None = None
+        self._stop_requested: set[int] = set()
+        self._thread: threading.Thread | None = None
+
+    # --- control --------------------------------------------------------------
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        with session_scope() as session:
+            for job in session.exec(select(Job).where(Job.status == "running")):
+                job.status = "failed"
+                job.error = "Interrupted: RunBook was restarted while this job was running"
+                job.finished_at = datetime.now()
+                session.add(job)
+            session.commit()
+            for job in session.exec(select(Job).where(Job.status == "queued").order_by(Job.id)):
+                self._queue.put(job.id)
+        self._thread = threading.Thread(target=self._worker, name="runbook-jobs", daemon=True)
+        self._thread.start()
+
+    def enqueue(self, job_id: int) -> None:
+        self._queue.put(job_id)
+
+    @property
+    def current_job(self) -> int | None:
+        return self._current
+
+    def stop(self, job_id: int) -> bool:
+        with session_scope() as session:
+            job = session.get(Job, job_id)
+            if not job or job.status not in ACTIVE:
+                return False
+            if job.status == "queued":
+                job.status = "stopped"
+                job.finished_at = datetime.now()
+                job.summary = "Removed from the queue before it started"
+                session.add(job)
+                session.commit()
+                log_activity(session, job.engagement_id, "job stopped", f"Job #{job_id} removed from queue")
+                return True
+        with self._lock:
+            if self._current == job_id and self._proc:
+                self._stop_requested.add(job_id)
+                self._terminate(self._proc)
+                return True
+        return False
+
+    def stop_all(self) -> int:
+        count = 0
+        with session_scope() as session:
+            for job in session.exec(select(Job).where(Job.status == "queued")):
+                job.status = "stopped"
+                job.finished_at = datetime.now()
+                job.summary = "Removed from the queue by Stop everything"
+                session.add(job)
+                count += 1
+            session.commit()
+            log_activity(session, None, "stop everything", f"{count} queued job(s) cleared")
+        current = self._current
+        if current is not None and self.stop(current):
+            count += 1
+        return count
+
+    @staticmethod
+    def _terminate(proc: subprocess.Popen) -> None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+
+        def kill_later() -> None:
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        threading.Thread(target=kill_later, daemon=True).start()
+
+    # --- output ---------------------------------------------------------------
+    def lines(self, job_id: int, start: int = 0) -> list[str]:
+        """Output lines from index `start`. Falls back to stdout.log for jobs from earlier sessions."""
+        with self._lock:
+            if job_id in self._output:
+                return self._output[job_id][start:]
+        with session_scope() as session:
+            job = session.get(Job, job_id)
+            folder = Path(job.folder) if job and job.folder else None
+        if folder and (folder / "stdout.log").exists():
+            text = (folder / "stdout.log").read_text(encoding="utf-8", errors="replace")
+            loaded = [re.sub(r"^\[[^\]]*\] ", "", line) for line in text.splitlines()]
+            with self._lock:
+                self._output.setdefault(job_id, loaded)
+                return self._output[job_id][start:]
+        return []
+
+    def _emit(self, job_id: int, line: str) -> None:
+        with self._lock:
+            buf = self._output.setdefault(job_id, [])
+            buf.append(line)
+            if len(buf) > MAX_MEMORY_LINES:
+                del buf[: len(buf) - MAX_MEMORY_LINES]
+
+    # --- worker ---------------------------------------------------------------
+    def _worker(self) -> None:
+        while True:
+            job_id = self._queue.get()
+            try:
+                self._run(job_id)
+            except Exception:
+                with session_scope() as session:
+                    job = session.get(Job, job_id)
+                    if job:
+                        job.status = "failed"
+                        job.error = traceback.format_exc(limit=5)
+                        job.finished_at = datetime.now()
+                        session.add(job)
+                        session.commit()
+            finally:
+                with self._lock:
+                    self._current = None
+                    self._proc = None
+
+    def _run(self, job_id: int) -> None:
+        with session_scope() as session:
+            job = session.get(Job, job_id)
+            if not job or job.status != "queued":
+                return
+            engagement = session.get(Engagement, job.engagement_id)
+            module = get_module(job.module)
+            if module is None:
+                raise RuntimeError(f"Module '{job.module}' is no longer available")
+            command: list[str] = json.loads(job.command)
+            options: dict[str, str] = json.loads(job.options)
+
+            started = datetime.now()
+            folder = engagement_folder(engagement) / module.id / f"{started:%Y-%m-%d_%H%M%S}_job{job.id}"
+            folder.mkdir(parents=True, exist_ok=False)
+            job.folder = str(folder)
+            job.status = "running"
+            job.started_at = started
+            session.add(job)
+            session.commit()
+            with self._lock:
+                self._current = job.id
+                self._output[job.id] = []
+            log_activity(session, job.engagement_id, "job started", f"Job #{job.id} {module.name} on {job.target}")
+            target = job.target
+
+        (folder / "command.txt").write_text(shlex.join(command) + "\n", encoding="utf-8")
+        self._write_versions(folder, module, options)
+        exit_code = self._execute(job_id, command, folder)
+
+        stopped = job_id in self._stop_requested
+        self._stop_requested.discard(job_id)
+        if stopped:
+            status = "stopped"
+        elif exit_code in module.ok_exit_codes:
+            status = "finished"
+        else:
+            status = "failed"
+
+        findings, services, parse_status, summary = [], [], "", ""
+        try:
+            result = module.parse(folder, target)
+            findings, services, parse_status, summary = result.findings, result.services, result.status, result.summary
+        except Exception as exc:  # ParseError or anything unexpected: never report a clean result
+            parse_status = "failed"
+            summary = f"Parse failed: check raw output ({exc})"
+        if stopped and parse_status != "failed":
+            summary = f"Stopped early, results may be partial. {summary}"
+        (folder / "findings.json").write_text(json.dumps({
+            "job": job_id, "module": module.id, "target": target, "parse_status": parse_status,
+            "summary": summary, "findings": [f.as_dict() for f in findings],
+        }, indent=2), encoding="utf-8")
+
+        with session_scope() as session:
+            job = session.get(Job, job_id)
+            job.status = status
+            job.exit_code = exit_code
+            job.finished_at = datetime.now()
+            job.parse_status = parse_status
+            job.summary = summary
+            if status == "failed" and not job.error:
+                job.error = f"{module.binary} exited with code {exit_code}"
+            session.add(job)
+            for f in findings:
+                session.add(Finding(engagement_id=job.engagement_id, job_id=job.id, module=module.id,
+                                    target=f.target or target, title=f.title, severity=f.severity,
+                                    detail=f.detail, raw_file=f.raw_file))
+            session.commit()
+            if services:
+                self._save_services(session, job, services)
+            log_activity(session, job.engagement_id, f"job {status}",
+                         f"Job #{job.id} {module.name} on {target}: exit {exit_code}. {summary}")
+
+    def _execute(self, job_id: int, command: list[str], folder: Path) -> int:
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 220, 0, 0))
+        env = dict(os.environ, TERM="xterm-256color", COLUMNS="220", LINES="50")
+        try:
+            proc = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=slave,
+                                    stderr=slave, env=env, start_new_session=True, close_fds=True)
+        except OSError as exc:
+            os.close(slave)
+            os.close(master)
+            self._emit(job_id, f"Could not start {command[0]}: {exc}")
+            (folder / "stdout.log").write_text(f"[{datetime.now():%H:%M:%S}] Could not start: {exc}\n")
+            return 127
+        os.close(slave)
+        with self._lock:
+            self._proc = proc
+
+        pending = b""
+        with (folder / "stdout.log").open("w", encoding="utf-8") as log:
+            def flush_line(raw: bytes) -> None:
+                text = raw.decode("utf-8", errors="replace").rstrip()
+                if not strip_ansi(text).strip():
+                    return
+                self._emit(job_id, text)
+                log.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {strip_ansi(text)}\n")
+                log.flush()
+
+            while True:
+                try:
+                    data = os.read(master, 65536)
+                except OSError:
+                    break
+                if not data:
+                    break
+                pending += data
+                parts = re.split(rb"\r\n|\n|\r", pending)
+                pending = parts.pop()
+                for part in parts:
+                    flush_line(part)
+            if pending:
+                flush_line(pending)
+        os.close(master)
+        return proc.wait()
+
+    @staticmethod
+    def _write_versions(folder: Path, module, options: dict[str, str]) -> None:
+        lines = [f"recorded: {datetime.now():%Y-%m-%d %H:%M:%S}"]
+        cmd = module.version_command()
+        if cmd:
+            try:
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+                text = strip_ansi((out.stdout or out.stderr).strip())
+                lines.append(f"{module.binary} version:")
+                lines += [f"  {line}" for line in text.splitlines()[:5]] or ["  (no output)"]
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                lines.append(f"{module.binary} version: unavailable ({exc})")
+        for name in module.input_files(options):
+            path = Path(name)
+            digest = sha256(path) if path.is_file() else "file not found"
+            lines.append(f"input {name} sha256 {digest}")
+        (folder / "versions.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    @staticmethod
+    def _save_services(session, job: Job, services) -> None:
+        entries = scope_entries(session, job.engagement_id)
+        for data in services:
+            in_scope_flag = False
+            if data.url:
+                try:
+                    in_scope_flag = in_scope(entries, normalise(data.url))[0]
+                except ScopeError:
+                    in_scope_flag = False
+            existing = session.exec(select(Service).where(
+                Service.engagement_id == job.engagement_id, Service.host == data.host,
+                Service.port == data.port, Service.protocol == data.protocol)).first()
+            svc = existing or Service(engagement_id=job.engagement_id, job_id=job.id, host=data.host,
+                                      port=data.port, protocol=data.protocol)
+            svc.job_id = job.id
+            svc.name, svc.product, svc.version = data.name, data.product, data.version
+            svc.tls, svc.url, svc.in_scope = data.tls, data.url, in_scope_flag
+            svc.discovered_at = datetime.now()
+            session.add(svc)
+        session.commit()
+
+
+runner = JobRunner()

@@ -1,0 +1,6 @@
+{"type":"configuration","wordlist":"/usr/share/seclists/Discovery/Web-Content/raft-medium-directories.txt","config":"","proxy":"","target_url":"https://portal.example.test"}
+{"type":"response","url":"https://portal.example.test/admin","original_url":"https://portal.example.test","path":"/admin","wildcard":false,"status":302,"method":"GET","content_length":0,"line_count":0,"word_count":0,"headers":{},"extension":""}
+{"type":"response","url":"https://portal.example.test/images","original_url":"https://portal.example.test","path":"/images","wildcard":false,"status":301,"method":"GET","content_length":178,"line_count":7,"word_count":11,"headers":{},"extension":""}
+{"type":"response","url":"https://portal.example.test/.git/HEAD","original_url":"https://portal.example.test","path":"/.git/HEAD","wildcard":false,"status":200,"method":"GET","content_length":23,"line_count":1,"word_count":2,"headers":{},"extension":""}
+{"type":"response","url":"https://portal.example.test/login","original_url":"https://portal.example.test","path":"/login","wildcard":false,"status":200,"method":"GET","content_length":4120,"line_count":88,"word_count":301,"headers":{},"extension":""}
+{"type":"statistics","timeouts":0,"requests":30000,"expected_per_scan":30000,"total_expected":30000,"errors":0,"successes":4}

@@ -1,0 +1,11 @@
+# Client data and local settings: never commit these
+results/
+*.db
+*.db-journal
+config.toml
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

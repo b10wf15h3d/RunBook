@@ -1,0 +1,57 @@
+import pytest
+
+from modules.base import Context
+from modules.feroxbuster import module as ferox
+from modules.nikto import module as nikto
+from modules.nmap import module as nmap
+from modules.whatweb import module as whatweb
+
+
+def test_nmap_command_defaults():
+    opts = nmap.resolve_options({}, production=False)
+    cmd = nmap.build_command("portal.example.test", opts, Context())
+    assert cmd == ["nmap", "-sT", "-sV", "-Pn", "-T3", "--top-ports", "1000", "--open",
+                   "-oX", "nmap.xml", "-oN", "nmap.txt", "portal.example.test"]
+
+
+def test_production_defaults_are_gentler():
+    assert nmap.resolve_options({}, production=True)["timing"] == "T2"
+    assert nikto.resolve_options({}, production=True)["pause"] == "1"
+    prod = ferox.resolve_options({}, production=True)
+    assert prod["rate"] == "10" and prod["depth"] == "1"
+
+
+def test_explicit_choice_beats_default_unless_reset():
+    assert nmap.resolve_options({"timing": "T4"}, production=True)["timing"] == "T4"
+    assert nmap.resolve_options({"timing": "T4"}, production=True, use_defaults=True)["timing"] == "T2"
+
+
+@pytest.mark.parametrize("module,name,value", [
+    (nmap, "timing", "T5"),
+    (nmap, "ports", "1-65535; rm -rf /"),
+    (ferox, "wordlist", "/etc/shadow"),
+    (whatweb, "aggression", "4"),
+])
+def test_values_outside_choices_are_refused(module, name, value):
+    with pytest.raises(ValueError):
+        module.resolve_options({name: value}, production=False)
+
+
+def test_proxy_flags():
+    ctx = Context(proxy="http://127.0.0.1:8080")
+    assert whatweb.build_command("https://a.test", whatweb.resolve_options({}, False), ctx)[-3:] == \
+        ["--proxy", "127.0.0.1:8080", "https://a.test"]
+    assert nikto.build_command("https://a.test", nikto.resolve_options({}, False), ctx)[-2:] == \
+        ["-useproxy", "http://127.0.0.1:8080"]
+    assert ferox.build_command("https://a.test", ferox.resolve_options({}, False), ctx)[-2:] == \
+        ["-p", "http://127.0.0.1:8080"]
+    assert not nmap.supports_proxy
+
+
+def test_ferox_command_and_wordlist():
+    opts = ferox.resolve_options({}, production=False)
+    assert opts["wordlist"].endswith("raft-medium-directories.txt")
+    cmd = ferox.build_command("https://a.test", opts, Context())
+    assert cmd[:3] == ["feroxbuster", "-u", "https://a.test"]
+    assert cmd[cmd.index("-s") + 1:cmd.index("-s") + 3] == ["200", "204"]
+    assert "-k" in cmd and "--json" in cmd

@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}{{ engagement.name }} · RunBook{% endblock %}
+{% block content %}
+<div id="engagement" data-id="{{ engagement.id }}"></div>
+
+{% if load_errors %}
+<div class="alert alert-danger"><strong>Some modules failed to load.</strong>{% for e in load_errors %}<pre>{{ e }}</pre>{% endfor %}</div>
+{% endif %}
+
+<section class="card row scope-bar">
+  <span class="muted">Scope</span>
+  {% for entry in entries %}
+  <span class="pill {{ 'pill-danger' if entry.production else 'pill-neutral' }}">{{ entry.value }} · {{ 'prod' if entry.production else 'non-prod' }}</span>
+  {% else %}
+  <span class="muted">No targets yet. <a href="/engagements/{{ engagement.id }}/edit">Add scope</a></span>
+  {% endfor %}
+  <span class="spacer"></span>
+  <form class="row check-form" id="check-form">
+    <input name="target" placeholder="Check a target against scope" aria-label="Target to check">
+    <button class="button" type="submit">Check</button>
+  </form>
+  <span id="check-result" class="small"></span>
+</section>
+
+<section class="panels">
+  {% for p in panels %}
+  {% set m = p.module %}
+  <div class="card panel" data-module="{{ m.id }}" data-engagement="{{ engagement.id }}">
+    <div class="panel-title">{{ m.name }}</div>
+    <div class="muted small">{{ m.description }}</div>
+    {% if not m.installed() %}<div class="note note-danger">{{ m.binary }} isn't installed or isn't on PATH</div>{% endif %}
+    {% if p.error %}
+      <div class="note">{{ p.error }}</div>
+    {% else %}
+      <label class="field">Target
+        <select name="target" class="target">
+          {% for value, prod in p.targets %}
+          <option value="{{ value }}">{{ value }}{{ ' (prod)' if prod else '' }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% for opt in p.options %}
+      <label class="field" {% if opt.help %}title="{{ opt.help }}"{% endif %}>{{ opt.label }}
+        {% if opt.choices %}
+        <select name="opt_{{ opt.name }}" class="opt">
+          {% for c in opt.choices %}
+          <option value="{{ c.value }}" {% if p.prepared.options[opt.name] == c.value %}selected{% endif %}>{{ c.label }}</option>
+          {% endfor %}
+        </select>
+        {% else %}
+        <span class="note">None found. Check wordlist_dirs in config.toml.</span>
+        {% endif %}
+      </label>
+      {% endfor %}
+      <div class="field-label">Command</div>
+      <pre class="preview">{{ p.command }}</pre>
+      <div class="warnings small">{% for w in p.prepared.warnings %}<div class="note">{{ w }}</div>{% endfor %}</div>
+      <div class="scope-state small"></div>
+      <div class="row panel-actions">
+        <button class="button copy" type="button" title="Copy command">Copy</button>
+        <button class="button primary run" type="button">Run</button>
+      </div>
+      <div class="run-error small"></div>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+
+<section class="card" id="live">
+  <div class="row">
+    <span class="panel-title" id="live-title">No job running</span>
+    <span class="pill pill-neutral" id="live-status" hidden></span>
+    <span class="muted small" id="live-queue"></span>
+    <span class="spacer"></span>
+    <button class="button" id="live-pause" type="button">Pause scroll</button>
+    <button class="button" id="live-stop" type="button" hidden>Stop</button>
+  </div>
+  <pre class="console" id="live-output">Output from the running job appears here.</pre>
+</section>
+
+<div id="refreshable">
+<section class="card table-card">
+  <div class="row card-head"><span class="panel-title">Jobs</span></div>
+  {% if jobs %}
+  <table class="table">
+    <thead><tr><th>#</th><th>Module</th><th>Target</th><th>Status</th><th>Result</th><th>Started</th></tr></thead>
+    <tbody>
+    {% for j in jobs %}
+    <tr>
+      <td><a href="/jobs/{{ j.id }}">{{ j.id }}</a></td>
+      <td>{{ modules[j.module].name if j.module in modules else j.module }}</td>
+      <td class="mono">{{ j.target }}</td>
+      <td><span class="pill status-{{ j.status }}">{{ j.status }}</span></td>
+      <td class="{{ 'warn' if j.parse_status in ('failed', 'empty') else '' }}">{{ j.summary or j.error }}</td>
+      <td class="nowrap">{{ j.started_at.strftime('%d %b %H:%M') if j.started_at else '' }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted pad">No jobs yet. Choose a module above and press Run.</p>{% endif %}
+</section>
+
+{% if services %}
+<section class="card table-card">
+  <div class="row card-head"><span class="panel-title">Discovered services</span><span class="muted small">From Nmap. In-scope web services are offered as targets in the web modules.</span></div>
+  <table class="table">
+    <thead><tr><th>Host</th><th>Port</th><th>Service</th><th>Product</th><th>Web URL</th><th>In scope</th></tr></thead>
+    <tbody>
+    {% for s in services %}
+    <tr>
+      <td class="mono">{{ s.host }}</td><td>{{ s.port }}/{{ s.protocol }}</td><td>{{ s.name }}{{ ' (TLS)' if s.tls else '' }}</td>
+      <td>{{ s.product }} {{ s.version }}</td><td class="mono">{{ s.url }}</td>
+      <td>{% if s.url %}{{ 'Yes' if s.in_scope else 'No' }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section class="card table-card">
+  <div class="row card-head"><span class="panel-title">Findings</span><span class="muted small">{{ findings|length }} total. Every finding links to the raw output it came from.</span></div>
+  {% if findings %}
+  <table class="table findings">
+    <thead><tr><th>Severity</th><th>Finding</th><th>Target</th><th>Triage</th><th>Notes</th><th>Evidence</th></tr></thead>
+    <tbody>
+    {% for f in findings %}
+    <tr>
+      <td><span class="pill sev-{{ f.severity }}">{{ f.severity }}</span></td>
+      <td><details><summary>{{ f.title }}</summary><pre class="detail">{{ f.detail }}</pre></details><span class="muted small">{{ modules[f.module].name if f.module in modules else f.module }} · job #{{ f.job_id }}</span></td>
+      <td class="mono">{{ f.target }}</td>
+      <td><select class="triage" data-id="{{ f.id }}" aria-label="Triage">
+        {% for key, label in TRIAGE.items() %}<option value="{{ key }}" {% if f.triage == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></td>
+      <td><input class="notes" data-id="{{ f.id }}" value="{{ f.notes }}" placeholder="Add a note" aria-label="Notes"></td>
+      <td>{% if f.raw_file %}<a href="/jobs/{{ f.job_id }}/files/{{ f.raw_file }}" target="_blank">{{ f.raw_file }}</a>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted pad">Findings from parsed tool output appear here.</p>{% endif %}
+</section>
+</div>
+{% endblock %}
+{% block scripts %}<script>RunBook.initEngagement({{ engagement.id }});</script>{% endblock %}

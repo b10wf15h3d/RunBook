@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if engagement else 'New' }} engagement · RunBook{% endblock %}
+{% block content %}
+<section class="card form-card">
+  <h1>{{ 'Edit engagement' if engagement else 'New engagement' }}</h1>
+  {% if errors %}
+  <div class="alert alert-danger">
+    <strong>Fix these before saving:</strong>
+    <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  <form method="post" action="{{ '/engagements/%d' % engagement.id if engagement else '/engagements' }}">
+    <div class="grid-2">
+      <label>Name<input name="name" value="{{ values.name }}" required placeholder="ACME-2026-12 customer portal"></label>
+      <label>Client<input name="client" value="{{ values.client }}" placeholder="ACME Ltd"></label>
+      <label>Start date<input type="date" name="start_date" value="{{ values.start_date }}" required></label>
+      <label>End date<input type="date" name="end_date" value="{{ values.end_date }}" required></label>
+    </div>
+    <div class="grid-2">
+      <label>Production targets
+        <textarea name="prod" rows="6" placeholder="https://portal.acme-client.com&#10;api.acme-client.com&#10;203.0.113.10">{{ values.prod }}</textarea>
+        <small>One per line. Gentler defaults are used for these.</small>
+      </label>
+      <label>Non-production targets
+        <textarea name="nonprod" rows="6" placeholder="https://staging.acme-client.com">{{ values.nonprod }}</textarea>
+        <small>One per line.</small>
+      </label>
+    </div>
+    <p class="muted small">Scope entries can be URLs, hostnames, IP addresses or CIDR networks. A URL allows only that URL and paths beneath it. A hostname or IP also allows port scanning that host and any web service on it. No DNS lookups are made, so a hostname never matches an IP entry.</p>
+    <div class="grid-2">
+      <label>Upstream proxy (optional)<input name="proxy" value="{{ values.proxy }}" placeholder="http://127.0.0.1:8080"><small>Supporting tools send their traffic through this, e.g. Burp.</small></label>
+      <label>Results folder (optional)<input name="results_dir" value="{{ values.results_dir }}" placeholder="Default: results/&lt;engagement&gt;"><small>Where raw evidence for this engagement is saved.</small></label>
+    </div>
+    <label>Notes<textarea name="notes" rows="3">{{ values.notes }}</textarea></label>
+    <div class="row">
+      <button class="button primary" type="submit">Save engagement</button>
+      <a class="button" href="{{ '/engagements/%d' % engagement.id if engagement else '/' }}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

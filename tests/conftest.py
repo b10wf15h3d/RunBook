@@ -1,0 +1,28 @@
+"""Test setup: an isolated database, results folder and wordlist folder, and stand-in tools on PATH.
+
+This runs before any app module is imported, so the settings pick up the test config.
+"""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+_tmp = Path(tempfile.mkdtemp(prefix="runbook-test-"))
+(_tmp / "wordlists").mkdir()
+(_tmp / "wordlists" / "raft-medium-directories.txt").write_text("admin\nimages\n.git/HEAD\nlogin\n")
+(_tmp / "wordlists" / "common.txt").write_text("index\n")
+(_tmp / "config.toml").write_text(
+    f'bind = "127.0.0.1"\nport = 8000\nresults_dir = "{_tmp / "results"}"\n'
+    f'database = "{_tmp / "test.db"}"\nwordlist_dirs = ["{_tmp / "wordlists"}"]\n'
+)
+os.environ["RUNBOOK_CONFIG"] = str(_tmp / "config.toml")
+for _tool in (ROOT / "tests" / "fakebin").iterdir():
+    if not _tool.name.startswith("_"):
+        _tool.chmod(0o755)
+os.environ["PATH"] = str(ROOT / "tests" / "fakebin") + os.pathsep + os.environ.get("PATH", "")
+
+FIXTURES = ROOT / "tests" / "fixtures"
+TMP = _tmp

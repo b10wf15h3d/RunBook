@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card">
+  <div class="row">
+    <h1>Engagements</h1>
+    <span class="spacer"></span>
+    <a class="button primary" href="/engagements/new">New engagement</a>
+  </div>
+  {% if engagements %}
+  <table class="table">
+    <thead><tr><th>Name</th><th>Client</th><th>Dates</th><th>Status</th><th>Scope</th></tr></thead>
+    <tbody>
+    {% for e in engagements %}
+    {% set status = engagement_status(e) %}
+    <tr>
+      <td><a href="/engagements/{{ e.id }}">{{ e.name }}</a></td>
+      <td>{{ e.client }}</td>
+      <td>{{ e.start_date.strftime('%d %b %Y') }} to {{ e.end_date.strftime('%d %b %Y') }}</td>
+      <td><span class="pill pill-{{ status[1] }}">{{ status[0] }}</span></td>
+      <td>{{ counts[e.id] }} target{{ '' if counts[e.id] == 1 else 's' }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Create your first engagement to set its dates and in-scope targets.</p>
+  {% endif %}
+</section>
+{% endblock %}

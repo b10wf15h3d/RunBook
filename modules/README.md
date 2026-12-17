@@ -1,0 +1,72 @@
+# Modules
+
+Each tool is one Python file in this folder. RunBook finds it automatically when it starts and gives it its own panel on the engagement page. You don't need to change any core code.
+
+A module file defines a subclass of `Module` (from `base.py`) and ends with `module = YourModule()`.
+
+| Part | What it does |
+|---|---|
+| `id`, `name`, `description` | Identify the module and label its panel |
+| `binary` | The command it runs; the panel warns if it isn't installed |
+| `target_type` | `"url"` for web tools, `"host"` for host or network tools such as Nmap |
+| `supports_proxy` | Whether it can send traffic through the engagement's proxy |
+| `ok_exit_codes` | Exit codes that count as success |
+| `options()` | The dropdowns. Only these values are ever accepted. `production_default` sets gentler values for production targets |
+| `build_command()` | Returns the command as a list of arguments. Used for both the preview and the real run. Write output files with relative names: jobs run inside their evidence folder |
+| `parse()` | Reads the tool's output and returns a `ParseResult`. Raise `ParseError` if the output can't be read, so the job shows "parse failed" instead of a clean result |
+| `version_command()` | Records the tool version in `versions.txt` |
+| `input_files()` | Files the job reads, such as wordlists. Their SHA-256 hash goes in `versions.txt` |
+
+## Example: adding sslscan
+
+Save this as `modules/sslscan.py` and restart RunBook:
+
+```python
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
+
+
+class SslscanModule(Module):
+    id = "sslscan"
+    name = "SSLScan"
+    description = "Quick TLS protocol and cipher check."
+    binary = "sslscan"
+    target_type = "url"
+    order = 50
+
+    def options(self):
+        return [Option("checks", "Checks", [
+            Choice("default", "Default"),
+            Choice("nociphers", "Protocols only"),
+        ], default="default")]
+
+    def build_command(self, target, opts, ctx: Context):
+        host = target.split("://", 1)[1]
+        cmd = ["sslscan", "--xml=sslscan.xml"]
+        if opts["checks"] == "nociphers":
+            cmd.append("--no-ciphersuites")
+        return cmd + [host]
+
+    def version_command(self):
+        return ["sslscan", "--version"]
+
+    def parse(self, folder: Path, target: str) -> ParseResult:
+        try:
+            root = ET.fromstring(self.read_text(folder, "sslscan.xml"))
+        except ET.ParseError as exc:
+            raise ParseError(f"sslscan.xml is not valid XML ({exc})") from exc
+        findings = [
+            FindingData(f"{p.get('type', '').upper()} {p.get('version')} enabled", "unrated", target,
+                        raw_file="sslscan.xml")
+            for p in root.iter("protocol")
+            if p.get("enabled") == "1" and (p.get("type") == "ssl" or p.get("version") in ("1.0", "1.1"))
+        ]
+        return ParseResult("ok", f"{len(findings)} legacy protocol(s) enabled", findings)
+
+
+module = SslscanModule()
+```
+
+Then add a sample output to `tests/fixtures/` and a test in `tests/test_parsers.py`, including a malformed sample, so you know the parser fails safely.

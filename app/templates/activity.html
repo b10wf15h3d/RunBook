@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Activity · {{ engagement.name }} · RunBook{% endblock %}
+{% block content %}
+<section class="card table-card">
+  <div class="row card-head">
+    <a href="/engagements/{{ engagement.id }}">&larr; {{ engagement.name }}</a>
+    <span class="panel-title">Activity log</span>
+    <span class="muted small">Every scope change, job and triage change, newest first.</span>
+  </div>
+  <table class="table">
+    <thead><tr><th>Time</th><th>Action</th><th>Detail</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr><td class="nowrap">{{ r.ts.strftime('%Y-%m-%d %H:%M:%S') }}</td><td class="nowrap">{{ r.action }}</td><td class="mono small">{{ r.detail }}</td></tr>
+    {% else %}
+    <tr><td colspan="3" class="muted">Nothing recorded yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

@@ -1,0 +1,53 @@
+"""Settings, loaded from config.toml (or the file named in RUNBOOK_CONFIG)."""
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+DEFAULT_WORDLIST_DIRS = [
+    "/usr/share/seclists/Discovery/Web-Content",
+    "/usr/share/wordlists/dirb",
+    "/usr/share/wordlists/dirbuster",
+]
+
+
+@dataclass
+class Settings:
+    bind: str = "127.0.0.1"
+    port: int = 8000
+    results_dir: Path = BASE_DIR / "results"
+    database: Path = BASE_DIR / "runbook.db"
+    wordlist_dirs: list[str] = field(default_factory=lambda: list(DEFAULT_WORDLIST_DIRS))
+
+
+def _resolve(value: str, base: Path) -> Path:
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else (base / path).resolve()
+
+
+def load_settings() -> Settings:
+    path = Path(os.environ.get("RUNBOOK_CONFIG", BASE_DIR / "config.toml"))
+    settings = Settings()
+    if not path.exists():
+        return settings
+    with path.open("rb") as fh:
+        data = tomllib.load(fh)
+    base = path.resolve().parent
+    if "bind" in data:
+        settings.bind = str(data["bind"])
+    if "port" in data:
+        settings.port = int(data["port"])
+    if "results_dir" in data:
+        settings.results_dir = _resolve(data["results_dir"], base)
+    if "database" in data:
+        settings.database = _resolve(data["database"], base)
+    if "wordlist_dirs" in data:
+        settings.wordlist_dirs = [str(p) for p in data["wordlist_dirs"]]
+    return settings
+
+
+settings = load_settings()

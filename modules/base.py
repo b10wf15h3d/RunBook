@@ -1,0 +1,145 @@
+"""The contract every tool module follows.
+
+A module is one Python file in this folder that defines `module = SomeModule()`.
+RunBook discovers it automatically and gives it its own panel on the engagement page.
+
+The same build_command() function produces both the preview shown in the panel and the
+command that actually runs, so what you review is exactly what runs. Commands are always
+argument lists and are never passed through a shell.
+
+Jobs run with the job's evidence folder as the working directory, so output files are
+written with relative names (e.g. "nmap.xml") and the preview matches the real command.
+"""
+from __future__ import annotations
+
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+class ParseError(Exception):
+    """Raised by a parser that cannot read the tool's output. The job is shown as 'parse failed'."""
+
+
+@dataclass
+class Choice:
+    value: str
+    label: str
+
+
+@dataclass
+class Option:
+    name: str
+    label: str
+    choices: list[Choice]
+    default: str
+    production_default: str | None = None   # used when the target is labelled production
+    help: str = ""
+
+    def default_for(self, production: bool) -> str:
+        if production and self.production_default is not None:
+            return self.production_default
+        return self.default
+
+
+@dataclass
+class Context:
+    proxy: str = ""          # engagement upstream proxy, e.g. http://127.0.0.1:8080
+    production: bool = False
+
+
+@dataclass
+class FindingData:
+    title: str
+    severity: str = "info"   # high, medium, low, info, unrated
+    target: str = ""
+    detail: str = ""
+    raw_file: str = ""
+
+    def as_dict(self) -> dict:
+        return {
+            "title": self.title, "severity": self.severity, "target": self.target,
+            "detail": self.detail, "raw_file": self.raw_file,
+        }
+
+
+@dataclass
+class ServiceData:
+    host: str
+    port: int
+    protocol: str = "tcp"
+    name: str = ""
+    product: str = ""
+    version: str = ""
+    tls: bool = False
+    url: str = ""
+
+
+@dataclass
+class ParseResult:
+    status: str              # "ok" = output read and understood; "empty" = no results, check raw output
+    summary: str
+    findings: list[FindingData] = field(default_factory=list)
+    services: list[ServiceData] = field(default_factory=list)
+
+
+class Module:
+    id: str = ""
+    name: str = ""
+    description: str = ""
+    binary: str = ""
+    target_type: str = "url"         # "url" for web modules, "host" for host/network modules
+    supports_proxy: bool = False
+    ok_exit_codes: tuple[int, ...] = (0,)
+    order: int = 100
+
+    # --- to implement ---------------------------------------------------------
+    def options(self) -> list[Option]:
+        return []
+
+    def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
+        raise NotImplementedError
+
+    def parse(self, folder: Path, target: str) -> ParseResult:
+        raise NotImplementedError
+
+    def version_command(self) -> list[str] | None:
+        return None
+
+    def input_files(self, opts: dict[str, str]) -> list[str]:
+        """Files the job reads (e.g. wordlists). Their SHA-256 is recorded in versions.txt."""
+        return []
+
+    # --- shared helpers -------------------------------------------------------
+    def installed(self) -> bool:
+        return shutil.which(self.binary) is not None
+
+    def resolve_options(self, submitted: dict[str, str], production: bool, use_defaults: bool = False) -> dict[str, str]:
+        """Validate submitted values against the allowed choices. Missing values get defaults."""
+        resolved: dict[str, str] = {}
+        for opt in self.options():
+            allowed = {c.value for c in opt.choices}
+            if not allowed:
+                raise ValueError(f"No choices available for '{opt.label}'")
+            value = None if use_defaults else submitted.get(opt.name)
+            if value is None or value == "":
+                value = opt.default_for(production)
+                if value not in allowed:
+                    value = opt.choices[0].value
+            if value not in allowed:
+                raise ValueError(f"'{value}' isn't an allowed value for '{opt.label}'")
+            resolved[opt.name] = value
+        return resolved
+
+    @staticmethod
+    def proxy_hostport(proxy: str) -> str:
+        """http://127.0.0.1:8080 -> 127.0.0.1:8080"""
+        return urlsplit(proxy).netloc if "://" in proxy else proxy
+
+    @staticmethod
+    def read_text(folder: Path, name: str) -> str:
+        path = folder / name
+        if not path.exists():
+            raise ParseError(f"{name} was not created")
+        return path.read_text(encoding="utf-8", errors="replace")

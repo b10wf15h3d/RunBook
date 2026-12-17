@@ -1,0 +1,86 @@
+"""Database tables. Raw tool output lives on disk; the database holds the portal's own records."""
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from pydantic import NaiveDatetime
+from sqlmodel import Field, SQLModel
+
+# Times are stored as local time on the Kali box, without a timezone.
+
+
+class Engagement(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    name: str
+    client: str = ""
+    start_date: date
+    end_date: date
+    notes: str = ""
+    proxy: str = ""          # upstream proxy for supporting tools, e.g. http://127.0.0.1:8080
+    results_dir: str = ""    # optional override of the results folder for this engagement
+    created_at: NaiveDatetime = Field(default_factory=datetime.now)
+
+
+class ScopeEntry(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    engagement_id: int = Field(foreign_key="engagement.id", index=True)
+    value: str               # normalised URL, hostname, IP address or network
+    production: bool = False
+
+
+class Service(SQLModel, table=True):
+    """A service discovered by Nmap."""
+    id: int | None = Field(default=None, primary_key=True)
+    engagement_id: int = Field(foreign_key="engagement.id", index=True)
+    job_id: int
+    host: str
+    port: int
+    protocol: str = "tcp"
+    name: str = ""
+    product: str = ""
+    version: str = ""
+    tls: bool = False
+    url: str = ""            # set for web services
+    in_scope: bool = False
+    discovered_at: NaiveDatetime = Field(default_factory=datetime.now)
+
+
+class Job(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    engagement_id: int = Field(foreign_key="engagement.id", index=True)
+    module: str
+    target: str
+    options: str = "{}"      # JSON
+    command: str = "[]"      # JSON list of arguments, exactly as run
+    status: str = "queued"   # queued, running, finished, failed, stopped
+    exit_code: int | None = None
+    created_at: NaiveDatetime = Field(default_factory=datetime.now)
+    started_at: NaiveDatetime | None = None
+    finished_at: NaiveDatetime | None = None
+    folder: str = ""
+    parse_status: str = ""   # ok, empty, failed
+    summary: str = ""
+    error: str = ""
+
+
+class Finding(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    engagement_id: int = Field(foreign_key="engagement.id", index=True)
+    job_id: int = Field(index=True)
+    module: str
+    target: str
+    title: str
+    severity: str = "info"   # high, medium, low, info, unrated
+    detail: str = ""
+    raw_file: str = ""       # file in the job folder this finding came from
+    triage: str = "new"      # new, confirmed, false_positive, needs_manual
+    notes: str = ""
+    created_at: NaiveDatetime = Field(default_factory=datetime.now)
+
+
+class Activity(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    ts: NaiveDatetime = Field(default_factory=datetime.now, index=True)
+    engagement_id: int | None = Field(default=None, index=True)
+    action: str
+    detail: str = ""

@@ -1,0 +1,132 @@
+# RunBook
+
+RunBook is a single-user web portal for the routine checks of a web application test. It runs on your Kali box, and you use it from your laptop's browser through an SSH tunnel.
+
+You set up an engagement with its dates and in-scope targets. Then you run tools one at a time, check each command before it runs, and watch the output live. RunBook keeps the raw output of every job as evidence and parses it into findings you can triage. It handles the repeatable baseline, so you have more time for manual testing.
+
+**First modules:** Nmap, WhatWeb, Nikto and Feroxbuster. Web services that Nmap finds become targets for the web tools.
+
+## What it does
+
+- **Engagements and scope.** Each engagement has dates and a list of in-scope URLs, hostnames, IP addresses or CIDR networks, each labelled production or non-production. Before every job, the server checks that the target is in scope and the engagement is within its dates. If either check fails, the job is refused with a reason.
+- **One panel per tool.** Each panel has dropdowns for its options and shows the exact command that will run. The preview and the real command come from the same function, so they always match. Only values from the dropdowns are accepted, and commands never pass through a shell.
+- **Gentler defaults on production.** When you pick a production target, slower timings, pauses and request rates are selected automatically. You can still change them.
+- **One job at a time.** Further jobs wait in a queue. Jobs keep running if you close the browser or lose the tunnel. **Stop** ends the current job, and **Stop everything** also clears the queue.
+- **Live output** with terminal colours, streamed as the tool prints it.
+- **Evidence for every job**, kept unmodified in its own folder (see below).
+- **Findings and triage.** Every finding links to the raw file it came from. You can mark findings as new, confirmed, false positive or needs manual check, and add notes. If a parser can't read the output, the job shows **"Parse failed: check raw output"**. RunBook never shows a clean result it couldn't confirm.
+- **Burp support.** Set an upstream proxy on the engagement and WhatWeb, Nikto and Feroxbuster send their traffic through it. Nmap can't use a proxy, and its panel says so.
+- **Activity log** of scope changes, every job, and every triage change, as an evidence trail.
+
+## Install on Kali
+
+```bash
+git clone <your-repo-url> RunBook
+cd RunBook
+bash setup.sh
+```
+
+`setup.sh` creates a Python virtual environment, installs the dependencies, creates `config.toml`, checks for the tools and runs the tests. If any tools are missing, it prints the `apt` command to install them, for example:
+
+```bash
+sudo apt update && sudo apt install -y nmap whatweb nikto feroxbuster seclists
+```
+
+Run RunBook as your normal user, not root.
+
+## Start it
+
+```bash
+./run.sh
+```
+
+(`setup.sh` makes `run.sh` executable. If it isn't, use `bash run.sh`.)
+
+RunBook listens on `127.0.0.1:8000` only. From your laptop, open an SSH tunnel to the Kali box:
+
+```bash
+ssh -L 8000:127.0.0.1:8000 you@kali-box
+```
+
+Then browse to http://localhost:8000.
+
+RunBook has no login, because it's designed for one user reaching it only through the tunnel. Don't change `bind` to a network address: anyone who could reach the port could run tools from your box.
+
+## Using it
+
+1. Select **New engagement**. Enter the dates, then the targets from the statement of work, one per line, in the production or non-production box.
+2. On the engagement page, use **Check** in the scope bar to confirm a target is treated as you expect.
+3. Run **Nmap** against a hostname or IP. The web services it finds appear under *Discovered services*, and in-scope ones are added to the target dropdowns of the web modules.
+4. Run **WhatWeb**, **Nikto** and **Feroxbuster** against the web targets. Check each command preview first.
+5. Triage the findings, and use the evidence links to check them against the raw output.
+
+### How scope matching works
+
+| Scope entry | Allows |
+|---|---|
+| `https://app.example.com/shop` | That URL and paths beneath it, on the same scheme and port. **Not** port scanning the host. |
+| `app.example.com` | Port scanning the host, and any URL on it, on any port |
+| `203.0.113.10` | Port scanning that IP, and any URL on it |
+| `203.0.113.0/28` | IPs and smaller networks inside it, and URLs on those IPs |
+
+No DNS lookups are made, so a hostname never matches an IP entry. If port scanning is allowed, add the hostname as well as the URL.
+
+## Evidence folders
+
+```
+results/<engagement>-<id>/<module>/<YYYY-MM-DD_HHMMSS>_job<id>/
+  command.txt     the exact command that ran
+  versions.txt    tool version, and SHA-256 of any wordlist used
+  stdout.log      full terminal output, timestamped, colour codes removed
+  nmap.xml ...    the tool's own output files, unmodified
+  findings.json   RunBook's parsed findings, kept separate from the raw output
+```
+
+Re-running a test always creates a new folder. You can set a different results folder per engagement, for example a folder where you already keep client evidence. Results and the database are excluded from Git by `.gitignore`.
+
+## Notes on the tools
+
+- **Nmap** defaults to a TCP connect scan (`-sT`), so it doesn't need root. For SYN scans (`-sS`), give only the nmap binary the capabilities it needs, rather than running RunBook as root:
+  ```bash
+  sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip "$(command -v nmap)"
+  ```
+  Some Nmap features also need `--privileged`, which RunBook doesn't add. Use TCP connect scans if anything misbehaves.
+- **Nikto** sometimes exits with code 1 after a completed scan, so RunBook accepts exit codes 0 and 1 for Nikto. The output is parsed either way. Its findings are marked *unrated*, because Nikto doesn't rate severity.
+- **Feroxbuster** runs with `--quiet` so progress bars don't flood the live output, and `--no-state` so it doesn't leave state files behind. Wordlists are read from the folders in `wordlist_dirs` in `config.toml`.
+- **WhatWeb** results are informational: detected technologies and disclosed versions.
+- Output stays plain if a tool turns off colour when it isn't talking to a real terminal. RunBook runs tools under a pseudo-terminal to avoid that, and to stop them buffering output.
+
+## Adding a tool
+
+Each tool is one file in `modules/`. See [modules/README.md](modules/README.md) for how a module works, plus a complete example.
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+The tests cover scope matching, every parser (including malformed and empty output), option validation, and full runs through the web app. The full runs use stand-in tools from `tests/fakebin`, which print sample output and copy files from `tests/fixtures`. Real tools aren't needed.
+
+Before using a new or changed module on client work, try it against a practice target such as OWASP Juice Shop:
+
+```bash
+docker run --rm -p 3000:3000 bkimminich/juice-shop
+```
+
+Add `127.0.0.1` and `http://127.0.0.1:3000` to a test engagement's non-production scope.
+
+## Project layout
+
+```
+app/            portal: routes, job runner, scope checks, templates, static files
+modules/        one file per tool
+tests/          pytest suite, sample tool output, stand-in tools
+config.example.toml, setup.sh, run.sh
+```
+
+Stack: Python 3.11+, FastAPI, Uvicorn, SQLite (SQLModel), Jinja2 templates, plain JavaScript. No external web assets are loaded, so it works offline.
+
+## Not built yet
+
+TLS checks (testssl.sh), a built-in security headers and cookie check, per-target authentication (session cookies or headers), evidence export and deletion, a Docker image, reporting, retest comparison, notifications, and a "run baseline" sequence.

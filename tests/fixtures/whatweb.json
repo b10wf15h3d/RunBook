@@ -1,0 +1,3 @@
+[
+{"target":"https://portal.example.test","http_status":200,"request_config":{"headers":{"User-Agent":"WhatWeb/0.5.5"}},"plugins":{"Cookies":{"string":["session"]},"Country":{"string":["RESERVED"],"module":["ZZ"]},"HTML5":{},"HTTPServer":{"string":["nginx/1.24.0"]},"HttpOnly":{"string":["session"]},"IP":{"string":["192.0.2.10"]},"JQuery":{"version":["3.6.0"]},"Script":{},"Title":{"string":["Customer Portal"]},"X-Powered-By":{"string":["Express"]},"nginx":{"version":["1.24.0"]}}}
+]

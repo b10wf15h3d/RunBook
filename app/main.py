@@ -1,0 +1,396 @@
+"""RunBook web portal: routes and pages."""
+from __future__ import annotations
+
+import asyncio
+import json
+import mimetypes
+from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import FileResponse, Response, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from sqlmodel import Session, col, select
+
+from app.config import settings
+from app.core import command_text, create_job, prepare, scope_entries, target_choices
+from app.db import get_session, init_db, log_activity, session_scope
+from app.jobs import ACTIVE, runner
+from app.models import Activity, Engagement, Finding, Job, ScopeEntry, Service
+from app.registry import all_modules, get_module, load_errors, load_modules
+from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
+
+APP_DIR = Path(__file__).resolve().parent
+TRIAGE = {"new": "New", "confirmed": "Confirmed", "false_positive": "False positive",
+          "needs_manual": "Needs manual check"}
+SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2, "unrated": 3, "info": 4}
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    load_modules()
+    settings.results_dir.mkdir(parents=True, exist_ok=True)
+    runner.start()
+    yield
+
+
+app = FastAPI(title="RunBook", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
+templates = Jinja2Templates(directory=APP_DIR / "templates")
+templates.env.globals.update(TRIAGE=TRIAGE, engagement_status=engagement_status)
+
+
+def page(request: Request, name: str, **context):
+    return templates.TemplateResponse(request, name, context)
+
+
+def get_engagement(session: Session, engagement_id: int) -> Engagement:
+    engagement = session.get(Engagement, engagement_id)
+    if not engagement:
+        raise HTTPException(404, "Engagement not found")
+    return engagement
+
+
+def all_engagements(session: Session) -> list[Engagement]:
+    return list(session.exec(select(Engagement).order_by(col(Engagement.start_date).desc())))
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return Response(status_code=204)
+
+
+# --- engagements ---------------------------------------------------------------
+
+@app.get("/")
+def index(request: Request, session: Session = Depends(get_session)):
+    engagements = all_engagements(session)
+    counts = {e.id: len(scope_entries(session, e.id)) for e in engagements}
+    return page(request, "index.html", engagements=engagements, counts=counts)
+
+
+def _form_values(engagement: Engagement | None, entries: list[ScopeEntry]) -> dict:
+    if engagement is None:
+        today = date.today().isoformat()
+        return {"name": "", "client": "", "start_date": today, "end_date": today, "notes": "",
+                "proxy": "", "results_dir": "", "prod": "", "nonprod": ""}
+    return {
+        "name": engagement.name, "client": engagement.client, "notes": engagement.notes,
+        "start_date": engagement.start_date.isoformat(), "end_date": engagement.end_date.isoformat(),
+        "proxy": engagement.proxy, "results_dir": engagement.results_dir,
+        "prod": "\n".join(e.value for e in entries if e.production),
+        "nonprod": "\n".join(e.value for e in entries if not e.production),
+    }
+
+
+@app.get("/engagements/new")
+def new_engagement(request: Request):
+    return page(request, "engagement_form.html", engagement=None, values=_form_values(None, []), errors=[])
+
+
+@app.get("/engagements/{engagement_id}/edit")
+def edit_engagement(engagement_id: int, request: Request, session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    values = _form_values(engagement, scope_entries(session, engagement_id))
+    return page(request, "engagement_form.html", engagement=engagement, values=values, errors=[])
+
+
+def _parse_scope(text: str, production: bool, errors: list[str]) -> list[tuple[str, bool]]:
+    result = []
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        try:
+            result.append((str(normalise(line)), production))
+        except ScopeError as exc:
+            errors.append(f"{line}: {exc}")
+    return result
+
+
+def _validate_proxy(proxy: str, errors: list[str]) -> str:
+    proxy = proxy.strip()
+    if not proxy:
+        return ""
+    try:
+        target = normalise(proxy)
+    except ScopeError as exc:
+        errors.append(f"Proxy: {exc}")
+        return proxy
+    if target.kind != "url" or target.scheme != "http" or not target.port or target.path:
+        errors.append("Proxy must look like http://127.0.0.1:8080")
+    return proxy.rstrip("/")
+
+
+@app.post("/engagements")
+@app.post("/engagements/{engagement_id}")
+def save_engagement(request: Request, engagement_id: int | None = None,
+                    name: str = Form(""), client: str = Form(""), start_date: str = Form(""),
+                    end_date: str = Form(""), notes: str = Form(""), proxy: str = Form(""),
+                    results_dir: str = Form(""), prod: str = Form(""), nonprod: str = Form(""),
+                    session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id) if engagement_id else None
+    values = {"name": name, "client": client, "start_date": start_date, "end_date": end_date, "notes": notes,
+              "proxy": proxy, "results_dir": results_dir, "prod": prod, "nonprod": nonprod}
+    errors: list[str] = []
+    if not name.strip():
+        errors.append("Name is required")
+    try:
+        start, end = date.fromisoformat(start_date), date.fromisoformat(end_date)
+        if end < start:
+            errors.append("End date is before the start date")
+    except ValueError:
+        errors.append("Enter valid start and end dates")
+        start = end = date.today()
+    proxy = _validate_proxy(proxy, errors)
+    scope = _parse_scope(prod, True, errors) + _parse_scope(nonprod, False, errors)
+    seen = set()
+    for value, _ in scope:
+        if value in seen:
+            errors.append(f"{value} is listed more than once")
+        seen.add(value)
+    if errors:
+        return page(request, "engagement_form.html", engagement=engagement, values=values, errors=errors)
+
+    created = engagement is None
+    engagement = engagement or Engagement(name=name, start_date=start, end_date=end)
+    engagement.name, engagement.client, engagement.notes = name.strip(), client.strip(), notes.strip()
+    engagement.start_date, engagement.end_date = start, end
+    engagement.proxy, engagement.results_dir = proxy, results_dir.strip()
+    session.add(engagement)
+    session.commit()
+    session.refresh(engagement)
+
+    old = {(e.value, e.production) for e in scope_entries(session, engagement.id)}
+    new = set(scope)
+    if old != new:
+        for entry in scope_entries(session, engagement.id):
+            session.delete(entry)
+        for value, production in scope:
+            session.add(ScopeEntry(engagement_id=engagement.id, value=value, production=production))
+        session.commit()
+        for svc in session.exec(select(Service).where(Service.engagement_id == engagement.id)):
+            svc.in_scope = bool(svc.url) and in_scope(scope_entries(session, engagement.id), normalise(svc.url))[0]
+            session.add(svc)
+        session.commit()
+        added = sorted(f"{v}{' (prod)' if p else ''}" for v, p in new - old)
+        removed = sorted(f"{v}{' (prod)' if p else ''}" for v, p in old - new)
+        log_activity(session, engagement.id, "scope changed",
+                     f"Added: {', '.join(added) or 'none'}. Removed: {', '.join(removed) or 'none'}.")
+    log_activity(session, engagement.id, "engagement created" if created else "engagement updated",
+                 f"{engagement.name} ({engagement.start_date} to {engagement.end_date})")
+    return RedirectResponse(f"/engagements/{engagement.id}", status_code=303)
+
+
+@app.get("/engagements/{engagement_id}")
+def engagement_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    entries = scope_entries(session, engagement_id)
+    panels = []
+    for module in all_modules():
+        targets = target_choices(session, engagement, module)
+        panel = {"module": module, "targets": targets, "error": "", "prepared": None, "options": []}
+        try:
+            if targets:
+                prepared = prepare(session, engagement, module, targets[0][0], {}, use_defaults=True)
+                panel["prepared"] = prepared
+                panel["command"] = command_text(prepared.command)
+                panel["options"] = module.options()
+            else:
+                panel["error"] = ("No suitable targets in scope. Add a hostname or IP to scope."
+                                  if module.target_type == "host" else
+                                  "No suitable targets in scope. Add a URL, hostname or IP to scope.")
+        except ValueError as exc:
+            panel["error"] = str(exc)
+        panels.append(panel)
+
+    jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement_id)
+                             .order_by(col(Job.id).desc()).limit(25)))
+    findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement_id)))
+    findings.sort(key=lambda f: (SEVERITY_ORDER.get(f.severity, 9), f.module, f.target, f.id))
+    services = list(session.exec(select(Service).where(Service.engagement_id == engagement_id)
+                                 .order_by(Service.host, Service.port)))
+    modules_by_id = {m.id: m for m in all_modules()}
+    return page(request, "engagement.html", engagement=engagement, engagements=all_engagements(session),
+                entries=entries, panels=panels, jobs=jobs, findings=findings, services=services,
+                modules=modules_by_id, load_errors=load_errors, today=date.today())
+
+
+@app.post("/engagements/{engagement_id}/check")
+def check_scope(engagement_id: int, target: str = Form(""), session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    result = check_target(engagement, scope_entries(session, engagement_id), target)
+    return {"allowed": result.allowed, "reason": result.reason, "target": result.target}
+
+
+@app.get("/engagements/{engagement_id}/activity")
+def activity_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    rows = list(session.exec(select(Activity).where(
+        (Activity.engagement_id == engagement_id) | (Activity.engagement_id == None))  # noqa: E711
+        .order_by(col(Activity.id).desc()).limit(1000)))
+    return page(request, "activity.html", engagement=engagement, engagements=all_engagements(session), rows=rows)
+
+
+# --- modules and jobs ----------------------------------------------------------
+
+def _option_values(request_values) -> dict[str, str]:
+    return {k[4:]: v for k, v in request_values.items() if k.startswith("opt_")}
+
+
+@app.get("/engagements/{engagement_id}/modules/{module_id}/preview")
+def preview(engagement_id: int, module_id: str, request: Request, session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    module = get_module(module_id)
+    if not module:
+        raise HTTPException(404, "Unknown module")
+    params = request.query_params
+    try:
+        prepared = prepare(session, engagement, module, params.get("target", ""),
+                           _option_values(params), use_defaults=params.get("reset") == "1")
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return {"command": command_text(prepared.command), "options": prepared.options,
+            "production": prepared.production, "warnings": prepared.warnings,
+            "allowed": prepared.allowed, "reason": prepared.reason, "target": prepared.target}
+
+
+@app.post("/engagements/{engagement_id}/modules/{module_id}/run")
+async def run_module(engagement_id: int, module_id: str, request: Request):
+    form = await request.form()
+    with session_scope() as session:
+        engagement = get_engagement(session, engagement_id)
+        module = get_module(module_id)
+        if not module:
+            raise HTTPException(404, "Unknown module")
+        submitted = _option_values(form)
+        try:
+            job = create_job(session, engagement, module, str(form.get("target", "")), submitted)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        expected = str(form.get("expected_command", ""))
+        actual = command_text(json.loads(job.command))
+        job_id = job.id
+    runner.enqueue(job_id)
+    return {"job_id": job_id, "command": actual, "matches_preview": expected == actual}
+
+
+@app.get("/engagements/{engagement_id}/status")
+def engagement_jobs_status(engagement_id: int, session: Session = Depends(get_session)):
+    active = list(session.exec(select(Job).where(Job.engagement_id == engagement_id,
+                                                 col(Job.status).in_(ACTIVE)).order_by(Job.id)))
+    running = next((j for j in active if j.status == "running"), None)
+    latest = session.exec(select(Job).where(Job.engagement_id == engagement_id)
+                          .order_by(col(Job.id).desc())).first()
+    return {
+        "running": _job_summary(running) if running else None,
+        "queued": [_job_summary(j) for j in active if j.status == "queued"],
+        "latest": _job_summary(latest) if latest else None,
+    }
+
+
+def _job_summary(job: Job) -> dict:
+    module = get_module(job.module)
+    return {"id": job.id, "module": module.name if module else job.module, "target": job.target,
+            "status": job.status, "started_at": job.started_at.isoformat() if job.started_at else None,
+            "summary": job.summary, "parse_status": job.parse_status}
+
+
+@app.get("/jobs/{job_id}")
+def job_page(job_id: int, request: Request, session: Session = Depends(get_session)):
+    job = session.get(Job, job_id)
+    if not job:
+        raise HTTPException(404, "Job not found")
+    engagement = get_engagement(session, job.engagement_id)
+    files = []
+    if job.folder and Path(job.folder).is_dir():
+        files = sorted(p.name for p in Path(job.folder).iterdir() if p.is_file())
+    findings = list(session.exec(select(Finding).where(Finding.job_id == job_id)))
+    findings.sort(key=lambda f: (SEVERITY_ORDER.get(f.severity, 9), f.id))
+    return page(request, "job.html", job=job, engagement=engagement, engagements=all_engagements(session),
+                module=get_module(job.module), command=command_text(json.loads(job.command)),
+                options=json.loads(job.options), files=files, findings=findings)
+
+
+@app.get("/jobs/{job_id}/stream")
+async def stream_job(job_id: int, request: Request):
+    async def events():
+        index = 0
+        while True:
+            if await request.is_disconnected():
+                return
+            new = runner.lines(job_id, index)
+            for line in new:
+                yield f"data: {json.dumps(line)}\n\n"
+            index += len(new)
+            with session_scope() as session:
+                job = session.get(Job, job_id)
+                status = job.status if job else "missing"
+                summary = job.summary if job else ""
+                parse_status = job.parse_status if job else ""
+            if status not in ACTIVE:
+                for line in runner.lines(job_id, index):
+                    yield f"data: {json.dumps(line)}\n\n"
+                payload = json.dumps({"status": status, "summary": summary, "parse_status": parse_status})
+                yield f"event: end\ndata: {payload}\n\n"
+                return
+            if not new:
+                yield ": keep-alive\n\n"
+            await asyncio.sleep(0.4)
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/jobs/{job_id}/stop")
+def stop_job(job_id: int):
+    return {"stopped": runner.stop(job_id)}
+
+
+@app.post("/stop-all")
+def stop_all():
+    return {"stopped": runner.stop_all()}
+
+
+@app.get("/jobs/{job_id}/files/{name}")
+def job_file(job_id: int, name: str, session: Session = Depends(get_session)):
+    job = session.get(Job, job_id)
+    if not job or not job.folder:
+        raise HTTPException(404, "Job not found")
+    folder = Path(job.folder).resolve()
+    path = (folder / name).resolve()
+    if path.parent != folder or not path.is_file():
+        raise HTTPException(404, "File not found")
+    kind, _ = mimetypes.guess_type(path.name)
+    if kind in (None, "text/plain", "application/json", "application/xml", "text/xml") or path.suffix in (".log", ".nmap"):
+        return PlainTextResponse(path.read_text(encoding="utf-8", errors="replace"))
+    return FileResponse(path)
+
+
+# --- findings ------------------------------------------------------------------
+
+@app.post("/findings/{finding_id}")
+def update_finding(finding_id: int, triage: str | None = Form(None), notes: str | None = Form(None),
+                   session: Session = Depends(get_session)):
+    finding = session.get(Finding, finding_id)
+    if not finding:
+        raise HTTPException(404, "Finding not found")
+    changes = []
+    if triage is not None:
+        if triage not in TRIAGE:
+            raise HTTPException(400, "Unknown triage state")
+        if triage != finding.triage:
+            changes.append(f"triage {finding.triage} -> {triage}")
+            finding.triage = triage
+    if notes is not None and notes != finding.notes:
+        finding.notes = notes
+        changes.append("notes updated")
+    session.add(finding)
+    session.commit()
+    if changes:
+        log_activity(session, finding.engagement_id, "finding updated",
+                     f"Finding #{finding.id} ({finding.title[:80]}): {', '.join(changes)}")
+    return {"ok": True, "triage": finding.triage}
