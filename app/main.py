@@ -17,7 +17,8 @@ from sqlmodel import Session, col, select
 from app.config import settings
 from urllib.parse import quote
 
-from app.core import command_text, create_job, delete_engagement, engagement_folder, prepare, scope_entries, target_choices
+from app.core import (command_text, create_job, delete_engagement, engagement_folder, prepare, scope_entries,
+                      service_notes, target_choices)
 from app.db import get_session, init_db, log_activity, session_scope
 from app.jobs import ACTIVE, runner
 from app.models import Activity, Engagement, Finding, Job, ScopeEntry, Service
@@ -233,6 +234,7 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
     return page(request, "engagement.html", engagement=engagement, engagements=all_engagements(session),
                 entries=entries, panels=panels, jobs=jobs, findings=findings, services=services,
                 modules=modules_by_id, load_errors=load_errors, today=date.today(),
+                target_notes=service_notes(session, engagement_id),
                 job_count=job_count, evidence_root=engagement_folder(engagement),
                 delete_error=request.query_params.get("delete_error", ""))
 

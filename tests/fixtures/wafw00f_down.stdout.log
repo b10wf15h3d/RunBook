@@ -1,0 +1,21 @@
+[2026-12-17 23:35:00] 
+[2026-12-17 23:35:00]                 ______
+[2026-12-17 23:35:00]                /      \
+[2026-12-17 23:35:00]               (  W00f! )
+[2026-12-17 23:35:00]                \  ____/
+[2026-12-17 23:35:00]                ,,    __            404 Hack Not Found
+[2026-12-17 23:35:00]            |`-.__   / /                      __     __
+[2026-12-17 23:35:00]            /"  _/  /_/                       \ \   / /
+[2026-12-17 23:35:00]           *===*    /                          \ \_/ /  405 Not Allowed
+[2026-12-17 23:35:00]          /     )__//                           \   /
+[2026-12-17 23:35:00]     /|  /     /---`                        403 Forbidden
+[2026-12-17 23:35:00]     \\/`   \ |                                 / _ \
+[2026-12-17 23:35:00]     `\    /_\\_              502 Bad Gateway  / / \ \  500 Internal Error
+[2026-12-17 23:35:00]       `_____``-`                             /_/   \_\\
+[2026-12-17 23:35:00] 
+[2026-12-17 23:35:00]                         ~ WAFW00F : v2.4.2 ~
+[2026-12-17 23:35:00]         The Web Application Firewall Fingerprinting Toolkit
+[2026-12-17 23:35:00]     
+[2026-12-17 23:35:00] [*] Checking http://127.0.0.1:8899/
+[2026-12-17 23:35:00] ERROR:wafw00f:Something went wrong HTTPConnectionPool(host='127.0.0.1', port=8899): Max retries exceeded with url: / (Caused by NewConnectionError("HTTPConnection(host='127.0.0.1', port=8899): Failed to establish a new connection: [Errno 111] Connection refused"))
+[2026-12-17 23:35:00] ERROR:wafw00f:Site 127.0.0.1 appears to be down

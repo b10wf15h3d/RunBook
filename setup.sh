@@ -26,7 +26,7 @@ fi
 echo
 echo "Checking tools:"
 missing=()
-for tool in nmap whatweb nikto feroxbuster ffuf testssl nuclei katana; do
+for tool in nmap httpx-toolkit whatweb wafw00f nikto feroxbuster ffuf testssl nuclei katana; do
   if command -v "$tool" >/dev/null 2>&1; then
     echo "  found    $tool"
   else
@@ -53,7 +53,7 @@ fi
 # Optional: let RunBook's Tool check page install missing tools without a password.
 # The rule only allows "apt-get update" and "apt-get install -y <package>" for these packages.
 RULE=/etc/sudoers.d/runbook-installs
-PACKAGES="nmap katana whatweb testssl.sh nikto nuclei feroxbuster ffuf seclists pipx"
+PACKAGES="nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf seclists pipx"
 if [[ -t 0 && ! -f $RULE ]]; then
   echo
   echo "RunBook can install missing tools from its Tool check page. This needs a sudo rule that"

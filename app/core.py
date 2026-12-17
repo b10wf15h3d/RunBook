@@ -1,6 +1,7 @@
 """Engagement logic shared by the routes and the job runner."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import shlex
@@ -8,7 +9,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.config import settings
 from app.db import log_activity
@@ -108,15 +109,70 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
     options = module.resolve_options(submitted, production, use_defaults, allow_missing=for_display)
     blocked = [opt.empty_message or f"No choices available for '{opt.label}'"
                for opt in module.options() if not opt.choices]
-    ctx = Context(proxy=engagement.proxy if module.supports_proxy else "", production=production)
+    ctx = Context(proxy=engagement.proxy if module.supports_proxy else "", production=production,
+                  web_services=web_services_on(session, engagement.id, target) if module.target_type == "host" else [])
     command = module.build_command(target, options, ctx)
 
     warnings = []
     installed = module.installed()
+    if module.target_type == "url" and module.id != "wafw00f":
+        wafs = detected_wafs(session, engagement.id, target)
+        if wafs:
+            warnings.append(f"wafw00f detected a WAF in front of this target ({', '.join(wafs)}). Expect blocked "
+                            "requests and misleading results; consider a lower request rate.")
     if engagement.proxy and not module.supports_proxy:
         warnings.append("This tool can't use the engagement's proxy, so its traffic won't appear in Burp")
     return Prepared(target, options, command, production, warnings, result.allowed, result.reason, blocked,
                     installed)
+
+
+def web_services_on(session: Session, engagement_id: int, target: str) -> list[str]:
+    """In-scope web service URLs already discovered on a host, IP or network target."""
+    try:
+        t = normalise(target)
+    except ScopeError:
+        return []
+    network = ipaddress.ip_network(t.host) if t.kind == "network" else None
+    urls = []
+    for svc in session.exec(select(Service).where(Service.engagement_id == engagement_id, Service.url != "",
+                                                  Service.in_scope == True)  # noqa: E712
+                            .order_by(Service.host, Service.port)):
+        if network is not None:
+            try:
+                if ipaddress.ip_address(svc.host) not in network:
+                    continue
+            except ValueError:
+                continue
+        elif svc.host != t.host:
+            continue
+        urls.append(svc.url)
+    return urls
+
+
+def detected_wafs(session: Session, engagement_id: int, target: str) -> list[str]:
+    """WAFs found by the latest finished wafw00f job on this exact target."""
+    from app.models import Finding
+    job = session.exec(select(Job).where(Job.engagement_id == engagement_id, Job.module == "wafw00f",
+                                         Job.target == target, Job.status == "finished")
+                       .order_by(col(Job.id).desc())).first()
+    if not job:
+        return []
+    names = []
+    for f in session.exec(select(Finding).where(Finding.job_id == job.id)):
+        if f.title.startswith("WAF detected: "):
+            names.append(f.title[len("WAF detected: "):])
+    return names
+
+
+def service_notes(session: Session, engagement_id: int) -> dict[str, str]:
+    """Short httpx results for web service URLs, shown next to targets in the dropdowns."""
+    notes = {}
+    for svc in session.exec(select(Service).where(Service.engagement_id == engagement_id, Service.url != "")):
+        if svc.probe_live is True:
+            notes[svc.url] = f"HTTP {svc.probe_status}" + (f" · {svc.probe_title}" if svc.probe_title else "")
+        elif svc.probe_live is False:
+            notes[svc.url] = "no HTTP response"
+    return notes
 
 
 def command_text(command: list[str]) -> str:

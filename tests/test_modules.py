@@ -128,3 +128,26 @@ def test_shcheck_command():
                                     "tls": "verify"}, production=False)
     assert shcheck.build_command("https://a.test", opts, Context()) == [
         "shcheck.py", "-j", "-m", "HEAD", "-i", "-x", "--colours=none", "--no-follow", "-k", "https://a.test"]
+
+
+def test_wafw00f_command():
+    from modules.wafw00f import module as wafw00f
+    opts = wafw00f.resolve_options({}, production=True)
+    assert wafw00f.build_command("https://a.test", opts, Context(proxy="http://127.0.0.1:8080")) == [
+        "wafw00f", "-o", "wafw00f.json", "-f", "json", "-p", "http://127.0.0.1:8080", "https://a.test"]
+    opts = wafw00f.resolve_options({"findall": "all", "redirects": "nofollow"}, production=False)
+    assert wafw00f.build_command("https://a.test", opts, Context()) == [
+        "wafw00f", "-o", "wafw00f.json", "-f", "json", "-a", "-r", "https://a.test"]
+
+
+def test_httpx_command_uses_discovered_services_or_ports():
+    from modules.httpx import COMMON_PORTS, module as httpx
+    opts = httpx.resolve_options({}, production=True)
+    ctx = Context(web_services=["https://a.test", "http://a.test:8080"])
+    cmd = httpx.build_command("a.test", opts, ctx)
+    assert cmd[:3] == ["httpx-toolkit", "-u", "https://a.test,http://a.test:8080"] and "-p" not in cmd
+    assert "-probe" in cmd and cmd[cmd.index("-rl") + 1] == "10" and cmd[-3:] == ["-j", "-o", "httpx.jsonl"]
+    # No services yet, or common ports chosen: probe the host on common web ports
+    assert httpx.build_command("a.test", opts, Context())[:5] == ["httpx-toolkit", "-u", "a.test", "-p", COMMON_PORTS]
+    ports = httpx.resolve_options({"inputs": "ports"}, production=False)
+    assert httpx.build_command("a.test", ports, ctx)[:5] == ["httpx-toolkit", "-u", "a.test", "-p", COMMON_PORTS]

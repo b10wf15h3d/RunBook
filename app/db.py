@@ -53,6 +53,8 @@ def _default_sql(column) -> str:
             return f" DEFAULT {value}"
         if isinstance(value, str):
             return " DEFAULT '" + value.replace("'", "''") + "'"
+    if column.nullable:
+        return ""   # optional fields stay empty (NULL) for existing rows, meaning "not set yet"
     python_type = None
     try:
         python_type = column.type.python_type

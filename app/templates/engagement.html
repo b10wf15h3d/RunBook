@@ -36,7 +36,7 @@
       <label class="field">Target
         <select name="target" class="target">
           {% for value, prod in p.targets %}
-          <option value="{{ value }}">{{ value }}{{ ' (prod)' if prod else '' }}</option>
+          <option value="{{ value }}">{{ value }}{{ ' (prod)' if prod else '' }}{{ ' · ' + target_notes[value] if value in target_notes else '' }}</option>
           {% endfor %}
         </select>
       </label>
@@ -105,14 +105,16 @@
 
 {% if services %}
 <section class="card table-card">
-  <div class="row card-head"><span class="panel-title">Discovered services</span><span class="muted small">From Nmap. In-scope web services are offered as targets in the web modules.</span></div>
+  <div class="row card-head"><span class="panel-title">Discovered services</span><span class="muted small">From Nmap and httpx. In-scope web services are offered as targets in the web modules.</span></div>
   <table class="table">
-    <thead><tr><th>Host</th><th>Port</th><th>Service</th><th>Product</th><th>Web URL</th><th>In scope</th></tr></thead>
+    <thead><tr><th>Host</th><th>Port</th><th>Service</th><th>Product</th><th>Web URL</th><th>HTTP (httpx)</th><th>In scope</th></tr></thead>
     <tbody>
     {% for s in services %}
     <tr>
       <td class="mono">{{ s.host }}</td><td>{{ s.port }}/{{ s.protocol }}</td><td>{{ s.name }}{{ ' (TLS)' if s.tls else '' }}</td>
       <td>{{ s.product }} {{ s.version }}</td><td class="mono">{{ s.url }}</td>
+      <td>{% if s.probe_live %}<span class="pill status-finished">{{ s.probe_status }}</span> {{ s.probe_title }}{% if s.probe_tech %}<br><span class="muted small">{{ s.probe_tech }}</span>{% endif %}
+          {% elif s.probe_live == false %}<span class="pill status-stopped">No response</span>{% endif %}</td>
       <td>{% if s.url %}{{ 'Yes' if s.in_scope else 'No' }}{% endif %}</td>
     </tr>
     {% endfor %}

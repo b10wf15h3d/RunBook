@@ -17,6 +17,8 @@ TOOLS = {
     "nuclei": ("-version", "-jle", "nuclei.jsonl"),
     "katana": ("-version", "-o", "katana.jsonl"),
     "ffuf": ("-V", "-o", "ffuf.json"),
+    "wafw00f": ("-V", "-o", "wafw00f.json"),
+    "httpx-toolkit": ("-version", "-o", "httpx.jsonl"),
 }
 
 
@@ -31,6 +33,8 @@ HELP = """stand-in help
 -w -k -p --rate-limit --json --no-state --quiet
 -mc -e -ac -recursion -recursion-depth -rate -x -replay-proxy -c -noninteractive -of
 -j, --json-output -m, --use-method -i -x -k -d --colours --no-follow
+-a, --findall -r, --noredirect -f, --format -V, --version
+-sc -title -server -cl -location -ip -probe -td -fr -fhr -proxy, -http-proxy
 """
 
 

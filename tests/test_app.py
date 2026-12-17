@@ -264,10 +264,11 @@ def test_theme_toggle_present(client):
 
 def test_tool_check_page(client):
     page = client.get("/tools?refresh=1").text
-    for name in ("Nmap", "Katana", "WhatWeb", "shcheck", "testssl.sh", "Nikto", "Nuclei", "Feroxbuster", "ffuf"):
+    for name in ("Nmap", "httpx", "Katana", "wafw00f", "WhatWeb", "shcheck", "testssl.sh", "Nikto", "Nuclei",
+                 "Feroxbuster", "ffuf"):
         assert f"<strong>{name}</strong>" in page
-    assert page.count("0.0-fake") == 8 and "shcheck 1.7" in page
-    assert "Not found:" not in page and page.count(" found</span>") == 9
+    assert page.count("0.0-fake") == 10 and "shcheck 1.7" in page
+    assert "Not found:" not in page and page.count(" found</span>") == 11
     assert "Results folder" in page and "Wordlist folder" in page
 
 
@@ -606,3 +607,38 @@ def test_not_installed_warning_for_any_module(client, uninstalled_module):
     whatweb = page.split('data-module="whatweb"', 1)[1].split('class="card panel"', 1)[0]
     assert 'class="note note-danger not-installed" hidden' in whatweb
     assert 'disabled title=' not in whatweb.split('class="button primary run"', 1)[1].split(">", 1)[0]
+
+
+def test_httpx_updates_services_and_web_targets(client):
+    eid = make_engagement(client, name="Probe flow", prod="portal.example.test")
+    nmap = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
+    wait_for(client, nmap["job_id"])
+    # httpx is given the web services Nmap found
+    preview = client.get(f"/engagements/{eid}/modules/httpx/preview", params={"target": "portal.example.test"}).json()
+    assert ("-u http://portal.example.test,https://portal.example.test,https://portal.example.test:8443"
+            in preview["command"])
+    res = client.post(f"/engagements/{eid}/modules/httpx/run", data={"target": "portal.example.test"}).json()
+    assert wait_for(client, res["job_id"]) == "finished"
+
+    page = client.get(f"/engagements/{eid}").text
+    nikto = page.split('data-module="nikto"', 1)[1].split('class="card panel"', 1)[0]
+    # Port 3000 looked like "ppp" to Nmap; httpx found a web app there, so it's now a web target
+    assert "http://portal.example.test:3000 (prod) · HTTP 302 · Grafana</option>" in nikto
+    assert "https://portal.example.test (prod) · HTTP 200 · Customer Portal</option>" in nikto
+    assert "https://portal.example.test:8443 (prod) · no HTTP response</option>" in nikto
+    services = page.split("Discovered services", 1)[1]
+    assert "Grafana" in services and "No response" in services
+
+
+def test_wafw00f_detection_warns_other_web_modules(client):
+    eid = make_engagement(client, name="WAF flow")
+    target = "https://portal.example.test"
+    before = client.get(f"/engagements/{eid}/modules/nikto/preview", params={"target": target}).json()
+    assert not any("WAF" in w for w in before["warnings"])
+    res = client.post(f"/engagements/{eid}/modules/wafw00f/run", data={"target": target}).json()
+    assert wait_for(client, res["job_id"]) == "finished"
+    after = client.get(f"/engagements/{eid}/modules/nikto/preview", params={"target": target}).json()
+    assert any("wafw00f detected a WAF in front of this target (Cloudflare (Cloudflare Inc.), Generic)" in w
+               for w in after["warnings"])
+    other = client.get(f"/engagements/{eid}/modules/nikto/preview", params={"target": "http://portal.example.test"}).json()
+    assert not any("WAF" in w for w in other["warnings"])     # only for the target wafw00f checked

@@ -48,6 +48,8 @@ class Option:
 class Context:
     proxy: str = ""          # engagement upstream proxy, e.g. http://127.0.0.1:8080
     production: bool = False
+    # For host modules: in-scope web services already discovered on the target (e.g. by Nmap)
+    web_services: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -78,11 +80,24 @@ class ServiceData:
 
 
 @dataclass
+class ProbeData:
+    """Whether a web service answered HTTP (from httpx)."""
+    url: str
+    live: bool
+    status: int | None = None
+    title: str = ""
+    server: str = ""
+    tech: str = ""
+    error: str = ""
+
+
+@dataclass
 class ParseResult:
     status: str              # "ok" = output read and understood; "empty" = no results, check raw output
     summary: str
     findings: list[FindingData] = field(default_factory=list)
     services: list[ServiceData] = field(default_factory=list)
+    probes: list[ProbeData] = field(default_factory=list)
 
 
 class Module:

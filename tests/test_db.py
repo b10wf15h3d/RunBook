@@ -67,3 +67,23 @@ def test_numbered_migrations_run_once_after_backup(old_database, monkeypatch):
         assert conn.execute(text("PRAGMA user_version")).scalar() == 1
         assert conn.execute(text("SELECT notes FROM engagement")).scalar() == "migrated"
     assert list(path.parent.glob("old.db.bak-*"))
+
+
+def test_new_optional_columns_stay_empty_for_existing_rows(tmp_path, monkeypatch):
+    """probe_live must be NULL ('not probed yet') for old services, not 0 ('no response')."""
+    path = tmp_path / "old_services.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE service (id INTEGER PRIMARY KEY, engagement_id INTEGER NOT NULL, job_id INTEGER NOT NULL, "
+                "host VARCHAR NOT NULL, port INTEGER NOT NULL, protocol VARCHAR NOT NULL, name VARCHAR NOT NULL, "
+                "product VARCHAR NOT NULL, version VARCHAR NOT NULL, tls BOOLEAN NOT NULL, url VARCHAR NOT NULL, "
+                "in_scope BOOLEAN NOT NULL, discovered_at DATETIME NOT NULL)")
+    con.execute("INSERT INTO service VALUES (1, 1, 1, 'h', 80, 'tcp', 'http', '', '', 0, 'http://h', 1, '2026-01-01')")
+    con.commit()
+    con.close()
+    engine = create_engine(f"sqlite:///{path}")
+    monkeypatch.setattr(db, "engine", engine)
+    monkeypatch.setattr(settings, "database", path)
+    db.init_db()
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT probe_live, probe_status, probe_title, probed_at FROM service")).one()
+    assert tuple(row) == (None, None, "", None)

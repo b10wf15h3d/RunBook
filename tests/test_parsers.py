@@ -238,3 +238,62 @@ def test_shcheck_unreachable_is_not_clean(tmp_path):
 def test_shcheck_malformed(tmp_path):
     with pytest.raises(ParseError):
         shcheck.parse(stage(tmp_path, "shcheck_malformed.out", "shcheck.out"), "x")
+
+
+# --- wafw00f (fixtures captured from the real wafw00f 2.4.2) -------------------------
+from modules.wafw00f import module as wafw00f  # noqa: E402
+
+
+def test_wafw00f_detected(tmp_path):
+    result = wafw00f.parse(stage(tmp_path, "wafw00f.json", "wafw00f.json"), "http://127.0.0.1:8802")
+    assert result.status == "ok"
+    assert result.summary == "WAF detected: Cloudflare (Cloudflare Inc.), Generic"
+    titles = [f.title for f in result.findings]
+    assert titles == ["WAF detected: Cloudflare (Cloudflare Inc.)", "WAF detected: Generic"]
+    assert "Request that triggered it:" in result.findings[0].detail
+
+
+def test_wafw00f_none(tmp_path):
+    result = wafw00f.parse(stage(tmp_path, "wafw00f_none.json", "wafw00f.json"), "x")
+    assert result.status == "ok" and result.summary.startswith("No WAF detected")
+    assert [f.title for f in result.findings] == ["No WAF detected"]
+
+
+def test_wafw00f_site_down_is_not_clean(tmp_path):
+    stage(tmp_path, "wafw00f_down.json", "wafw00f.json")
+    stage(tmp_path, "wafw00f_down.stdout.log", "stdout.log")
+    result = wafw00f.parse(tmp_path, "x")
+    assert result.status == "empty" and "appears to be down" in result.summary
+
+
+def test_wafw00f_malformed(tmp_path):
+    with pytest.raises(ParseError):
+        wafw00f.parse(stage(tmp_path, "wafw00f_malformed.json", "wafw00f.json"), "x")
+
+
+# --- httpx (sample built from httpx's documented JSON fields) -------------------------
+from modules.httpx import module as httpx  # noqa: E402
+
+
+def test_httpx(tmp_path):
+    result = httpx.parse(stage(tmp_path, "httpx.jsonl", "httpx.jsonl"), "portal.example.test")
+    assert result.status == "ok"
+    assert result.summary == "3 live web service(s), 1 not answering HTTP"
+    live = {p.url: p for p in result.probes if p.live}
+    assert live["https://portal.example.test"].title == "Customer Portal"
+    assert live["http://portal.example.test:3000"].tech == "Grafana:10.2.0"
+    assert [p.url for p in result.probes if not p.live] == ["https://portal.example.test:8443"]
+    titles = [f.title for f in result.findings]
+    assert "Web service: HTTP 200 · Customer Portal" in titles
+    assert "1 target(s) didn't answer HTTP" in titles
+    redirect = next(f for f in result.findings if "301" in f.title)
+    assert "Redirects to: https://portal.example.test/" in redirect.detail
+
+
+def test_httpx_malformed(tmp_path):
+    with pytest.raises(ParseError):
+        httpx.parse(stage(tmp_path, "httpx_malformed.jsonl", "httpx.jsonl"), "x")
+
+
+def test_httpx_no_output_is_not_clean(tmp_path):
+    assert httpx.parse(tmp_path, "x").status == "empty"

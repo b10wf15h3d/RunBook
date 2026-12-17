@@ -266,13 +266,13 @@ class JobRunner:
         else:
             status = "failed"
 
-        findings, services, parse_status, summary = [], [], "", ""
+        findings, services, probes, parse_status, summary = [], [], [], "", ""
         if exit_code is None:
             parse_status, summary = "", "Stopped before the tool started"
         else:
             try:
                 result = module.parse(folder, target)
-                findings, services = result.findings, result.services
+                findings, services, probes = result.findings, result.services, result.probes
                 parse_status, summary = result.status, result.summary
             except Exception as exc:  # ParseError or anything unexpected: never report a clean result
                 parse_status = "failed"
@@ -301,6 +301,8 @@ class JobRunner:
             session.commit()
             if services:
                 self._save_services(session, job, services)
+            if probes:
+                self._save_probes(session, job, probes)
             log_activity(session, job.engagement_id, f"job {status}",
                          f"Job #{job.id} {module.name} on {target}: exit {exit_code}. {summary}")
 
@@ -393,6 +395,43 @@ class JobRunner:
             svc.name, svc.product, svc.version = data.name, data.product, data.version
             svc.tls, svc.url, svc.in_scope = data.tls, data.url, in_scope_flag
             svc.discovered_at = datetime.now()
+            session.add(svc)
+        session.commit()
+
+    @staticmethod
+    def _save_probes(session, job: Job, probes) -> None:
+        """Record httpx results on the matching services. A live service Nmap didn't recognise as web
+        (or didn't find) becomes a web service, so it's offered to the web modules if it's in scope."""
+        from urllib.parse import urlsplit
+        entries = scope_entries(session, job.engagement_id)
+        for probe in probes:
+            parts = urlsplit(probe.url)
+            host = (parts.hostname or "").lower()
+            if not host:
+                continue
+            port = parts.port or (443 if parts.scheme == "https" else 80)
+            try:
+                url = str(normalise(f"{parts.scheme}://{('[' + host + ']') if ':' in host else host}:{port}"))
+            except ScopeError:
+                continue
+            svc = session.exec(select(Service).where(
+                Service.engagement_id == job.engagement_id, Service.host == host,
+                Service.port == port, Service.protocol == "tcp")).first()
+            if svc is None:
+                if not probe.live:
+                    continue
+                svc = Service(engagement_id=job.engagement_id, job_id=job.id, host=host, port=port,
+                              name=parts.scheme)
+            if probe.live and (not svc.url or svc.url != url):
+                svc.url, svc.tls = url, parts.scheme == "https"
+            if svc.url:
+                try:
+                    svc.in_scope = in_scope(entries, normalise(svc.url))[0]
+                except ScopeError:
+                    svc.in_scope = False
+            svc.probe_live, svc.probe_status = probe.live, probe.status
+            svc.probe_title, svc.probe_server, svc.probe_tech = probe.title, probe.server, probe.tech
+            svc.probed_at = datetime.now()
             session.add(svc)
         session.commit()
 

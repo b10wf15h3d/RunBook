@@ -43,6 +43,13 @@ class Service(SQLModel, table=True):
     url: str = ""            # set for web services
     in_scope: bool = False
     discovered_at: NaiveDatetime = Field(default_factory=datetime.now)
+    # Set by httpx: did the service answer HTTP, and what did it say? None = not probed yet.
+    probe_live: bool | None = None
+    probe_status: int | None = None
+    probe_title: str = ""
+    probe_server: str = ""
+    probe_tech: str = ""
+    probed_at: NaiveDatetime | None = None
 
 
 class Job(SQLModel, table=True):

@@ -4,7 +4,7 @@ RunBook is a single-user web portal for the routine checks of a web application 
 
 You set up an engagement with its dates and in-scope targets. Then you run tools one at a time, check each command before it runs, and watch the output live. RunBook keeps the raw output of every job as evidence and parses it into findings you can triage. It handles the repeatable baseline, so you have more time for manual testing.
 
-**Modules:** Nmap, Katana, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf. Web services that Nmap finds become targets for the web tools.
+**Modules:** Nmap, httpx, Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf. Web services that Nmap finds become targets for the web tools.
 
 ## What it does
 
@@ -16,7 +16,7 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
 - **Live output** with terminal colours, streamed as the tool prints it.
 - **Evidence for every job**, kept unmodified in its own folder (see below).
 - **Findings and triage.** Every finding links to the raw file it came from. You can mark findings as new, confirmed, false positive or needs manual check, and add notes. If a parser can't read the output, the job shows **"Parse failed: check raw output"**. RunBook never shows a clean result it couldn't confirm.
-- **Burp support.** Set an upstream proxy on the engagement and Katana, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf send their traffic through it. Nmap can't use a proxy, and its panel says so.
+- **Burp support.** Set an upstream proxy on the engagement and httpx, Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf send their traffic through it. Nmap can't use a proxy, and its panel says so.
 - **Activity logs.** Each engagement has its own log of scope changes, jobs and triage changes, as an evidence trail. App-wide events (tool installs, deleted engagements, Stop everything) go to a separate **App activity** page, linked from the engagements list and the Tool check page, so one client's log never mentions another engagement.
 - **Deleting an engagement.** Use the **Delete** button next to the engagement on the engagements list, or open *Delete engagement* at the bottom of the engagement page. Either way, type the engagement's name to confirm. This removes its scope, jobs, findings, notes, discovered services and activity log from RunBook. Raw evidence on disk is **kept** unless you tick the box to delete it. Even then, only the job folders RunBook created are removed, never other files in the results folder. Deleting is refused while one of the engagement's jobs is queued or running. An "engagement deleted" entry is kept on the App activity page.
 - **Light and dark mode.** By default RunBook follows your system setting. The button in the top bar cycles between System, Light and Dark, and your browser remembers the choice.
@@ -32,7 +32,7 @@ bash setup.sh
 `setup.sh` creates a Python virtual environment, installs the dependencies, creates `config.toml`, checks for the tools and runs the tests. If any tools are missing, it prints the `apt` command to install them, for example:
 
 ```bash
-sudo apt update && sudo apt install -y nmap katana whatweb testssl.sh nikto nuclei feroxbuster ffuf seclists pipx
+sudo apt update && sudo apt install -y nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf seclists pipx
 pipx install shcheck   # not packaged for Kali; installs shcheck.py in ~/.local/bin
 nuclei -ut    # download or update Nuclei's templates
 ```
@@ -73,7 +73,7 @@ There's also an **Environment** section: whether the results folder is writable,
 RunBook runs as your normal user, so it can't install packages by itself. When you run `setup.sh` in a terminal, it asks whether RunBook may install missing tools. If you answer yes, it adds `/etc/sudoers.d/runbook-installs`, a sudo rule that lets your user run only these commands without a password:
 
 - `apt-get update`
-- `apt-get install -y` followed by one of: `nmap katana whatweb testssl.sh nikto nuclei feroxbuster ffuf seclists pipx`
+- `apt-get install -y` followed by one of: `nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf seclists pipx`
 
 With the rule in place, each missing tool on the Tool check page has an **Install** button, and so does SecLists if its wordlists are missing. The install runs in the background, one at a time, with its output shown on the page. It's saved to `logs/installs/` (RunBook's own logs, kept apart from client evidence) and recorded on the App activity page. The page only ever installs those packages. shcheck is the exception: it isn't a Kali package, so its Install button runs `pipx install shcheck` as your user, which needs no sudo. If pipx itself is missing, the page offers to install it first.
 
@@ -87,9 +87,10 @@ sudo rm /etc/sudoers.d/runbook-installs
 
 1. Select **New engagement**. Enter the dates, then the targets from the statement of work, one per line, in the production or non-production box. Or use **Upload .txt** under either box to add targets from a plain `.txt` file with one target per line. Only `.txt` files are accepted (up to 1 MB). Blank lines, `#` comments and targets already listed are skipped. Uploaded targets are added to the box for you to check, and every target is validated when you save.
 2. On the engagement page, use **Check** in the scope bar to confirm a target is treated as you expect.
-3. Run **Nmap** against a hostname or IP. The web services it finds appear under *Discovered services*, and in-scope ones are added to the target dropdowns of the web modules.
-4. Run **Katana**, **WhatWeb**, **shcheck**, **testssl.sh**, **Nikto**, **Nuclei**, **Feroxbuster** and **ffuf** against the web targets. Check each command preview first.
-5. Triage the findings, and use the evidence links to check them against the raw output.
+3. Run **Nmap** against a hostname or IP. The web services it finds appear under *Discovered services*, and in-scope ones are added to the target dropdowns of the web modules. Then run **httpx** on the same host to confirm which of them actually answer HTTP. Each web target in the dropdowns then shows httpx's result, such as *HTTP 200 · Customer Portal* or *no HTTP response*.
+4. Run **wafw00f** against a web target before the heavier tools. If it finds a WAF, the other web modules show a warning for that target.
+5. Run **Katana**, **WhatWeb**, **shcheck**, **testssl.sh**, **Nikto**, **Nuclei**, **Feroxbuster** and **ffuf** against the web targets. Check each command preview first.
+6. Triage the findings, and use the evidence links to check them against the raw output.
 
 ### How scope matching works
 
@@ -123,6 +124,12 @@ Re-running a test always creates a new folder. You can set a different results f
   ```
   Some Nmap features also need `--privileged`, which RunBook doesn't add. Use TCP connect scans if anything misbehaves.
 - **Nikto** sometimes exits with code 1 after a completed scan, so RunBook accepts exit codes 0 and 1 for Nikto. The output is parsed either way. Its findings are marked *unrated*, because Nikto doesn't rate severity.
+- **httpx** (ProjectDiscovery) runs against a host, IP or network. It probes the web services already discovered there (for example by Nmap), or common web ports if none have been found or you choose *Common web ports*.
+  - Results are stored on the discovered services: status, title, server and technologies, or *No response*. They're shown in the Discovered services table and next to each target in the web modules' dropdowns.
+  - A service that answers HTTP but that Nmap didn't recognise as web (for example an app on port 3000) becomes a web target, if it's in scope.
+  - It runs with `-probe`, so targets that don't respond are recorded as such, not just left out.
+  - Kali packages it as `httpx-toolkit`, because `httpx` is the command of a Python HTTP client. RunBook uses `httpx-toolkit`.
+- **wafw00f** detects a WAF in front of a web target, and which one. To provoke the WAF it sends a few requests containing attack-like test strings (an XSS snippet, a SQL `UNION SELECT`, a path traversal). They're harmless, but a client's monitoring may notice them. When a WAF is found, the other web modules show a warning for that target suggesting a lower request rate. *No WAF detected* doesn't prove there isn't one. If the site is down, the job says so instead of reporting no WAF.
 - **Katana** crawls the selected target to map endpoints, parameters, forms and JavaScript files.
   - **Every crawl stays on the target:** `-fs fqdn` plus a `-cs` rule that only follows URLs with the same scheme, host, port and path prefix as the target. Links to anywhere else are not followed, even other in-scope hosts, so crawl each target separately.
   - Forms are never auto-filled or submitted.
