@@ -10,6 +10,7 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
 
 - **Engagements and scope.** Each engagement has dates and a list of in-scope URLs, hostnames, IP addresses or CIDR networks, each labelled production or non-production. Before every job, the server checks that the target is in scope and the engagement is within its dates. If either check fails, the job is refused with a reason.
 - **One panel per tool.** Each panel has dropdowns for its options and shows the exact command that will run. The preview and the real command come from the same function, so they always match. Only values from the dropdowns are accepted, and commands never pass through a shell.
+- **Missing tools are flagged.** If a module's tool isn't installed, its panel says so in red, with a link to install it from Tool check, and Run is disabled until it's installed. The options and command preview still show, so you can see what would run.
 - **Gentler defaults on production.** When you pick a production target, slower timings, pauses and request rates are selected automatically. You can still change them.
 - **One job at a time.** Further jobs wait in a queue. Jobs keep running if you close the browser or lose the tunnel. **Stop** ends the current job, and **Stop everything** also clears the queue.
 - **Live output** with terminal colours, streamed as the tool prints it.

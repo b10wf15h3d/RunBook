@@ -83,6 +83,7 @@ class Prepared:
     allowed: bool
     reason: str
     blocked: list[str]          # why the job can't run yet (e.g. no wordlists); empty when it can
+    installed: bool = True      # the tool is on PATH; Run is disabled when it isn't
 
 
 def prepare(session: Session, engagement: Engagement, module: Module, target: str,
@@ -111,11 +112,11 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
     command = module.build_command(target, options, ctx)
 
     warnings = []
-    if not module.installed():
-        warnings.append(f"{module.binary} is not installed or not on PATH")
+    installed = module.installed()
     if engagement.proxy and not module.supports_proxy:
         warnings.append("This tool can't use the engagement's proxy, so its traffic won't appear in Burp")
-    return Prepared(target, options, command, production, warnings, result.allowed, result.reason, blocked)
+    return Prepared(target, options, command, production, warnings, result.allowed, result.reason, blocked,
+                    installed)
 
 
 def command_text(command: list[str]) -> str:

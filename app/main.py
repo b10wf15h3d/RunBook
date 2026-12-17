@@ -312,7 +312,7 @@ def preview(engagement_id: int, module_id: str, request: Request, session: Sessi
     return {"command": command_text(prepared.command), "options": prepared.options,
             "production": prepared.production, "warnings": prepared.warnings,
             "allowed": prepared.allowed, "reason": prepared.reason, "target": prepared.target,
-            "blocked": prepared.blocked}
+            "blocked": prepared.blocked, "installed": prepared.installed}
 
 
 @app.post("/engagements/{engagement_id}/modules/{module_id}/run")

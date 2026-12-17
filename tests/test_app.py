@@ -550,9 +550,59 @@ def test_wordlist_panels_show_options_when_no_wordlists(client, monkeypatch):
         assert panel.count("<select") >= 5                       # target and options still shown
         assert '<option value="">None found</option>' in panel
         assert "No wordlists found. Install SecLists" in panel
-        assert 'class="button primary run" type="button" disabled' in panel
+        run_button = panel.split('class="button primary run"', 1)[1].split(">", 1)[0]
+        assert "disabled" in run_button
         preview = client.get(f"/engagements/{eid}/modules/{mid}/preview",
                              params={"target": "https://portal.example.test"}).json()
         assert preview["blocked"] and preview["command"]
         res = client.post(f"/engagements/{eid}/modules/{mid}/run", data={"target": "https://portal.example.test"})
         assert res.status_code == 400 and "No wordlists found" in res.json()["error"]
+
+
+@pytest.fixture
+def uninstalled_module(client):
+    """A complete web module whose tool isn't installed."""
+    from app import registry, toolcheck
+    from modules.base import Choice, Module, Option
+
+    class Ghost(Module):
+        id = "ghost"
+        name = "Ghost"
+        binary = "ghost-tool"
+        apt_package = "ghost-tool"
+        target_type = "url"
+        order = 997
+
+        def options(self):
+            return [Option("speed", "Speed", [Choice("slow", "Slow"), Choice("fast", "Fast")], default="slow")]
+
+        def build_command(self, target, opts, ctx):
+            return ["ghost-tool", "--speed", opts["speed"], target]
+
+    registry.register(Ghost())
+    toolcheck.clear_cache()
+    yield
+    registry._modules.pop("ghost", None)
+    toolcheck.clear_cache()
+
+
+def test_not_installed_warning_for_any_module(client, uninstalled_module):
+    eid = make_engagement(client, name="Ghost check")
+    page = client.get(f"/engagements/{eid}").text
+    panel = page.split('data-module="ghost"', 1)[1].split('class="card panel"', 1)[0]
+    assert "Ghost isn't installed (ghost-tool isn't on PATH)" in panel
+    assert '<a href="/tools">Install it from Tool check</a>' in panel
+    assert panel.count("isn't installed (") == 1                           # one warning, not two
+    run_button = panel.split('class="button primary run"', 1)[1].split(">", 1)[0]
+    assert 'disabled title="Ghost isn\'t installed"' in run_button        # Run disabled
+    assert panel.count("<select") == 2                                       # options still shown
+    preview = client.get(f"/engagements/{eid}/modules/ghost/preview",
+                         params={"target": "https://portal.example.test"}).json()
+    assert preview["installed"] is False and preview["command"].startswith("ghost-tool --speed slow")
+    res = client.post(f"/engagements/{eid}/modules/ghost/run", data={"target": "https://portal.example.test"})
+    assert res.status_code == 400 and "not installed" in res.json()["error"]
+
+    # Installed modules show no warning and Run is enabled
+    whatweb = page.split('data-module="whatweb"', 1)[1].split('class="card panel"', 1)[0]
+    assert 'class="note note-danger not-installed" hidden' in whatweb
+    assert 'disabled title=' not in whatweb.split('class="button primary run"', 1)[1].split(">", 1)[0]

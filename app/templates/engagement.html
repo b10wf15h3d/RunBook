@@ -28,7 +28,8 @@
   <div class="card panel" data-module="{{ m.id }}" data-engagement="{{ engagement.id }}">
     <div class="panel-title">{{ m.name }}</div>
     <div class="muted small">{{ m.description }}</div>
-    {% if not m.installed() %}<div class="note note-danger">{{ m.binary }} isn't installed or isn't on PATH</div>{% endif %}
+    {% set installed = m.installed() %}
+    <div class="note note-danger not-installed" {% if installed %}hidden{% endif %}>{{ m.name }} isn't installed ({{ m.binary }} isn't on PATH), so it can't run yet. <a href="/tools">Install it from Tool check</a>, then reload this page.</div>
     {% if p.error %}
       <div class="note">{{ p.error }}</div>
     {% else %}
@@ -59,7 +60,8 @@
       <div class="scope-state small"></div>
       <div class="row panel-actions">
         <button class="button copy" type="button" title="Copy command">Copy</button>
-        <button class="button primary run" type="button" {% if p.prepared.blocked %}disabled title="{{ p.prepared.blocked[0] }}"{% endif %}>Run</button>
+        <button class="button primary run" type="button"
+          {% if not installed %}disabled title="{{ m.name }} isn't installed"{% elif p.prepared.blocked %}disabled title="{{ p.prepared.blocked[0] }}"{% endif %}>Run</button>
       </div>
       <div class="run-error small"></div>
     {% endif %}
