@@ -16,6 +16,7 @@ TOOLS = {
     "testssl": ("--version", "--jsonfile", "testssl.json"),
     "nuclei": ("-version", "-jle", "nuclei.jsonl"),
     "katana": ("-version", "-o", "katana.jsonl"),
+    "ffuf": ("-V", "-o", "ffuf.json"),
 }
 
 

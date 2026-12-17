@@ -176,3 +176,31 @@ def test_katana_malformed(tmp_path):
 
 def test_katana_no_output_is_not_clean(tmp_path):
     assert katana.parse(tmp_path, "x").status == "empty"
+
+
+# --- ffuf ------------------------------------------------------------------------
+from modules.ffuf import module as ffuf  # noqa: E402
+
+
+def test_ffuf(tmp_path):
+    result = ffuf.parse(stage(tmp_path, "ffuf.json", "ffuf.json"), "https://portal.example.test")
+    assert result.status == "ok"
+    assert result.summary == "3 path(s) found, 2 potentially sensitive"
+    assert result.findings[0].title == "3 path(s) discovered"
+    assert "-> /login" in result.findings[0].detail
+    assert sorted(f.title for f in result.findings[1:]) == [
+        "Potentially sensitive path: /admin", "Potentially sensitive path: /backup.zip"]
+
+
+def test_ffuf_completed_with_no_matches(tmp_path):
+    result = ffuf.parse(stage(tmp_path, "ffuf_empty.json", "ffuf.json"), "x")
+    assert result.status == "ok" and result.summary == "No paths matched"
+
+
+def test_ffuf_malformed(tmp_path):
+    with pytest.raises(ParseError):
+        ffuf.parse(stage(tmp_path, "ffuf_malformed.json", "ffuf.json"), "x")
+
+
+def test_ffuf_no_file_is_not_clean(tmp_path):
+    assert ffuf.parse(tmp_path, "x").status == "empty"

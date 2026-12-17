@@ -4,7 +4,7 @@ RunBook is a single-user web portal for the routine checks of a web application 
 
 You set up an engagement with its dates and in-scope targets. Then you run tools one at a time, check each command before it runs, and watch the output live. RunBook keeps the raw output of every job as evidence and parses it into findings you can triage. It handles the repeatable baseline, so you have more time for manual testing.
 
-**Modules:** Nmap, Katana, WhatWeb, testssl.sh, Nikto, Nuclei and Feroxbuster. Web services that Nmap finds become targets for the web tools.
+**Modules:** Nmap, Katana, WhatWeb, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf. Web services that Nmap finds become targets for the web tools.
 
 ## What it does
 
@@ -15,7 +15,7 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
 - **Live output** with terminal colours, streamed as the tool prints it.
 - **Evidence for every job**, kept unmodified in its own folder (see below).
 - **Findings and triage.** Every finding links to the raw file it came from. You can mark findings as new, confirmed, false positive or needs manual check, and add notes. If a parser can't read the output, the job shows **"Parse failed: check raw output"**. RunBook never shows a clean result it couldn't confirm.
-- **Burp support.** Set an upstream proxy on the engagement and Katana, WhatWeb, testssl.sh, Nikto, Nuclei and Feroxbuster send their traffic through it. Nmap can't use a proxy, and its panel says so.
+- **Burp support.** Set an upstream proxy on the engagement and Katana, WhatWeb, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf send their traffic through it. Nmap can't use a proxy, and its panel says so.
 - **Activity log** of scope changes, every job, and every triage change, as an evidence trail.
 - **Deleting an engagement.** Open *Delete engagement* at the bottom of the engagement page and type the engagement's name to confirm. This removes its scope, jobs, findings, notes, discovered services and activity log from RunBook. Raw evidence on disk is **kept** unless you tick the box to delete it. Even then, only the job folders RunBook created are removed, never other files in the results folder. Deleting is refused while one of the engagement's jobs is queued or running. An "engagement deleted" entry stays in the activity log.
 - **Light and dark mode.** By default RunBook follows your system setting. The button in the top bar cycles between System, Light and Dark, and your browser remembers the choice.
@@ -31,7 +31,7 @@ bash setup.sh
 `setup.sh` creates a Python virtual environment, installs the dependencies, creates `config.toml`, checks for the tools and runs the tests. If any tools are missing, it prints the `apt` command to install them, for example:
 
 ```bash
-sudo apt update && sudo apt install -y nmap katana whatweb testssl.sh nikto nuclei feroxbuster seclists
+sudo apt update && sudo apt install -y nmap katana whatweb testssl.sh nikto nuclei feroxbuster ffuf seclists
 nuclei -ut    # download or update Nuclei's templates
 ```
 
@@ -60,7 +60,7 @@ RunBook has no login, because it's designed for one user reaching it only throug
 1. Select **New engagement**. Enter the dates, then the targets from the statement of work, one per line, in the production or non-production box.
 2. On the engagement page, use **Check** in the scope bar to confirm a target is treated as you expect.
 3. Run **Nmap** against a hostname or IP. The web services it finds appear under *Discovered services*, and in-scope ones are added to the target dropdowns of the web modules.
-4. Run **Katana**, **WhatWeb**, **testssl.sh**, **Nikto**, **Nuclei** and **Feroxbuster** against the web targets. Check each command preview first.
+4. Run **Katana**, **WhatWeb**, **testssl.sh**, **Nikto**, **Nuclei**, **Feroxbuster** and **ffuf** against the web targets. Check each command preview first.
 5. Triage the findings, and use the evidence links to check them against the raw output.
 
 ### How scope matching works
@@ -109,6 +109,11 @@ Re-running a test always creates a new folder. You can set a different results f
 
   Results are written to `nuclei.jsonl` with `-jle`, so the live output stays readable. Findings keep Nuclei's template severities (`unknown` becomes *unrated*). When there are no results, RunBook only reports a clean scan if Nuclei printed "No results found". Otherwise the job says to check the raw output.
 - **Feroxbuster** runs with `--quiet` so progress bars don't flood the live output, and `--no-state` so it doesn't leave state files behind. Wordlists are read from the folders in `wordlist_dirs` in `config.toml`.
+- **ffuf** fuzzes the path beneath the selected target (`https://host/app` becomes `https://host/app/FUZZ`) and shares Feroxbuster's wordlists and sensitive-path rules.
+  - Options: extensions, match codes, auto-calibration (`-ac`, on by default, to filter wildcard responses), recursion, request rate and a time limit. On production targets, recursion is off and the rate is 10 per second.
+  - With a Burp proxy set, *All requests* (`-x`) sends every request through Burp. *Matches only* (`-replay-proxy`) sends just the paths ffuf found, which keeps Burp's history manageable.
+  - ffuf writes `ffuf.json` when it finishes, so an empty result list means it completed and matched nothing. If there's no file at all (for example after Stop), the job says to check the raw output.
+  - ffuf skips TLS certificate checks by default.
 - **WhatWeb** results are informational: detected technologies and disclosed versions.
 - **testssl.sh** is only offered `https://` targets, and is given `host:port` rather than the full URL. Kali installs it as `testssl`; `testssl.sh` on PATH also works. Findings keep testssl.sh's own ratings (CRITICAL, HIGH, MEDIUM, LOW; WARN becomes *unrated*), and checks rated OK or INFO aren't listed as findings. Exit codes below 241 mean the scan completed; 241 and above are testssl.sh's own errors, such as failing to connect. `--warnings batch` stops it pausing for confirmation. On production targets, *First only (--ip one)* is selected so it doesn't test every address a host resolves to.
 - Output stays plain if a tool turns off colour when it isn't talking to a real terminal. RunBook runs tools under a pseudo-terminal to avoid that, and to stop them buffering output.

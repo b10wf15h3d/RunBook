@@ -97,3 +97,22 @@ def test_katana_stays_on_target():
                 "http://shop.example.test/app", "https://shop.example.test:8443/app",
                 "https://shop.example.test.evil.test/app", "https://shopXexample.test/app"):
         assert not scope.match(url), url
+
+
+def test_ffuf_command():
+    from modules.ffuf import module as ffuf
+    opts = ffuf.resolve_options({}, production=False)
+    cmd = ffuf.build_command("https://shop.example.test/app/", opts, Context(proxy="http://127.0.0.1:8080"))
+    assert cmd[:3] == ["ffuf", "-u", "https://shop.example.test/app/FUZZ"]
+    assert opts["wordlist"].endswith("raft-medium-directories.txt")
+    assert "-ac" in cmd and cmd[cmd.index("-recursion-depth") + 1] == "1"
+    assert cmd[cmd.index("-x") + 1] == "http://127.0.0.1:8080"
+    assert cmd[-4:] == ["-of", "json", "-o", "ffuf.json"]
+
+    prod = ffuf.resolve_options({"proxy_mode": "matches", "extensions": "backup"}, production=True)
+    cmd = ffuf.build_command("https://shop.example.test", prod, Context(proxy="http://127.0.0.1:8080"))
+    assert "-recursion" not in cmd and cmd[cmd.index("-rate") + 1] == "10"
+    assert cmd[cmd.index("-replay-proxy") + 1] == "http://127.0.0.1:8080" and "-x" not in cmd
+    assert cmd[cmd.index("-e") + 1] == ".bak,.old,.zip,.tar.gz"
+    no_proxy = ffuf.build_command("https://shop.example.test", prod, Context())
+    assert "-x" not in no_proxy and "-replay-proxy" not in no_proxy
