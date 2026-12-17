@@ -118,3 +118,36 @@ def test_testssl_cannot_connect_is_not_clean(tmp_path):
     result = testssl.parse(stage(tmp_path, "testssl_noconnect.json", "testssl.json"), "x")
     assert result.status == "empty"
     assert "Can't connect" in result.summary
+
+
+# --- Nuclei ----------------------------------------------------------------------
+from modules.nuclei import module as nuclei  # noqa: E402
+
+
+def test_nuclei(tmp_path):
+    result = nuclei.parse(stage(tmp_path, "nuclei.jsonl", "nuclei.jsonl"), "https://portal.example.test")
+    assert result.status == "ok"
+    assert result.summary == "1 high, 1 medium, 2 info"
+    by_title = {f.title: f for f in result.findings}
+    git = by_title["Git Configuration - Detect"]
+    assert git.severity == "medium" and git.target == "https://portal.example.test/.git/config"
+    assert "CWE: cwe-200" in git.detail and "CVSS: 5.3" in git.detail
+    assert "HTTP Missing Security Headers: strict-transport-security" in by_title
+    assert "CVE: cve-2023-44487" in by_title["HTTP/2 Rapid Reset"].detail
+
+
+def test_nuclei_malformed(tmp_path):
+    with pytest.raises(ParseError):
+        nuclei.parse(stage(tmp_path, "nuclei_malformed.jsonl", "nuclei.jsonl"), "x")
+
+
+def test_nuclei_no_results_confirmed(tmp_path):
+    (tmp_path / "stdout.log").write_text("[2026-12-17 22:40:00] [INF] No results found. Better luck next time!\n")
+    result = nuclei.parse(tmp_path, "x")
+    assert result.status == "ok" and result.summary == "Nuclei reported no matches"
+
+
+def test_nuclei_missing_output_is_not_clean(tmp_path):
+    (tmp_path / "stdout.log").write_text("[2026-12-17 22:40:00] [INF] Templates loaded\n")
+    result = nuclei.parse(tmp_path, "x")
+    assert result.status == "empty"

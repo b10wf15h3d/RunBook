@@ -66,3 +66,16 @@ def test_testssl_command():
     cmd = testssl.build_command("https://portal.example.test", prod, Context(proxy="http://127.0.0.1:8080"))
     assert cmd[5:] == ["-U", "--ip", "one", "--proxy", "127.0.0.1:8080", "portal.example.test:443"]
     assert testssl.accepts_target("https://a.test") and not testssl.accepts_target("http://a.test")
+
+
+def test_nuclei_command_safe_defaults():
+    from modules.nuclei import module as nuclei
+    opts = nuclei.resolve_options({}, production=True)
+    cmd = nuclei.build_command("https://a.test", opts, Context(proxy="http://127.0.0.1:8080"))
+    assert cmd == ["nuclei", "-u", "https://a.test", "-etags", "dos,intrusive,fuzz", "-rl", "10", "-ni",
+                   "-proxy", "http://127.0.0.1:8080", "-duc", "-jle", "nuclei.jsonl"]
+    opts = nuclei.resolve_options({"templates": "cve", "severity": "medium", "oob": "on", "intrusive": "include"},
+                                  production=False)
+    cmd = nuclei.build_command("https://a.test", opts, Context())
+    assert cmd == ["nuclei", "-u", "https://a.test", "-tags", "cve", "-s", "medium,high,critical,unknown",
+                   "-rl", "50", "-duc", "-jle", "nuclei.jsonl"]
