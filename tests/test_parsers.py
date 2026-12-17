@@ -204,3 +204,37 @@ def test_ffuf_malformed(tmp_path):
 
 def test_ffuf_no_file_is_not_clean(tmp_path):
     assert ffuf.parse(tmp_path, "x").status == "empty"
+
+
+# --- shcheck ---------------------------------------------------------------------
+from modules.shcheck import module as shcheck  # noqa: E402
+
+
+def test_shcheck_real_output(tmp_path):
+    # shcheck.out was captured from the real shcheck 1.7 against a local test server.
+    result = shcheck.parse(stage(tmp_path, "shcheck.out", "shcheck.out"), "http://127.0.0.1:8799")
+    assert result.status == "ok"
+    assert result.summary == "5 missing, 2 insecure, 3 present; 2 information disclosure header(s)"
+    titles = [f.title for f in result.findings]
+    assert "Missing security header: X-Frame-Options" in titles
+    assert "Insecure Referrer-Policy: unsafe-url sends the full URL to other sites" in titles
+    assert "Insecure Content-Security-Policy: allows 'unsafe-inline', 'unsafe-eval'" in titles
+    assert "Information disclosure header: Server: nginx/1.24.0" in titles
+    assert "Caching headers (1)" in titles
+    assert all(f.raw_file == "shcheck.out" for f in result.findings)
+
+
+def test_shcheck_hsts_max_age_zero(tmp_path):
+    result = shcheck.parse(stage(tmp_path, "shcheck_https.out", "shcheck.out"), "https://portal.example.test")
+    assert "Insecure Strict-Transport-Security: max-age=0 disables HSTS" in [f.title for f in result.findings]
+
+
+def test_shcheck_unreachable_is_not_clean(tmp_path):
+    # Also captured from the real tool: an error line, then an empty JSON object.
+    result = shcheck.parse(stage(tmp_path, "shcheck_unreachable.out", "shcheck.out"), "x")
+    assert result.status == "empty" and "unreachable" in result.summary
+
+
+def test_shcheck_malformed(tmp_path):
+    with pytest.raises(ParseError):
+        shcheck.parse(stage(tmp_path, "shcheck_malformed.out", "shcheck.out"), "x")

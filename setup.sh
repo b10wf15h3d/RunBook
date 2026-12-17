@@ -38,6 +38,12 @@ if [[ ! -d /usr/share/seclists ]]; then
   echo "  missing  seclists (wordlists for Feroxbuster)"
   missing+=("seclists")
 fi
+if command -v shcheck.py >/dev/null 2>&1 || [[ -x "$HOME/.local/bin/shcheck.py" ]]; then
+  echo "  found    shcheck.py"
+else
+  echo "  missing  shcheck.py (install with: pipx install shcheck)"
+  command -v pipx >/dev/null 2>&1 || missing+=("pipx")
+fi
 if (( ${#missing[@]} )); then
   echo
   echo "Install the missing tools with:"
@@ -47,7 +53,7 @@ fi
 # Optional: let RunBook's Tool check page install missing tools without a password.
 # The rule only allows "apt-get update" and "apt-get install -y <package>" for these packages.
 RULE=/etc/sudoers.d/runbook-installs
-PACKAGES="nmap katana whatweb testssl.sh nikto nuclei feroxbuster ffuf seclists"
+PACKAGES="nmap katana whatweb testssl.sh nikto nuclei feroxbuster ffuf seclists pipx"
 if [[ -t 0 && ! -f $RULE ]]; then
   echo
   echo "RunBook can install missing tools from its Tool check page. This needs a sudo rule that"

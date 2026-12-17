@@ -30,6 +30,7 @@ HELP = """stand-in help
 -d -fs -cs -jc -kf -hl -ct -j -o
 -w -k -p --rate-limit --json --no-state --quiet
 -mc -e -ac -recursion -recursion-depth -rate -x -replay-proxy -c -noninteractive -of
+-j, --json-output -m, --use-method -i -x -k -d --colours --no-follow
 """
 
 

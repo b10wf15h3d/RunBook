@@ -212,7 +212,7 @@ class JobRunner:
 
         (folder / "command.txt").write_text(shlex.join(command) + "\n", encoding="utf-8")
         self._write_versions(folder, module, options)
-        exit_code = self._execute(job_id, command, folder)
+        exit_code = self._execute(job_id, command, folder, module.stdout_file)
 
         stopped = job_id in self._stop_requested
         self._stop_requested.discard(job_id)
@@ -257,7 +257,7 @@ class JobRunner:
             log_activity(session, job.engagement_id, f"job {status}",
                          f"Job #{job.id} {module.name} on {target}: exit {exit_code}. {summary}")
 
-    def _execute(self, job_id: int, command: list[str], folder: Path) -> int:
+    def _execute(self, job_id: int, command: list[str], folder: Path, raw_name: str = "") -> int:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 220, 0, 0))
         env = dict(os.environ, TERM="xterm-256color", COLUMNS="220", LINES="50")
@@ -275,6 +275,7 @@ class JobRunner:
             self._proc = proc
 
         pending = b""
+        raw = (folder / raw_name).open("wb") if raw_name else None
         with (folder / "stdout.log").open("w", encoding="utf-8") as log:
             def flush_line(raw: bytes) -> None:
                 text = raw.decode("utf-8", errors="replace").rstrip()
@@ -291,6 +292,9 @@ class JobRunner:
                     break
                 if not data:
                     break
+                if raw:
+                    raw.write(data)
+                    raw.flush()
                 pending += data
                 parts = re.split(rb"\r\n|\n|\r", pending)
                 pending = parts.pop()
@@ -298,6 +302,8 @@ class JobRunner:
                     flush_line(part)
             if pending:
                 flush_line(pending)
+        if raw:
+            raw.close()
         os.close(master)
         return proc.wait()
 

@@ -40,7 +40,7 @@
       <td><strong>{{ s.module.name }}</strong><br><span class="muted small">{{ s.module.binary }}</span></td>
       <td>{% if s.installed %}<span class="pill verdict-ok">Yes</span><br><span class="mono">{{ s.path }}</span>
           {% else %}<span class="pill verdict-fail">No</span>
-            {% if s.module.apt_package %}{{ install_button(s.module.apt_package) }}{% endif %}
+            {% if s.module.apt_package or s.module.pipx_package %}{{ install_button(s.module.apt_package or s.module.pipx_package) }}{% endif %}
           {% endif %}</td>
       <td class="mono">{{ s.version or ('unknown' if s.installed else '') }}</td>
       <td>
@@ -66,7 +66,7 @@
   </ul>
 </section>
 
-{% if allowed and not (allowed.values()|select|list) %}
+{% if need_sudo_rule %}
 <section class="card">
   <div class="panel-title">Installing from RunBook</div>
   <p class="muted small">RunBook runs as your normal user, so it needs permission to install packages. Run <span class="mono">bash setup.sh</span> again in a terminal and answer yes when it asks whether RunBook may install missing tools. That adds a sudo rule allowing only <span class="mono">apt-get update</span> and <span class="mono">apt-get install -y</span> for RunBook's tools and SecLists. Until then, use the commands above.</p>

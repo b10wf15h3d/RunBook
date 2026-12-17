@@ -51,3 +51,9 @@ def load_settings() -> Settings:
 
 
 settings = load_settings()
+
+# Tools installed with pipx (such as shcheck) go in ~/.local/bin, which isn't always on PATH
+# when RunBook is started. Add it so RunBook can find and run them.
+_local_bin = str(Path.home() / ".local" / "bin")
+if _local_bin not in os.environ.get("PATH", "").split(os.pathsep):
+    os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + _local_bin

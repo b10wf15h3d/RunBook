@@ -103,7 +103,7 @@ def test_full_flow_nmap_feeds_web_modules(client):
     bad = client.post(f"/engagements/{eid}/modules/testssl/run", data={"target": "http://portal.example.test"})
     assert bad.status_code == 400
 
-    for module_id in ("whatweb", "nikto", "testssl", "nuclei", "katana", "ffuf"):
+    for module_id in ("whatweb", "nikto", "testssl", "nuclei", "katana", "ffuf", "shcheck"):
         res = client.post(f"/engagements/{eid}/modules/{module_id}/run",
                           data={"target": "https://portal.example.test"}).json()
         assert wait_for(client, res["job_id"]) == "finished"
@@ -115,6 +115,7 @@ def test_full_flow_nmap_feeds_web_modules(client):
     assert "Git Configuration - Detect" in page
     assert "URL(s) with parameters: candidates for manual testing" in page
     assert "Potentially sensitive path: /backup.zip" in page
+    assert "Missing security header: X-Frame-Options" in page
 
     activity = client.get(f"/engagements/{eid}/activity").text
     assert "job queued" in activity and "job finished" in activity and "scope changed" in activity
@@ -263,10 +264,10 @@ def test_theme_toggle_present(client):
 
 def test_tool_check_page(client):
     page = client.get("/tools?refresh=1").text
-    for name in ("Nmap", "Katana", "WhatWeb", "testssl.sh", "Nikto", "Nuclei", "Feroxbuster", "ffuf"):
+    for name in ("Nmap", "Katana", "WhatWeb", "shcheck", "testssl.sh", "Nikto", "Nuclei", "Feroxbuster", "ffuf"):
         assert f"<strong>{name}</strong>" in page
-    assert page.count("0.0-fake") == 8
-    assert "Not found:" not in page and page.count(" found</span>") == 8
+    assert page.count("0.0-fake") == 8 and "shcheck 1.7" in page
+    assert "Not found:" not in page and page.count(" found</span>") == 9
     assert "Results folder" in page and "Wordlist folder" in page
 
 
@@ -359,3 +360,41 @@ def test_install_with_sudo_rule_as_normal_user(client, missing_tool, monkeypatch
 def test_install_refuses_other_packages(client):
     res = client.post("/tools/install/netcat-traditional", follow_redirects=True)
     assert "isn&#39;t a package RunBook installs" in res.text
+
+
+def test_shcheck_saves_raw_output_file(client):
+    eid = make_engagement(client, name="Headers")
+    res = client.post(f"/engagements/{eid}/modules/shcheck/run", data={"target": "https://portal.example.test"}).json()
+    assert wait_for(client, res["job_id"]) == "finished"
+    raw = client.get(f"/jobs/{res['job_id']}/files/shcheck.out").text
+    assert raw.lstrip().startswith("shcheck stand-in starting") and '"missing": ["X-Frame-Options"' in raw
+    page = client.get(f"/jobs/{res['job_id']}").text
+    assert "5 missing, 2 insecure, 3 present" in page
+
+
+def test_pipx_install(client, monkeypatch):
+    from app import registry, toolcheck
+    from modules.base import Module
+
+    class PyTool(Module):
+        id = "pytool"
+        name = "PyTool"
+        binary = "pytool"
+        pipx_package = "pytool"
+        order = 998
+
+    registry.register(PyTool())
+    toolcheck.clear_cache()
+    monkeypatch.setattr(toolcheck.os, "geteuid", lambda: 1000)
+    monkeypatch.setenv("FAKE_SUDO_DENY", "1")   # pipx needs no sudo
+    try:
+        assert toolcheck.install_commands("pytool")[0][1:] == ["install", "pytool"]
+        page = client.get("/tools").text
+        assert 'action="/tools/install/pytool"' in page
+        client.post("/tools/install/pytool")
+        assert wait_for_install() == "done"
+        assert ">Installed</span>" in client.get("/tools").text
+    finally:
+        registry._modules.pop("pytool", None)
+        (Path(os.environ["FAKE_INSTALL_DIR"]) / "pytool").unlink(missing_ok=True)
+        toolcheck.clear_cache()

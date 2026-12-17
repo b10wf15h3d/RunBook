@@ -116,3 +116,15 @@ def test_ffuf_command():
     assert cmd[cmd.index("-e") + 1] == ".bak,.old,.zip,.tar.gz"
     no_proxy = ffuf.build_command("https://shop.example.test", prod, Context())
     assert "-x" not in no_proxy and "-replay-proxy" not in no_proxy
+
+
+def test_shcheck_command():
+    from modules.shcheck import module as shcheck
+    opts = shcheck.resolve_options({}, production=True)
+    cmd = shcheck.build_command("https://a.test", opts, Context(proxy="http://127.0.0.1:8080"))
+    assert cmd == ["shcheck.py", "-j", "-m", "GET", "-i", "-x", "--colours=none", "-d",
+                   "--proxy", "http://127.0.0.1:8080", "https://a.test"]
+    opts = shcheck.resolve_options({"method": "HEAD", "redirects": "nofollow", "deprecated": "show",
+                                    "tls": "verify"}, production=False)
+    assert shcheck.build_command("https://a.test", opts, Context()) == [
+        "shcheck.py", "-j", "-m", "HEAD", "-i", "-x", "--colours=none", "--no-follow", "-k", "https://a.test"]

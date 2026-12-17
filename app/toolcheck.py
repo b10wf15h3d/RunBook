@@ -4,10 +4,11 @@ The flag check runs each tool's help command and looks for every flag RunBook's 
 to it. A missing flag usually means the option was renamed or removed in the installed version,
 so the module's command would fail or behave differently.
 
-Missing tools can be installed from the page with apt-get. RunBook runs as a normal user, so
-this needs the sudo rule that setup.sh offers to add: it allows only "apt-get update" and
-"apt-get install -y <package>" for the packages listed in installable_packages(). Without the
-rule, the page shows the command to run in a terminal instead.
+Missing tools can be installed from the page. Kali packages use apt-get. RunBook runs as a normal
+user, so that needs the sudo rule setup.sh offers to add: it allows only "apt-get update" and
+"apt-get install -y <package>" for RunBook's packages. Without the rule, the page shows the
+command to run in a terminal instead. Python tools that aren't packaged for Kali (shcheck) are
+installed with "pipx install", which runs as the user and needs no sudo.
 """
 from __future__ import annotations
 
@@ -59,8 +60,11 @@ def _run(cmd: list[str], timeout: int = 20) -> str:
     return strip_ansi((out.stdout or "") + "\n" + (out.stderr or ""))
 
 
-def _version_line(text: str) -> str:
+def _version_line(text: str, prefer: str = "") -> str:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if prefer:
+        preferred = [l for l in lines if prefer.lower() in l.lower()]
+        lines = preferred or lines
     line = next((l for l in lines if _VERSION_RE.search(l)), lines[0] if lines else "")
     return line[:160]
 
@@ -76,7 +80,7 @@ def check_tool(module: Module) -> ToolStatus:
     if not path:
         return status
     cmd = module.version_command()
-    status.version = _version_line(_run(cmd)) if cmd else ""
+    status.version = _version_line(_run(cmd), module.pipx_package) if cmd else ""
     help_cmd = module.help_command()
     if help_cmd and module.expected_flags:
         text = _run(help_cmd)
@@ -122,6 +126,10 @@ def environment_checks() -> list[EnvCheck]:
                            f"{results} is {'writable' if writable else 'not writable'}"))
     checks.append(EnvCheck("Database", "ok", str(settings.database)))
 
+    needs_pipx = [m.name for m in all_modules() if m.pipx_package and not m.installed()]
+    if needs_pipx and not shutil.which("pipx"):
+        checks.append(EnvCheck("pipx", "warn", f"not installed. It's needed to install {', '.join(needs_pipx)}.",
+                               install="pipx"))
     if not Path("/usr/share/seclists").is_dir():
         checks.append(EnvCheck("SecLists", "warn", "not installed. Feroxbuster and ffuf use its wordlists.",
                                install=SECLISTS))
@@ -151,11 +159,22 @@ def environment_checks() -> list[EnvCheck]:
 
 # --- installing missing tools ---------------------------------------------------
 
-def installable_packages() -> dict[str, str]:
-    """Packages the Install button may install, as {package: label}. Nothing else is ever installed."""
-    packages = {m.apt_package: m.name for m in all_modules() if m.apt_package}
-    packages[SECLISTS] = "SecLists wordlists"
+def installable_packages() -> dict[str, tuple[str, str]]:
+    """Packages the Install button may install, as {package: (method, label)}. method is apt or pipx.
+    Nothing else is ever installed."""
+    packages: dict[str, tuple[str, str]] = {}
+    for m in all_modules():
+        if m.apt_package:
+            packages[m.apt_package] = ("apt", m.name)
+        elif m.pipx_package:
+            packages[m.pipx_package] = ("pipx", m.name)
+    packages[SECLISTS] = ("apt", "SecLists wordlists")
+    packages["pipx"] = ("apt", "pipx")
     return packages
+
+
+def package_of(module: Module) -> str:
+    return module.apt_package or module.pipx_package
 
 
 def apt_get() -> str:
@@ -163,17 +182,25 @@ def apt_get() -> str:
 
 
 def install_commands(package: str) -> list[list[str]]:
-    """The commands an install runs, with sudo unless RunBook is running as root."""
+    """The commands an install runs. apt uses sudo unless RunBook is running as root; pipx never does."""
+    method = installable_packages()[package][0]
+    if method == "pipx":
+        return [[shutil.which("pipx") or "pipx", "install", package]]
     prefix = [] if os.geteuid() == 0 else ["sudo", "-n"]
     return [prefix + [apt_get(), "update"], prefix + [apt_get(), "install", "-y", package]]
 
 
 def manual_command(package: str) -> str:
+    if installable_packages().get(package, ("apt",))[0] == "pipx":
+        return f"pipx install {package}"
     return f"sudo apt update && sudo apt install -y {package}"
 
 
 def can_install(package: str) -> bool:
-    """True if this user may run the install without a password (via setup.sh's sudo rule)."""
+    """True if RunBook can run the install without a password."""
+    method = installable_packages().get(package, ("apt",))[0]
+    if method == "pipx":
+        return shutil.which("pipx") is not None
     if os.geteuid() == 0:
         return shutil.which("apt-get") is not None
     if not shutil.which("sudo"):
@@ -209,6 +236,8 @@ class Installer:
             if self.status == "running":
                 raise ValueError(f"{self.package} is still being installed. Wait for it to finish.")
             if not can_install(package):
+                if installable_packages()[package][0] == "pipx":
+                    raise ValueError("pipx isn't installed. Install pipx first, then try again.")
                 raise ValueError(f"RunBook isn't allowed to install packages. Run this in a terminal instead: "
                                  f"{manual_command(package)}")
             self.package, self.status, self.lines = package, "running", []
@@ -254,7 +283,7 @@ class Installer:
         clear_cache()
         with session_scope() as session:
             log_activity(session, None, "tool installed" if ok else "tool install failed",
-                         f"apt-get install -y {package}. Log: {self.log_path}")
+                         f"{' '.join(install_commands(package)[-1])}. Log: {self.log_path}")
 
 
 installer = Installer()

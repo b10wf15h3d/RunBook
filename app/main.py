@@ -410,12 +410,15 @@ def job_file(job_id: int, name: str, session: Session = Depends(get_session)):
 def tools_page(request: Request):
     tools, checked_at = toolcheck.check_tools(refresh=request.query_params.get("refresh") == "1")
     env = toolcheck.environment_checks()
-    missing = {s.module.apt_package for s in tools if not s.installed and s.module.apt_package}
+    missing = {toolcheck.package_of(s.module) for s in tools if not s.installed and toolcheck.package_of(s.module)}
     missing |= {c.install for c in env if c.install}
     allowed = {pkg: toolcheck.can_install(pkg) for pkg in missing}
     from datetime import datetime
+    packages = toolcheck.installable_packages()
+    need_sudo_rule = any(not ok and packages.get(pkg, ("apt",))[0] == "apt" for pkg, ok in allowed.items())
     return page(request, "tools.html", tools=tools, env=env, checked_at=datetime.fromtimestamp(checked_at),
                 allowed=allowed, manual=toolcheck.manual_command, installer=toolcheck.installer,
+                need_sudo_rule=need_sudo_rule,
                 error=request.query_params.get("error", ""))
 
 

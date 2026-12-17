@@ -96,8 +96,11 @@ class Module:
     # Flags build_command() relies on. The tool check page looks for each one in help_command()'s
     # output, to catch options that were renamed or removed in the installed version.
     expected_flags: tuple[str, ...] = ()
-    # Kali package that provides the tool, for the Install button on the tool check page.
+    # How the tool check page installs the tool: a Kali package (apt), or a Python package via pipx.
     apt_package: str = ""
+    pipx_package: str = ""
+    # For tools with no output-file option: save the tool's raw terminal output, untouched, under this name.
+    stdout_file: str = ""
 
     # --- to implement ---------------------------------------------------------
     def options(self) -> list[Option]:
