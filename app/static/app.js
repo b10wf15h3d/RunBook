@@ -194,6 +194,7 @@
     if (!target) return;
     const preview = panel.querySelector(".preview");
     const warnings = panel.querySelector(".warnings");
+    const blockedBox = panel.querySelector(".blocked");
     const scopeState = panel.querySelector(".scope-state");
     const runBtn = panel.querySelector(".run");
     const runError = panel.querySelector(".run-error");
@@ -223,8 +224,10 @@
         }
         preview.textContent = data.command;
         warnings.innerHTML = data.warnings.map((w) => '<div class="note">' + esc(w) + "</div>").join("");
+        blockedBox.innerHTML = data.blocked.map((b) => '<div class="note note-danger">' + esc(b) + "</div>").join("");
         scopeState.textContent = data.allowed ? "" : data.reason;
-        runBtn.disabled = false;
+        runBtn.disabled = data.blocked.length > 0;
+        runBtn.title = data.blocked.length ? data.blocked[0] : "";
       } catch (e) {
         if (mine === seq) scopeState.textContent = "Couldn't reach RunBook: " + e.message;
       }
@@ -259,7 +262,7 @@
       } catch (e) {
         runError.textContent = e.message;
       } finally {
-        runBtn.disabled = false;
+        runBtn.disabled = blockedBox.children.length > 0;
       }
     });
 

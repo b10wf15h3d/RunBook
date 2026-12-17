@@ -135,7 +135,7 @@ Re-running a test always creates a new folder. You can set a different results f
   - Production targets default to 10 requests per second.
 
   Results are written to `nuclei.jsonl` with `-jle`, so the live output stays readable. Findings keep Nuclei's template severities (`unknown` becomes *unrated*). When there are no results, RunBook only reports a clean scan if Nuclei printed "No results found". Otherwise the job says to check the raw output.
-- **Feroxbuster** runs with `--quiet` so progress bars don't flood the live output, and `--no-state` so it doesn't leave state files behind. Wordlists are read from the folders in `wordlist_dirs` in `config.toml`.
+- **Feroxbuster** runs with `--quiet` so progress bars don't flood the live output, and `--no-state` so it doesn't leave state files behind. Wordlists are read from the folders in `wordlist_dirs` in `config.toml`. If no wordlists are found, the Feroxbuster and ffuf panels still show their options, but the wordlist dropdown says *None found* and Run stays disabled until you install SecLists (Tool check has an Install button) or point `wordlist_dirs` at a folder of `.txt` wordlists.
 - **ffuf** fuzzes the path beneath the selected target (`https://host/app` becomes `https://host/app/FUZZ`) and shares Feroxbuster's wordlists and sensitive-path rules.
   - Options: extensions, match codes, auto-calibration (`-ac`, on by default, to filter wildcard responses), recursion, request rate and a time limit. On production targets, recursion is off and the rate is 10 per second.
   - With a Burp proxy set, *All requests* (`-x`) sends every request through Burp. *Matches only* (`-replay-proxy`) sends just the paths ffuf found, which keeps Burp's history manageable.

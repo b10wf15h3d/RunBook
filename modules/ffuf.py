@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
-from modules.feroxbuster import SENSITIVE, find_wordlists
+from modules.feroxbuster import NO_WORDLISTS, SENSITIVE, find_wordlists
 
 MAX_LISTED = 500
 EXTENSIONS = {
@@ -39,7 +39,8 @@ class FfufModule(Module):
                          wordlists[0].value if wordlists else "")
         return [
             Option("wordlist", "Wordlist", wordlists, default=preferred,
-                   help="Text files found in the wordlist folders set in config.toml"),
+                   help="Text files found in the wordlist folders set in config.toml",
+                   empty_message=NO_WORDLISTS),
             Option("extensions", "Extensions", [
                 Choice("none", "None"),
                 Choice("web", ".php .html .txt"),

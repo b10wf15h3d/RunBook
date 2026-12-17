@@ -82,11 +82,14 @@ class Prepared:
     warnings: list[str]
     allowed: bool
     reason: str
+    blocked: list[str]          # why the job can't run yet (e.g. no wordlists); empty when it can
 
 
 def prepare(session: Session, engagement: Engagement, module: Module, target: str,
-            submitted: dict[str, str], use_defaults: bool = False) -> Prepared:
-    """Validate a module request and build its command. Used for both the preview and the real run."""
+            submitted: dict[str, str], use_defaults: bool = False, for_display: bool = False) -> Prepared:
+    """Validate a module request and build its command. Used for both the preview and the real run.
+    for_display lets the panel and preview show an option that has no choices yet (such as no
+    wordlists installed) instead of failing; the job itself is still refused in that case."""
     choices = dict(target_choices(session, engagement, module))
     if not choices:
         raise ValueError("No in-scope targets suit this module. Add some to the engagement's scope.")
@@ -101,7 +104,9 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
 
     result = check_target(engagement, scope_entries(session, engagement.id), target)
     production = result.production
-    options = module.resolve_options(submitted, production, use_defaults)
+    options = module.resolve_options(submitted, production, use_defaults, allow_missing=for_display)
+    blocked = [opt.empty_message or f"No choices available for '{opt.label}'"
+               for opt in module.options() if not opt.choices]
     ctx = Context(proxy=engagement.proxy if module.supports_proxy else "", production=production)
     command = module.build_command(target, options, ctx)
 
@@ -110,7 +115,7 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
         warnings.append(f"{module.binary} is not installed or not on PATH")
     if engagement.proxy and not module.supports_proxy:
         warnings.append("This tool can't use the engagement's proxy, so its traffic won't appear in Burp")
-    return Prepared(target, options, command, production, warnings, result.allowed, result.reason)
+    return Prepared(target, options, command, production, warnings, result.allowed, result.reason, blocked)
 
 
 def command_text(command: list[str]) -> str:

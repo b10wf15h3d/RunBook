@@ -16,6 +16,8 @@ SENSITIVE = re.compile(
     re.IGNORECASE,
 )
 MAX_WORDLISTS = 300
+NO_WORDLISTS = ("No wordlists found. Install SecLists (there's an Install button on the Tool check page), "
+                "or add a folder of .txt wordlists to wordlist_dirs in config.toml.")
 
 
 def find_wordlists() -> list[Choice]:
@@ -52,7 +54,8 @@ class FeroxbusterModule(Module):
                          wordlists[0].value if wordlists else "")
         return [
             Option("wordlist", "Wordlist", wordlists, default=preferred,
-                   help="Text files found in the wordlist folders set in config.toml"),
+                   help="Text files found in the wordlist folders set in config.toml",
+                   empty_message=NO_WORDLISTS),
             Option("depth", "Recursion depth", [
                 Choice("1", "1 (no recursion)"),
                 Choice("2", "2"),

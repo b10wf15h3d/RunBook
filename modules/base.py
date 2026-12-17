@@ -36,6 +36,7 @@ class Option:
     default: str
     production_default: str | None = None   # used when the target is labelled production
     help: str = ""
+    empty_message: str = ""                  # shown when there are no choices (e.g. no wordlists found)
 
     def default_for(self, production: bool) -> str:
         if production and self.production_default is not None:
@@ -133,13 +134,19 @@ class Module:
     def installed(self) -> bool:
         return self.resolved_path() is not None
 
-    def resolve_options(self, submitted: dict[str, str], production: bool, use_defaults: bool = False) -> dict[str, str]:
-        """Validate submitted values against the allowed choices. Missing values get defaults."""
+    def resolve_options(self, submitted: dict[str, str], production: bool, use_defaults: bool = False,
+                        allow_missing: bool = False) -> dict[str, str]:
+        """Validate submitted values against the allowed choices. Missing values get defaults.
+        An option with no choices at all (e.g. no wordlists installed) is an error, unless
+        allow_missing is set for display purposes, when its value is left empty."""
         resolved: dict[str, str] = {}
         for opt in self.options():
             allowed = {c.value for c in opt.choices}
             if not allowed:
-                raise ValueError(f"No choices available for '{opt.label}'")
+                if allow_missing:
+                    resolved[opt.name] = ""
+                    continue
+                raise ValueError(opt.empty_message or f"No choices available for '{opt.label}'")
             value = None if use_defaults else submitted.get(opt.name)
             if value is None or value == "":
                 value = opt.default_for(production)

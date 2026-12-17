@@ -207,7 +207,8 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
         panel = {"module": module, "targets": targets, "error": "", "prepared": None, "options": []}
         try:
             if targets:
-                prepared = prepare(session, engagement, module, targets[0][0], {}, use_defaults=True)
+                prepared = prepare(session, engagement, module, targets[0][0], {}, use_defaults=True,
+                                   for_display=True)
                 panel["prepared"] = prepared
                 panel["command"] = command_text(prepared.command)
                 panel["options"] = module.options()
@@ -305,12 +306,13 @@ def preview(engagement_id: int, module_id: str, request: Request, session: Sessi
     params = request.query_params
     try:
         prepared = prepare(session, engagement, module, params.get("target", ""),
-                           _option_values(params), use_defaults=params.get("reset") == "1")
+                           _option_values(params), use_defaults=params.get("reset") == "1", for_display=True)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return {"command": command_text(prepared.command), "options": prepared.options,
             "production": prepared.production, "warnings": prepared.warnings,
-            "allowed": prepared.allowed, "reason": prepared.reason, "target": prepared.target}
+            "allowed": prepared.allowed, "reason": prepared.reason, "target": prepared.target,
+            "blocked": prepared.blocked}
 
 
 @app.post("/engagements/{engagement_id}/modules/{module_id}/run")

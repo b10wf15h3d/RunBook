@@ -538,3 +538,21 @@ def test_delete_from_list_refused_while_job_active(client):
         wait_for(client, res["job_id"])
     finally:
         del os.environ["FAKE_DELAY"], os.environ["FAKE_LINES"]
+
+
+def test_wordlist_panels_show_options_when_no_wordlists(client, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "wordlist_dirs", ["/nonexistent/wordlists"])
+    eid = make_engagement(client, name="No wordlists")
+    page = client.get(f"/engagements/{eid}").text
+    for mid in ("feroxbuster", "ffuf"):
+        panel = page.split(f'data-module="{mid}"', 1)[1].split('class="card panel"', 1)[0]
+        assert panel.count("<select") >= 5                       # target and options still shown
+        assert '<option value="">None found</option>' in panel
+        assert "No wordlists found. Install SecLists" in panel
+        assert 'class="button primary run" type="button" disabled' in panel
+        preview = client.get(f"/engagements/{eid}/modules/{mid}/preview",
+                             params={"target": "https://portal.example.test"}).json()
+        assert preview["blocked"] and preview["command"]
+        res = client.post(f"/engagements/{eid}/modules/{mid}/run", data={"target": "https://portal.example.test"})
+        assert res.status_code == 400 and "No wordlists found" in res.json()["error"]

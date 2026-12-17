@@ -48,17 +48,18 @@
           {% endfor %}
         </select>
         {% else %}
-        <span class="note">None found. Check wordlist_dirs in config.toml.</span>
+        <select name="opt_{{ opt.name }}" class="opt" disabled><option value="">None found</option></select>
         {% endif %}
       </label>
       {% endfor %}
       <div class="field-label">Command</div>
       <pre class="preview">{{ p.command }}</pre>
       <div class="warnings small">{% for w in p.prepared.warnings %}<div class="note">{{ w }}</div>{% endfor %}</div>
+      <div class="blocked small">{% for b in p.prepared.blocked %}<div class="note note-danger">{{ b }}</div>{% endfor %}</div>
       <div class="scope-state small"></div>
       <div class="row panel-actions">
         <button class="button copy" type="button" title="Copy command">Copy</button>
-        <button class="button primary run" type="button">Run</button>
+        <button class="button primary run" type="button" {% if p.prepared.blocked %}disabled title="{{ p.prepared.blocked[0] }}"{% endif %}>Run</button>
       </div>
       <div class="run-error small"></div>
     {% endif %}
