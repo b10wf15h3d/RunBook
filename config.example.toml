@@ -9,6 +9,9 @@ port = 8000
 # Raw evidence for every job is saved under here: results/<engagement>/<module>/<time>_job<id>/
 results_dir = "results"
 
+# RunBook's own logs, such as tool installs. Kept apart from client evidence.
+logs_dir = "logs"
+
 # RunBook's own records: engagements, scope, jobs, findings and the activity log.
 database = "runbook.db"
 

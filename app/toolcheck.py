@@ -242,7 +242,7 @@ class Installer:
                                  f"{manual_command(package)}")
             self.package, self.status, self.lines = package, "running", []
             self.started, self.finished = datetime.now(), None
-            folder = settings.results_dir / "_installs"
+            folder = settings.logs_dir / "installs"
             folder.mkdir(parents=True, exist_ok=True)
             self.log_path = folder / f"{self.started:%Y-%m-%d_%H%M%S}_{package}.log"
         threading.Thread(target=self._run, args=(package,), name="runbook-install", daemon=True).start()

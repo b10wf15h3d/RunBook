@@ -263,10 +263,17 @@ def check_scope(engagement_id: int, target: str = Form(""), session: Session = D
 @app.get("/engagements/{engagement_id}/activity")
 def activity_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
     engagement = get_engagement(session, engagement_id)
-    rows = list(session.exec(select(Activity).where(
-        (Activity.engagement_id == engagement_id) | (Activity.engagement_id == None))  # noqa: E711
-        .order_by(col(Activity.id).desc()).limit(1000)))
+    rows = list(session.exec(select(Activity).where(Activity.engagement_id == engagement_id)
+                             .order_by(col(Activity.id).desc()).limit(1000)))
     return page(request, "activity.html", engagement=engagement, engagements=all_engagements(session), rows=rows)
+
+
+@app.get("/activity")
+def app_activity_page(request: Request, session: Session = Depends(get_session)):
+    """App-wide events that don't belong to one engagement: installs, deletions, Stop everything."""
+    rows = list(session.exec(select(Activity).where(Activity.engagement_id == None)  # noqa: E711
+                             .order_by(col(Activity.id).desc()).limit(1000)))
+    return page(request, "activity.html", engagement=None, engagements=[], rows=rows)
 
 
 # --- modules and jobs ----------------------------------------------------------

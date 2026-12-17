@@ -321,8 +321,15 @@ def test_install_missing_tool(client, missing_tool):
     assert "Installing notatool" in page and ">Installed</span>" in page
     assert "Setting up notatool (1.0-fake)" in page
     assert 'action="/tools/install/notatool"' not in page   # now installed, so no button
-    activity = client.get(f"/engagements/{make_engagement(client, name='Install log')}/activity").text
-    assert "tool installed" in activity
+    # App-wide events go to App activity, not to an engagement's log.
+    assert "tool installed" in client.get("/activity").text
+    eid = make_engagement(client, name="Install log")
+    assert "tool installed" not in client.get(f"/engagements/{eid}/activity").text
+    # The install log is kept with RunBook's logs, not in the client evidence folder.
+    from app.config import settings
+    from app.toolcheck import installer
+    assert installer.log_path.parent == settings.logs_dir / "installs"
+    assert not (settings.results_dir / "_installs").exists()
 
 
 def test_install_failure_is_reported(client, missing_tool):
@@ -462,3 +469,31 @@ def test_installer_never_stuck(client, missing_tool, monkeypatch):
     client.post("/tools/install/notatool")
     assert wait_for_install() == "failed"
     assert "Install failed unexpectedly: simulated failure" in client.get("/tools").text
+
+
+def test_stop_everything_logged_in_each_engagement(client):
+    os.environ["FAKE_DELAY"] = "0.4"
+    os.environ["FAKE_LINES"] = "10"
+    try:
+        a = make_engagement(client, name="Stop all A")
+        b = make_engagement(client, name="Stop all B")
+        running = client.post(f"/engagements/{a}/modules/nmap/run", data={"target": "portal.example.test"}).json()
+        queued = client.post(f"/engagements/{b}/modules/whatweb/run",
+                             data={"target": "https://portal.example.test"}).json()
+        time.sleep(0.8)
+        client.post("/stop-all")
+        wait_for(client, running["job_id"])
+        assert f"Job #{queued['job_id']} removed from queue by Stop everything" in \
+            client.get(f"/engagements/{b}/activity").text
+        assert "stop everything" not in client.get(f"/engagements/{a}/activity").text
+        assert "stop everything" in client.get("/activity").text
+    finally:
+        del os.environ["FAKE_DELAY"], os.environ["FAKE_LINES"]
+
+
+def test_deleted_engagement_not_shown_in_other_engagements_logs(client):
+    keep = make_engagement(client, name="Client keep")
+    gone = make_engagement(client, name="Client secret name")
+    client.post(f"/engagements/{gone}/delete", data={"confirm_name": "Client secret name"})
+    assert "Client secret name" not in client.get(f"/engagements/{keep}/activity").text
+    assert "Client secret name" in client.get("/activity").text

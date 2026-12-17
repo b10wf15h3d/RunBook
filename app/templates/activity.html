@@ -1,11 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Activity · {{ engagement.name }} · RunBook{% endblock %}
+{% block title %}{{ ('Activity · ' + engagement.name) if engagement else 'App activity' }} · RunBook{% endblock %}
 {% block content %}
 <section class="card table-card">
   <div class="row card-head">
+    {% if engagement %}
     <a href="/engagements/{{ engagement.id }}">&larr; {{ engagement.name }}</a>
     <span class="panel-title">Activity log</span>
-    <span class="muted small">Every scope change, job and triage change, newest first.</span>
+    <span class="muted small">This engagement's scope changes, jobs and triage changes, newest first.</span>
+    {% else %}
+    <a href="/">&larr; Engagements</a>
+    <span class="panel-title">App activity</span>
+    <span class="muted small">Events that don't belong to one engagement: tool installs, deleted engagements and Stop everything, newest first.</span>
+    {% endif %}
   </div>
   <table class="table">
     <thead><tr><th>Time</th><th>Action</th><th>Detail</th></tr></thead>

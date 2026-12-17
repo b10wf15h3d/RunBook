@@ -20,6 +20,7 @@ class Settings:
     bind: str = "127.0.0.1"
     port: int = 8000
     results_dir: Path = BASE_DIR / "results"
+    logs_dir: Path = BASE_DIR / "logs"         # RunBook's own logs (tool installs), kept apart from client evidence
     database: Path = BASE_DIR / "runbook.db"
     wordlist_dirs: list[str] = field(default_factory=lambda: list(DEFAULT_WORDLIST_DIRS))
 
@@ -43,6 +44,8 @@ def load_settings() -> Settings:
         settings.port = int(data["port"])
     if "results_dir" in data:
         settings.results_dir = _resolve(data["results_dir"], base)
+    if "logs_dir" in data:
+        settings.logs_dir = _resolve(data["logs_dir"], base)
     if "database" in data:
         settings.database = _resolve(data["database"], base)
     if "wordlist_dirs" in data:

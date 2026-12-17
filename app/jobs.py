@@ -109,13 +109,17 @@ class JobRunner:
     def stop_all(self) -> int:
         count = 0
         with session_scope() as session:
+            cleared = []
             for job in session.exec(select(Job).where(Job.status == "queued")):
                 job.status = "stopped"
                 job.finished_at = datetime.now()
                 job.summary = "Removed from the queue by Stop everything"
                 session.add(job)
+                cleared.append((job.engagement_id, job.id))
                 count += 1
             session.commit()
+            for engagement_id, job_id in cleared:
+                log_activity(session, engagement_id, "job stopped", f"Job #{job_id} removed from queue by Stop everything")
             log_activity(session, None, "stop everything", f"{count} queued job(s) cleared")
         current = self._current
         if current is not None and self.stop(current):

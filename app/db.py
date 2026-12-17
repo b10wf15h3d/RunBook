@@ -1,13 +1,20 @@
-"""Database engine and helpers."""
+"""Database engine, migrations and helpers."""
 from __future__ import annotations
 
+import logging
+import shutil
 from contextlib import contextmanager
-from typing import Iterator
+from datetime import datetime
+from typing import Callable, Iterator
 
+from sqlalchemy import inspect, text
+from sqlalchemy.engine import Connection
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.config import settings
 from app.models import Activity
+
+log = logging.getLogger("runbook.db")
 
 settings.database.parent.mkdir(parents=True, exist_ok=True)
 engine = create_engine(
@@ -16,9 +23,99 @@ engine = create_engine(
 )
 
 
-def init_db() -> None:
-    SQLModel.metadata.create_all(engine)
+# --- migrations ------------------------------------------------------------------
+#
+# RunBook updates an existing database automatically when it starts, in two ways:
+#
+# 1. New columns. When a field is added to a model in app/models.py, add_missing_columns() adds
+#    the column to existing databases, filled with the field's default (or empty) for old rows.
+#    Nothing else is needed for this common case.
+#
+# 2. Numbered migrations. Anything else (renaming or removing a column, changing data) goes in
+#    MIGRATIONS below as a function that receives a database connection. Append new ones with
+#    the next number and never edit or reorder one that has been released. The number of the
+#    last migration applied is kept in SQLite's user_version, and a copy of the database is saved
+#    as <database>.bak-<time> before any numbered migration runs.
 
+MIGRATIONS: list[tuple[int, str, Callable[[Connection], None]]] = [
+    # (1, "describe the change", lambda conn: conn.execute(text("..."))),
+]
+
+
+def _default_sql(column) -> str:
+    """A DEFAULT clause for adding a column to existing rows."""
+    default = column.default
+    if default is not None and getattr(default, "is_scalar", False):
+        value = default.arg
+        if isinstance(value, bool):
+            return f" DEFAULT {int(value)}"
+        if isinstance(value, (int, float)):
+            return f" DEFAULT {value}"
+        if isinstance(value, str):
+            return " DEFAULT '" + value.replace("'", "''") + "'"
+    python_type = None
+    try:
+        python_type = column.type.python_type
+    except NotImplementedError:
+        pass
+    if python_type is str:
+        return " DEFAULT ''"
+    if python_type in (int, float, bool):
+        return " DEFAULT 0"
+    return ""   # dates and times: left empty (NULL) for existing rows
+
+
+def add_missing_columns(connection: Connection) -> list[str]:
+    """Add columns that exist in the models but not yet in the database. Returns what was added."""
+    added = []
+    inspector = inspect(connection)
+    existing_tables = set(inspector.get_table_names())
+    for table in SQLModel.metadata.sorted_tables:
+        if table.name not in existing_tables:
+            continue   # create_all() makes new tables complete
+        present = {c["name"] for c in inspector.get_columns(table.name)}
+        for column in table.columns:
+            if column.name in present:
+                continue
+            col_type = column.type.compile(dialect=connection.dialect)
+            connection.execute(text(
+                f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {col_type}{_default_sql(column)}'))
+            added.append(f"{table.name}.{column.name}")
+    return added
+
+
+def run_migrations() -> list[str]:
+    """Bring the database up to date. Safe to run on every start."""
+    applied = []
+    with engine.begin() as connection:
+        applied += [f"added column {c}" for c in add_missing_columns(connection)]
+    if not MIGRATIONS:
+        return applied
+    with engine.connect() as connection:
+        current = connection.execute(text("PRAGMA user_version")).scalar() or 0
+    pending = [m for m in sorted(MIGRATIONS) if m[0] > current]
+    if not pending:
+        return applied
+    if settings.database.exists():
+        backup = settings.database.with_name(f"{settings.database.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
+        shutil.copy2(settings.database, backup)
+        applied.append(f"backed up the database to {backup}")
+    for number, description, migrate in pending:
+        with engine.begin() as connection:
+            migrate(connection)
+            connection.execute(text(f"PRAGMA user_version = {int(number)}"))
+        applied.append(f"migration {number}: {description}")
+    return applied
+
+
+def init_db() -> None:
+    """Create any missing tables, then apply migrations."""
+    SQLModel.metadata.create_all(engine)
+    for change in run_migrations():
+        log.warning("Database updated: %s", change)
+
+
+# --- helpers ---------------------------------------------------------------------
 
 def get_session() -> Iterator[Session]:
     with Session(engine) as session:
@@ -32,6 +129,7 @@ def session_scope() -> Iterator[Session]:
 
 
 def log_activity(session: Session, engagement_id: int | None, action: str, detail: str = "") -> None:
-    """Record an entry in the activity log (the evidence trail of what was done and when)."""
+    """Record an entry in the activity log (the evidence trail of what was done and when).
+    engagement_id None means an app-wide event, shown on the App activity page."""
     session.add(Activity(engagement_id=engagement_id, action=action, detail=detail))
     session.commit()
