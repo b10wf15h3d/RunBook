@@ -15,7 +15,9 @@ from fastapi.templating import Jinja2Templates
 from sqlmodel import Session, col, select
 
 from app.config import settings
-from app.core import command_text, create_job, prepare, scope_entries, target_choices
+from urllib.parse import quote
+
+from app.core import command_text, create_job, delete_engagement, engagement_folder, prepare, scope_entries, target_choices
 from app.db import get_session, init_db, log_activity, session_scope
 from app.jobs import ACTIVE, runner
 from app.models import Activity, Engagement, Finding, Job, ScopeEntry, Service
@@ -69,7 +71,9 @@ def favicon():
 def index(request: Request, session: Session = Depends(get_session)):
     engagements = all_engagements(session)
     counts = {e.id: len(scope_entries(session, e.id)) for e in engagements}
-    return page(request, "index.html", engagements=engagements, counts=counts)
+    return page(request, "index.html", engagements=engagements, counts=counts,
+                deleted=request.query_params.get("deleted", ""),
+                evidence=request.query_params.get("evidence", ""))
 
 
 def _form_values(engagement: Engagement | None, entries: list[ScopeEntry]) -> dict:
@@ -216,9 +220,36 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
     services = list(session.exec(select(Service).where(Service.engagement_id == engagement_id)
                                  .order_by(Service.host, Service.port)))
     modules_by_id = {m.id: m for m in all_modules()}
+    job_count = len(list(session.exec(select(Job.id).where(Job.engagement_id == engagement_id))))
     return page(request, "engagement.html", engagement=engagement, engagements=all_engagements(session),
                 entries=entries, panels=panels, jobs=jobs, findings=findings, services=services,
-                modules=modules_by_id, load_errors=load_errors, today=date.today())
+                modules=modules_by_id, load_errors=load_errors, today=date.today(),
+                job_count=job_count, evidence_root=engagement_folder(engagement),
+                delete_error=request.query_params.get("delete_error", ""))
+
+
+@app.post("/engagements/{engagement_id}/delete")
+def delete_engagement_route(engagement_id: int, confirm_name: str = Form(""), delete_evidence: str = Form(""),
+                            session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    if confirm_name.strip() != engagement.name:
+        return RedirectResponse(f"/engagements/{engagement_id}?delete_error=name#delete", status_code=303)
+    name, client = engagement.name, engagement.client
+    job_ids = [j.id for j in session.exec(select(Job).where(Job.engagement_id == engagement_id))]
+    try:
+        result = delete_engagement(session, engagement, delete_evidence == "1")
+    except ValueError:
+        return RedirectResponse(f"/engagements/{engagement_id}?delete_error=active#delete", status_code=303)
+    runner.forget(job_ids)
+    if delete_evidence == "1":
+        evidence = f"{result.folders_deleted} job evidence folder(s) deleted"
+    else:
+        evidence = f"evidence kept in {result.evidence_root}"
+    log_activity(session, None, "engagement deleted",
+                 f"{name}{' (' + client + ')' if client else ''}: {result.jobs} job(s) and "
+                 f"{result.findings} finding(s) removed; {evidence}")
+    kept = "deleted" if delete_evidence == "1" else str(result.evidence_root)
+    return RedirectResponse(f"/?deleted={quote(name)}&evidence={quote(kept)}", status_code=303)
 
 
 @app.post("/engagements/{engagement_id}/check")

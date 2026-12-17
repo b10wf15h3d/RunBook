@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -128,3 +129,51 @@ def create_job(session: Session, engagement: Engagement, module: Module, target:
     log_activity(session, engagement.id, "job queued",
                  f"Job #{job.id} {module.name} on {job.target}: {command_text(prepared.command)}")
     return job
+
+
+@dataclass
+class DeleteResult:
+    jobs: int
+    findings: int
+    folders_deleted: int
+    evidence_root: Path
+
+
+def delete_engagement(session: Session, engagement: Engagement, delete_evidence: bool) -> DeleteResult:
+    """Remove an engagement and everything RunBook holds about it.
+
+    Raw evidence on disk is kept unless delete_evidence is set. Even then, only the job folders
+    RunBook created are removed (plus folders left empty by that), never anything else in the
+    results folder, which may be a folder the user also keeps other files in.
+    """
+    from app.models import Activity, Finding  # local import keeps the top of the file short
+
+    active = session.exec(select(Job).where(Job.engagement_id == engagement.id,
+                                            Job.status.in_(("queued", "running")))).first()
+    if active:
+        raise ValueError("This engagement has a queued or running job. Stop it before deleting the engagement.")
+
+    root = engagement_folder(engagement)
+    jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement.id)))
+    folders = [Path(j.folder) for j in jobs if j.folder]
+    finding_count = 0
+    for model in (Finding, Service, Job, ScopeEntry, Activity):
+        for row in session.exec(select(model).where(model.engagement_id == engagement.id)):
+            finding_count += model is Finding
+            session.delete(row)
+    session.delete(engagement)
+    session.commit()
+
+    removed = 0
+    if delete_evidence:
+        for folder in folders:
+            # Only touch folders that look like RunBook job folders.
+            if folder.is_dir() and re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{6}_job\d+", folder.name):
+                shutil.rmtree(folder)
+                removed += 1
+                for parent in (folder.parent, folder.parent.parent):
+                    try:
+                        parent.rmdir()  # only succeeds if empty
+                    except OSError:
+                        break
+    return DeleteResult(len(jobs), finding_count, removed, root)

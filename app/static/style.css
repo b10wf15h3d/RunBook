@@ -4,14 +4,25 @@
   --accent: #185fa5; --accent-bg: #e6f1fb; --danger: #a32d2d; --danger-bg: #fcebeb;
   --warning: #854f0b; --warning-bg: #faeeda; --success: #3b6d11; --success-bg: #eaf3de; --neutral-bg: #efefec;
   --console-bg: #1b1b1a; --console-text: #e6e6e3; --radius: 8px;
+  color-scheme: light;
+}
+/* Dark theme: chosen with the toggle (data-theme), or following the system when nothing is chosen. */
+:root[data-theme="dark"] {
+  --bg: #141414; --surface: #1f1f1f; --surface-alt: #191919; --border: #2e2e2e; --border-strong: #444;
+  --text: #ececec; --text-2: #a3a3a3;
+  --accent: #85b7eb; --accent-bg: #0c2a47; --danger: #f09595; --danger-bg: #3a1515;
+  --warning: #fac775; --warning-bg: #3a2a0e; --success: #97c459; --success-bg: #1c2e0c; --neutral-bg: #2a2a2a;
+  --console-bg: #0f0f0f;
+  color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #141414; --surface: #1f1f1f; --surface-alt: #191919; --border: #2e2e2e; --border-strong: #444;
     --text: #ececec; --text-2: #a3a3a3;
     --accent: #85b7eb; --accent-bg: #0c2a47; --danger: #f09595; --danger-bg: #3a1515;
     --warning: #fac775; --warning-bg: #3a2a0e; --success: #97c459; --success-bg: #1c2e0c; --neutral-bg: #2a2a2a;
     --console-bg: #0f0f0f;
+    color-scheme: dark;
   }
 }
 * { box-sizing: border-box; }
@@ -100,3 +111,15 @@ summary { cursor: pointer; }
 .a-30, .a-90 { color: #8a8a86; } .a-31, .a-91 { color: #f28b82; } .a-32, .a-92 { color: #9ad16b; }
 .a-33, .a-93 { color: #f6c96b; } .a-34, .a-94 { color: #8ab4f8; } .a-35, .a-95 { color: #d7aefb; }
 .a-36, .a-96 { color: #78d9ec; } .a-37, .a-97 { color: #f1f1ee; }
+
+/* Theme toggle */
+.icon-button { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 32px; padding: 0; cursor: pointer; }
+.icon-button svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Delete engagement */
+.danger-zone summary { color: var(--danger); font-weight: 600; }
+.danger-zone form { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; max-width: 640px; }
+.danger-zone label { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text-2); }
+.danger-zone label.stack { flex-direction: column; gap: 4px; }
+.alert-success { background: var(--success-bg); color: var(--success); }
+input[type="checkbox"] { width: 16px; height: 16px; padding: 0; margin: 2px 0 0; flex: none; accent-color: var(--danger); }

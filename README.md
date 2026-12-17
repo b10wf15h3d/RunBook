@@ -17,6 +17,8 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
 - **Findings and triage.** Every finding links to the raw file it came from. You can mark findings as new, confirmed, false positive or needs manual check, and add notes. If a parser can't read the output, the job shows **"Parse failed: check raw output"**. RunBook never shows a clean result it couldn't confirm.
 - **Burp support.** Set an upstream proxy on the engagement and Katana, WhatWeb, testssl.sh, Nikto, Nuclei and Feroxbuster send their traffic through it. Nmap can't use a proxy, and its panel says so.
 - **Activity log** of scope changes, every job, and every triage change, as an evidence trail.
+- **Deleting an engagement.** Open *Delete engagement* at the bottom of the engagement page and type the engagement's name to confirm. This removes its scope, jobs, findings, notes, discovered services and activity log from RunBook. Raw evidence on disk is **kept** unless you tick the box to delete it. Even then, only the job folders RunBook created are removed, never other files in the results folder. Deleting is refused while one of the engagement's jobs is queued or running. An "engagement deleted" entry stays in the activity log.
+- **Light and dark mode.** By default RunBook follows your system setting. The button in the top bar cycles between System, Light and Dark, and your browser remembers the choice.
 
 ## Install on Kali
 

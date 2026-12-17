@@ -1,5 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
+{% if deleted %}
+<div class="alert alert-success">Deleted engagement <strong>{{ deleted }}</strong>.
+  {% if evidence == 'deleted' %}Its evidence folders were deleted too.{% elif evidence %}Its raw evidence was kept in <span class="mono">{{ evidence }}</span>.{% endif %}</div>
+{% endif %}
 <section class="card">
   <div class="row">
     <h1>Engagements</h1>

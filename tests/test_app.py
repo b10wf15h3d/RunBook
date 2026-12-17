@@ -197,3 +197,64 @@ def test_file_route_blocks_traversal(client):
     res = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "https://portal.example.test"}).json()
     wait_for(client, res["job_id"])
     assert client.get(f"/jobs/{res['job_id']}/files/..%2F..%2Fconfig.toml").status_code == 404
+
+
+def _job_folder(client, job_id):
+    page = client.get(f"/jobs/{job_id}").text
+    return Path(page.split('Evidence folder: <span class="mono">', 1)[1].split("<", 1)[0])
+
+
+def test_delete_engagement_keeps_evidence_by_default(client):
+    eid = make_engagement(client, name="Delete me")
+    res = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "https://portal.example.test"}).json()
+    wait_for(client, res["job_id"])
+    folder = _job_folder(client, res["job_id"])
+    assert folder.is_dir()
+
+    wrong = client.post(f"/engagements/{eid}/delete", data={"confirm_name": "delete me"}, follow_redirects=False)
+    assert "delete_error=name" in wrong.headers["location"]
+    assert client.get(f"/engagements/{eid}").status_code == 200
+
+    ok = client.post(f"/engagements/{eid}/delete", data={"confirm_name": "Delete me"}, follow_redirects=True)
+    assert "Deleted engagement <strong>Delete me</strong>" in ok.text and "raw evidence was kept" in ok.text
+    assert client.get(f"/engagements/{eid}").status_code == 404
+    assert client.get(f"/jobs/{res['job_id']}").status_code == 404
+    assert folder.is_dir()
+
+
+def test_delete_engagement_with_evidence_only_removes_job_folders(client):
+    eid = make_engagement(client, name="Delete evidence")
+    res = client.post(f"/engagements/{eid}/modules/nikto/run", data={"target": "https://portal.example.test"}).json()
+    wait_for(client, res["job_id"])
+    folder = _job_folder(client, res["job_id"])
+    engagement_root = folder.parent.parent
+    keep = engagement_root / "my-notes.txt"
+    keep.write_text("not RunBook's file")
+
+    ok = client.post(f"/engagements/{eid}/delete", data={"confirm_name": "Delete evidence", "delete_evidence": "1"},
+                     follow_redirects=True)
+    assert "evidence folders were deleted" in ok.text
+    assert not folder.exists() and not folder.parent.exists()   # job folder and empty module folder gone
+    assert keep.exists()                                       # other files untouched
+
+
+def test_delete_refused_while_job_active(client):
+    os.environ["FAKE_DELAY"] = "0.5"
+    os.environ["FAKE_LINES"] = "20"
+    try:
+        eid = make_engagement(client, name="Busy")
+        res = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
+        time.sleep(1)
+        refused = client.post(f"/engagements/{eid}/delete", data={"confirm_name": "Busy"}, follow_redirects=False)
+        assert "delete_error=active" in refused.headers["location"]
+        assert client.get(f"/engagements/{eid}").status_code == 200
+        client.post(f"/jobs/{res['job_id']}/stop")
+        wait_for(client, res["job_id"])
+    finally:
+        del os.environ["FAKE_DELAY"], os.environ["FAKE_LINES"]
+
+
+def test_theme_toggle_present(client):
+    page = client.get("/").text
+    assert 'id="theme-toggle"' in page and 'data-theme-icon="system"' in page
+    assert 'localStorage.getItem("runbook-theme")' in page

@@ -84,6 +84,39 @@
     });
   }
 
+  // --- theme: system (default), light or dark ----------------------------------
+  // "System" follows the operating system's setting. The button cycles System -> Light -> Dark.
+  const themeToggle = document.getElementById("theme-toggle");
+  const THEMES = ["system", "light", "dark"];
+  const LABELS = { system: "system", light: "light", dark: "dark" };
+  function savedTheme() {
+    const t = document.documentElement.dataset.theme;
+    return t === "light" || t === "dark" ? t : "system";
+  }
+  function applyTheme(theme) {
+    if (theme === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+    try {
+      if (theme === "system") localStorage.removeItem("runbook-theme");
+      else localStorage.setItem("runbook-theme", theme);
+    } catch (e) { /* storage unavailable: the choice applies to this page only */ }
+  }
+  function showThemeIcon() {
+    if (!themeToggle) return;
+    const theme = savedTheme();
+    const next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+    themeToggle.querySelectorAll("[data-theme-icon]").forEach((svg) => { svg.hidden = svg.dataset.themeIcon !== theme; });
+    themeToggle.setAttribute("aria-label", "Theme: " + LABELS[theme] + ". Click for " + LABELS[next]);
+    themeToggle.title = "Theme: " + LABELS[theme] + ". Click for " + LABELS[next];
+  }
+  if (themeToggle) {
+    themeToggle.addEventListener("click", () => {
+      applyTheme(THEMES[(THEMES.indexOf(savedTheme()) + 1) % THEMES.length]);
+      showThemeIcon();
+    });
+    showThemeIcon();
+  }
+
   // --- stop everything ----------------------------------------------------------
   const stopAll = document.getElementById("stop-all");
   if (stopAll) {

@@ -151,6 +151,12 @@ class JobRunner:
                 return self._output[job_id][start:]
         return []
 
+    def forget(self, job_ids) -> None:
+        """Drop cached output for jobs that no longer exist."""
+        with self._lock:
+            for job_id in job_ids:
+                self._output.pop(job_id, None)
+
     def _emit(self, job_id: int, line: str) -> None:
         with self._lock:
             buf = self._output.setdefault(job_id, [])
