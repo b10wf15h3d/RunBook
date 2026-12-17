@@ -25,16 +25,13 @@ class FfufModule(Module):
     target_type = "url"
     supports_proxy = True
     order = 45
+    apt_package = "ffuf"
     expected_flags = ("-u", "-w", "-mc", "-e", "-ac", "-recursion", "-recursion-depth", "-rate", "-maxtime",
                       "-x", "-replay-proxy", "-c", "-noninteractive", "-of", "-o")
 
     def help_command(self) -> list[str]:
         return ["ffuf", "-h"]
 
-    def self_test_options(self) -> dict[str, str]:
-        lists = [c.value for c in find_wordlists()]
-        quick = next((w for w in lists if w.endswith("/common.txt")), lists[0] if lists else "")
-        return {"wordlist": quick, "recursion": "off", "rate": "150", "maxtime": "600"}
 
     def options(self) -> list[Option]:
         wordlists = find_wordlists()

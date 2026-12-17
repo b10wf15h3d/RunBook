@@ -407,39 +407,25 @@ def job_file(job_id: int, name: str, session: Session = Depends(get_session)):
 # --- tool check ----------------------------------------------------------------
 
 @app.get("/tools")
-def tools_page(request: Request, session: Session = Depends(get_session)):
+def tools_page(request: Request):
     tools, checked_at = toolcheck.check_tools(refresh=request.query_params.get("refresh") == "1")
-    latest = toolcheck.latest_self_test_jobs(session)
-    rows = []
-    for status in tools:
-        job = latest.get(status.module.id)
-        rows.append({"status": status, "job": job, "verdict": toolcheck.self_test_verdict(job)})
+    env = toolcheck.environment_checks()
+    missing = {s.module.apt_package for s in tools if not s.installed and s.module.apt_package}
+    missing |= {c.install for c in env if c.install}
+    allowed = {pkg: toolcheck.can_install(pkg) for pkg in missing}
     from datetime import datetime
-    return page(request, "tools.html", rows=rows, env=toolcheck.environment_checks(),
-                checked_at=datetime.fromtimestamp(checked_at),
-                practice_target=toolcheck.last_practice_target(session),
-                self_test=toolcheck.self_test_engagement(session),
-                active=any(r["verdict"][1] == "active" for r in rows),
-                error=request.query_params.get("error", ""),
-                skipped=request.query_params.getlist("skipped"))
+    return page(request, "tools.html", tools=tools, env=env, checked_at=datetime.fromtimestamp(checked_at),
+                allowed=allowed, manual=toolcheck.manual_command, installer=toolcheck.installer,
+                error=request.query_params.get("error", ""))
 
 
-@app.post("/tools/self-test")
-async def run_self_test(request: Request):
-    form = await request.form()
-    target = str(form.get("target", ""))
-    module_ids = [str(v) for v in form.getlist("module")]
-    with session_scope() as session:
-        if not module_ids:
-            return RedirectResponse("/tools?error=" + quote("Choose at least one module") + "#self-test", status_code=303)
-        try:
-            job_ids, skipped = toolcheck.start_self_test(session, target, module_ids)
-        except ValueError as exc:
-            return RedirectResponse("/tools?error=" + quote(str(exc)) + "#self-test", status_code=303)
-    for job_id in job_ids:
-        runner.enqueue(job_id)
-    query = "&".join("skipped=" + quote(f"{name}: {reason}") for name, reason in skipped)
-    return RedirectResponse("/tools" + (f"?{query}" if query else "") + "#self-test", status_code=303)
+@app.post("/tools/install/{package}")
+def install_tool(package: str):
+    try:
+        toolcheck.installer.start(package)
+    except ValueError as exc:
+        return RedirectResponse("/tools?error=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/tools#install", status_code=303)
 
 
 # --- findings ------------------------------------------------------------------

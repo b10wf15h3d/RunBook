@@ -24,13 +24,12 @@ class TestsslModule(Module):
     supports_proxy = True
     ok_exit_codes = COMPLETED
     order = 25
+    apt_package = "testssl.sh"
     expected_flags = ("--jsonfile", "--warnings", "--ip", "--proxy", "-p", "-U", "-S")
 
     def help_command(self) -> list[str]:
         return [self.command_name(), "--help"]
 
-    def self_test_options(self) -> dict[str, str]:
-        return {"profile": "protocols"}
 
     def resolved_path(self) -> str | None:
         return shutil.which("testssl") or shutil.which("testssl.sh")

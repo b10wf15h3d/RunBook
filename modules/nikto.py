@@ -17,13 +17,12 @@ class NiktoModule(Module):
     # Nikto can exit non-zero after a completed scan, so 1 is accepted. Output is parsed either way.
     ok_exit_codes = (0, 1)
     order = 30
+    apt_package = "nikto"
     expected_flags = ("-h", "-Tuning", "-Pause", "-maxtime", "-Format", "-output", "-ask", "-nointeractive", "-useproxy")
 
     def help_command(self) -> list[str]:
         return ["nikto", "-Help"]
 
-    def self_test_options(self) -> dict[str, str]:
-        return {"tuning": "123b", "pause": "0", "maxtime": "30m"}
 
     def options(self) -> list[Option]:
         return [

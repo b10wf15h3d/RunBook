@@ -1,6 +1,30 @@
 {% extends "base.html" %}
 {% block title %}Tool check · RunBook{% endblock %}
+{% macro install_button(package) %}
+  {% if allowed.get(package) %}
+  <form class="inline-form" method="post" action="/tools/install/{{ package }}">
+    <button class="button primary" type="submit" {% if installer.running %}disabled title="Another install is running"{% endif %}>Install</button>
+  </form>
+  {% else %}
+  <div class="small muted">Install it in a terminal:</div>
+  <div class="row"><code class="mono copy-text">{{ manual(package) }}</code>
+    <button class="button copy-command" type="button" data-command="{{ manual(package) }}">Copy</button></div>
+  {% endif %}
+{% endmacro %}
 {% block content %}
+{% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+
+{% if installer.status != 'idle' %}
+<section class="card" id="install">
+  <div class="row">
+    <span class="panel-title">Installing {{ installer.package }}</span>
+    <span class="pill verdict-{{ {'running': 'active', 'done': 'ok', 'failed': 'fail'}[installer.status] }}">{{ {'running': 'Running', 'done': 'Installed', 'failed': 'Failed'}[installer.status] }}</span>
+    <span class="muted small">Started {{ installer.started.strftime('%H:%M:%S') }}{% if installer.finished %}, finished {{ installer.finished.strftime('%H:%M:%S') }}{% endif %}. Log saved to <span class="mono">{{ installer.log_path }}</span></span>
+  </div>
+  <pre class="console" id="install-output">{{ installer.lines|join('\n') }}</pre>
+</section>
+{% endif %}
+
 <section class="card table-card">
   <div class="row card-head">
     <span class="panel-title">Tool check</span>
@@ -9,14 +33,15 @@
     <a class="button" href="/tools?refresh=1">Check again</a>
   </div>
   <table class="table">
-    <thead><tr><th>Module</th><th>Installed</th><th>Version</th><th>Flags RunBook uses</th><th>Self-test</th></tr></thead>
+    <thead><tr><th>Module</th><th>Installed</th><th>Version</th><th>Flags RunBook uses</th></tr></thead>
     <tbody>
-    {% for r in rows %}
-    {% set s = r.status %}
+    {% for s in tools %}
     <tr>
       <td><strong>{{ s.module.name }}</strong><br><span class="muted small">{{ s.module.binary }}</span></td>
       <td>{% if s.installed %}<span class="pill verdict-ok">Yes</span><br><span class="mono">{{ s.path }}</span>
-          {% else %}<span class="pill verdict-fail">No</span>{% endif %}</td>
+          {% else %}<span class="pill verdict-fail">No</span>
+            {% if s.module.apt_package %}{{ install_button(s.module.apt_package) }}{% endif %}
+          {% endif %}</td>
       <td class="mono">{{ s.version or ('unknown' if s.installed else '') }}</td>
       <td>
         {% if not s.installed %}
@@ -24,11 +49,6 @@
         {% elif s.missing_flags %}<span class="pill verdict-fail">Not found: {{ s.missing_flags|join(' ') }}</span>
           <br><span class="small muted">This version may not support these options. Check <span class="mono">{{ s.module.help_command()|join(' ') }}</span>.</span>
         {% else %}<span class="pill verdict-ok">All {{ s.module.expected_flags|length }} found</span>{% endif %}
-      </td>
-      <td>
-        <span class="pill verdict-{{ r.verdict[1] }}">{{ r.verdict[0] }}</span>
-        {% if r.job %}<a class="small" href="/jobs/{{ r.job.id }}">job #{{ r.job.id }}</a>
-          {% if r.job.summary or r.job.error %}<br><span class="small muted">{{ r.job.summary or r.job.error }}</span>{% endif %}{% endif %}
       </td>
     </tr>
     {% endfor %}
@@ -40,27 +60,28 @@
   <div class="panel-title">Environment</div>
   <ul class="checks">
     {% for c in env %}
-    <li><span class="pill verdict-{{ c.state }}">{{ {'ok': 'OK', 'warn': 'Check', 'fail': 'Problem'}[c.state] }}</span><strong>{{ c.label }}</strong><span class="muted">{{ c.detail }}</span></li>
+    <li><span class="pill verdict-{{ c.state }}">{{ {'ok': 'OK', 'warn': 'Check', 'fail': 'Problem'}[c.state] }}</span><strong>{{ c.label }}</strong><span class="muted">{{ c.detail }}</span>
+      {% if c.install %}{{ install_button(c.install) }}{% endif %}</li>
     {% endfor %}
   </ul>
 </section>
 
-<section class="card" id="self-test">
-  <div class="panel-title">Self-test</div>
-  <p class="muted small">Runs every selected module once against a practice target, using quick, light options, to confirm RunBook can read each tool's real output. Results appear in the Self-test column above. Jobs run one at a time through the normal queue, under an engagement called <strong>RunBook self-test</strong>{% if self_test %} (<a href="/engagements/{{ self_test.id }}">open it</a>){% endif %}.</p>
-  <p class="muted small">The practice target must be on this machine or a private lab network. To run OWASP Juice Shop locally:
-    <span class="mono">docker run --rm -p 3000:3000 bkimminich/juice-shop</span>. testssl.sh needs an <span class="mono">https://</span> target, so it's skipped for Juice Shop's plain HTTP.</p>
-  {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
-  {% if skipped %}<div class="note">Skipped: {% for s in skipped %}{{ s }}{{ '; ' if not loop.last }}{% endfor %}</div>{% endif %}
-  <form class="self-test-form" method="post" action="/tools/self-test">
-    <label class="field">Practice target<input name="target" value="{{ practice_target }}" spellcheck="false"></label>
-    <div class="module-picks">
-      {% for r in rows %}
-      <label><input type="checkbox" name="module" value="{{ r.status.module.id }}" {% if r.status.installed %}checked{% else %}disabled{% endif %}>{{ r.status.module.name }}</label>
-      {% endfor %}
-    </div>
-    <div><button class="button primary" type="submit" {% if active %}title="A self-test is already running"{% endif %}>Run self-test</button></div>
-  </form>
+{% if allowed and not (allowed.values()|select|list) %}
+<section class="card">
+  <div class="panel-title">Installing from RunBook</div>
+  <p class="muted small">RunBook runs as your normal user, so it needs permission to install packages. Run <span class="mono">bash setup.sh</span> again in a terminal and answer yes when it asks whether RunBook may install missing tools. That adds a sudo rule allowing only <span class="mono">apt-get update</span> and <span class="mono">apt-get install -y</span> for RunBook's tools and SecLists. Until then, use the commands above.</p>
 </section>
+{% endif %}
 {% endblock %}
-{% block scripts %}{% if active %}<script>setTimeout(() => location.reload(), 3000);</script>{% endif %}{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll(".copy-command").forEach((btn) => btn.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(btn.dataset.command); btn.textContent = "Copied"; }
+  catch (e) { btn.textContent = "Select and copy"; }
+  setTimeout(() => { btn.textContent = "Copy"; }, 1500);
+}));
+const out = document.getElementById("install-output");
+if (out) out.scrollTop = out.scrollHeight;
+{% if installer.running %}setTimeout(() => location.reload(), 2000);{% endif %}
+</script>
+{% endblock %}

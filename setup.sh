@@ -44,6 +44,33 @@ if (( ${#missing[@]} )); then
   echo "  sudo apt update && sudo apt install -y ${missing[*]}"
 fi
 
+# Optional: let RunBook's Tool check page install missing tools without a password.
+# The rule only allows "apt-get update" and "apt-get install -y <package>" for these packages.
+RULE=/etc/sudoers.d/runbook-installs
+PACKAGES="nmap katana whatweb testssl.sh nikto nuclei feroxbuster ffuf seclists"
+if [[ -t 0 && ! -f $RULE ]]; then
+  echo
+  echo "RunBook can install missing tools from its Tool check page. This needs a sudo rule that"
+  echo "lets $(id -un) run only these commands without a password:"
+  echo "  apt-get update"
+  echo "  apt-get install -y <one of: $PACKAGES>"
+  read -r -p "Add the rule? [y/N] " answer
+  if [[ $answer =~ ^[Yy]$ ]]; then
+    apt=$(command -v apt-get)
+    cmds="$apt update"
+    for p in $PACKAGES; do cmds+=", $apt install -y $p"; done
+    tmp=$(mktemp)
+    echo "$(id -un) ALL=(root) NOPASSWD: $cmds" > "$tmp"
+    if sudo visudo -cf "$tmp" >/dev/null; then
+      sudo install -m 0440 -o root -g root "$tmp" "$RULE"
+      echo "Added $RULE. Remove it any time with: sudo rm $RULE"
+    else
+      echo "The sudo rule didn't validate, so it wasn't added. Install tools from a terminal instead."
+    fi
+    rm -f "$tmp"
+  fi
+fi
+
 echo
 echo "Running tests"
 .venv/bin/python -m pytest -q

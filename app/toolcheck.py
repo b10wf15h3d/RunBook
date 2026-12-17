@@ -4,13 +4,13 @@ The flag check runs each tool's help command and looks for every flag RunBook's 
 to it. A missing flag usually means the option was renamed or removed in the installed version,
 so the module's command would fail or behave differently.
 
-The self-test runs every installed module against a practice target (such as OWASP Juice Shop)
-through the normal job runner, and shows whether each parser read the real tool's output.
-It only accepts targets on this machine or a private lab network.
+Missing tools can be installed from the page with apt-get. RunBook runs as a normal user, so
+this needs the sudo rule that setup.sh offers to add: it allows only "apt-get update" and
+"apt-get install -y <package>" for the packages listed in installable_packages(). Without the
+rule, the page shows the command to run in a terminal instead.
 """
 from __future__ import annotations
 
-import ipaddress
 import os
 import re
 import shutil
@@ -19,23 +19,18 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import datetime
 from pathlib import Path
 
-from sqlmodel import Session, col, select
-
 from app.config import settings
-from app.core import create_job, scope_entries
-from app.db import log_activity
+from app.db import log_activity, session_scope
 from app.jobs import strip_ansi
-from app.models import Engagement, Job, ScopeEntry
 from app.registry import all_modules
-from app.scope import ScopeError, normalise
 from modules.base import Module
 
-SELF_TEST_NAME = "RunBook self-test"
-DEFAULT_PRACTICE_TARGET = "http://127.0.0.1:3000"
 CACHE_SECONDS = 600
+SECLISTS = "seclists"
+MAX_INSTALL_LINES = 3000
 _VERSION_RE = re.compile(r"v?\d+\.\d+")
 
 _cache_lock = threading.Lock()
@@ -105,11 +100,17 @@ def check_tools(refresh: bool = False) -> tuple[list[ToolStatus], float]:
     return tools, _cache["at"]
 
 
+def clear_cache() -> None:
+    with _cache_lock:
+        _cache["tools"] = None
+
+
 @dataclass
 class EnvCheck:
     label: str
     state: str      # ok, warn, fail
     detail: str
+    install: str = ""   # package that fixes this, offered as an Install button
 
 
 def environment_checks() -> list[EnvCheck]:
@@ -121,6 +122,9 @@ def environment_checks() -> list[EnvCheck]:
                            f"{results} is {'writable' if writable else 'not writable'}"))
     checks.append(EnvCheck("Database", "ok", str(settings.database)))
 
+    if not Path("/usr/share/seclists").is_dir():
+        checks.append(EnvCheck("SecLists", "warn", "not installed. Feroxbuster and ffuf use its wordlists.",
+                               install=SECLISTS))
     for directory in settings.wordlist_dirs:
         path = Path(directory)
         count = len(list(path.glob("*.txt"))) if path.is_dir() else 0
@@ -145,115 +149,112 @@ def environment_checks() -> list[EnvCheck]:
     return checks
 
 
-# --- self-test -------------------------------------------------------------------
+# --- installing missing tools ---------------------------------------------------
 
-def validate_practice_target(value: str):
-    """A practice target must be a URL on this machine or a private network address."""
+def installable_packages() -> dict[str, str]:
+    """Packages the Install button may install, as {package: label}. Nothing else is ever installed."""
+    packages = {m.apt_package: m.name for m in all_modules() if m.apt_package}
+    packages[SECLISTS] = "SecLists wordlists"
+    return packages
+
+
+def apt_get() -> str:
+    return shutil.which("apt-get") or "/usr/bin/apt-get"
+
+
+def install_commands(package: str) -> list[list[str]]:
+    """The commands an install runs, with sudo unless RunBook is running as root."""
+    prefix = [] if os.geteuid() == 0 else ["sudo", "-n"]
+    return [prefix + [apt_get(), "update"], prefix + [apt_get(), "install", "-y", package]]
+
+
+def manual_command(package: str) -> str:
+    return f"sudo apt update && sudo apt install -y {package}"
+
+
+def can_install(package: str) -> bool:
+    """True if this user may run the install without a password (via setup.sh's sudo rule)."""
+    if os.geteuid() == 0:
+        return shutil.which("apt-get") is not None
+    if not shutil.which("sudo"):
+        return False
     try:
-        target = normalise(value)
-    except ScopeError as exc:
-        raise ValueError(f"Invalid practice target: {exc}") from exc
-    if target.kind != "url":
-        raise ValueError("Enter the practice target as a URL, e.g. http://127.0.0.1:3000")
-    if target.host == "localhost":
-        return target
-    try:
-        ip = ipaddress.ip_address(target.host)
-    except ValueError as exc:
-        raise ValueError("Use an IP address for the practice target (e.g. 127.0.0.1 or 192.168.56.10), "
-                         "so it can be confirmed to be on this machine or a private network") from exc
-    if not (ip.is_loopback or ip.is_private):
-        raise ValueError(f"{ip} isn't a loopback or private address. The self-test only runs against "
-                         "practice targets on this machine or a private lab network.")
-    return target
+        result = subprocess.run(["sudo", "-n", "-l", apt_get(), "install", "-y", package],
+                                capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
 
 
-def self_test_engagement(session: Session) -> Engagement | None:
-    return session.exec(select(Engagement).where(Engagement.name == SELF_TEST_NAME)).first()
+class Installer:
+    """Runs one install at a time in the background and keeps its output for the page."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.package = ""
+        self.status = "idle"        # idle, running, done, failed
+        self.lines: list[str] = []
+        self.started: datetime | None = None
+        self.finished: datetime | None = None
+        self.log_path: Path | None = None
+
+    @property
+    def running(self) -> bool:
+        return self.status == "running"
+
+    def start(self, package: str) -> None:
+        if package not in installable_packages():
+            raise ValueError(f"{package} isn't a package RunBook installs")
+        with self._lock:
+            if self.status == "running":
+                raise ValueError(f"{self.package} is still being installed. Wait for it to finish.")
+            if not can_install(package):
+                raise ValueError(f"RunBook isn't allowed to install packages. Run this in a terminal instead: "
+                                 f"{manual_command(package)}")
+            self.package, self.status, self.lines = package, "running", []
+            self.started, self.finished = datetime.now(), None
+            folder = settings.results_dir / "_installs"
+            folder.mkdir(parents=True, exist_ok=True)
+            self.log_path = folder / f"{self.started:%Y-%m-%d_%H%M%S}_{package}.log"
+        threading.Thread(target=self._run, args=(package,), name="runbook-install", daemon=True).start()
+
+    def _add(self, line: str, log) -> None:
+        line = strip_ansi(line.rstrip())
+        if not line.strip():
+            return
+        with self._lock:
+            self.lines.append(line)
+            if len(self.lines) > MAX_INSTALL_LINES:
+                del self.lines[: len(self.lines) - MAX_INSTALL_LINES]
+        log.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {line}\n")
+        log.flush()
+
+    def _run(self, package: str) -> None:
+        ok = True
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+        with self.log_path.open("w", encoding="utf-8") as log:
+            for cmd in install_commands(package):
+                self._add("$ " + " ".join(cmd), log)
+                try:
+                    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                            errors="replace", stdin=subprocess.DEVNULL, env=env)
+                except OSError as exc:
+                    self._add(f"Could not start: {exc}", log)
+                    ok = False
+                    break
+                for line in proc.stdout:
+                    self._add(line, log)
+                if proc.wait() != 0:
+                    self._add(f"Exited with code {proc.returncode}", log)
+                    ok = False
+                    break
+        with self._lock:
+            self.status = "done" if ok else "failed"
+            self.finished = datetime.now()
+        clear_cache()
+        with session_scope() as session:
+            log_activity(session, None, "tool installed" if ok else "tool install failed",
+                         f"apt-get install -y {package}. Log: {self.log_path}")
 
 
-def last_practice_target(session: Session) -> str:
-    engagement = self_test_engagement(session)
-    if engagement:
-        for entry in scope_entries(session, engagement.id):
-            if "://" in entry.value:
-                return entry.value
-    return DEFAULT_PRACTICE_TARGET
-
-
-def start_self_test(session: Session, value: str, module_ids: list[str]) -> tuple[list[int], list[tuple[str, str]]]:
-    """Queue a quick job per selected module. Returns (job ids, [(module name, reason skipped)])."""
-    target = validate_practice_target(value)
-    today = date.today()
-    engagement = self_test_engagement(session)
-    if engagement is None:
-        engagement = Engagement(name=SELF_TEST_NAME, client="Practice target", start_date=today,
-                                end_date=today + timedelta(days=365),
-                                notes="Created by Tool check for self-tests against a practice target.")
-    engagement.start_date = min(engagement.start_date, today)
-    engagement.end_date = max(engagement.end_date, today + timedelta(days=30))
-    session.add(engagement)
-    session.commit()
-    session.refresh(engagement)
-
-    host = str(normalise(target.host))
-    wanted = {host, str(target)}
-    if {e.value for e in scope_entries(session, engagement.id)} != wanted:
-        for entry in scope_entries(session, engagement.id):
-            session.delete(entry)
-        for value_ in sorted(wanted):
-            session.add(ScopeEntry(engagement_id=engagement.id, value=value_, production=False))
-        session.commit()
-        log_activity(session, engagement.id, "scope changed", f"Self-test practice target set to {target}")
-
-    queued: list[int] = []
-    skipped: list[tuple[str, str]] = []
-    for module in all_modules():
-        if module.id not in module_ids:
-            continue
-        if not module.installed():
-            skipped.append((module.name, f"{module.binary} isn't installed"))
-            continue
-        module_target = host if module.target_type == "host" else str(target)
-        if not module.accepts_target(module_target):
-            skipped.append((module.name, "needs an https:// practice target"))
-            continue
-        try:
-            job = create_job(session, engagement, module, module_target, module.self_test_options())
-        except ValueError as exc:
-            skipped.append((module.name, str(exc)))
-            continue
-        queued.append(job.id)
-    log_activity(session, engagement.id, "self-test started",
-                 f"{len(queued)} module(s) queued against {target}"
-                 + (f"; skipped: {', '.join(n for n, _ in skipped)}" if skipped else ""))
-    return queued, skipped
-
-
-def latest_self_test_jobs(session: Session) -> dict[str, Job]:
-    engagement = self_test_engagement(session)
-    if not engagement:
-        return {}
-    latest: dict[str, Job] = {}
-    for job in session.exec(select(Job).where(Job.engagement_id == engagement.id).order_by(col(Job.id).desc())):
-        latest.setdefault(job.module, job)
-    return latest
-
-
-def self_test_verdict(job: Job | None) -> tuple[str, str]:
-    """(label, kind) for a module's latest self-test job. kind is ok, warn, fail, active or none."""
-    if job is None:
-        return "Not run", "none"
-    if job.status == "queued":
-        return "Queued", "active"
-    if job.status == "running":
-        return "Running", "active"
-    if job.status == "stopped":
-        return "Stopped", "warn"
-    if job.parse_status == "failed" or job.status == "failed":
-        return "Fail", "fail"
-    if job.parse_status == "empty":
-        return "Check", "warn"
-    if job.parse_status == "ok":
-        return "Pass", "ok"
-    return job.status.capitalize(), "warn"
+installer = Installer()

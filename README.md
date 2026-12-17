@@ -62,19 +62,24 @@ Open **Tool check** in the top bar before using RunBook on client work, and agai
 - **Installed:** whether the tool is on PATH, and where.
 - **Version:** the installed version.
 - **Flags RunBook uses:** RunBook runs the tool's help command and looks for every option its module passes. *Not found* usually means the option was renamed or removed in your version, so that module's command may fail until the module is updated.
-- **Self-test:** the result of the last self-test run. *Pass* means the job finished and RunBook read the tool's output. *Check* means there was no output to read. *Fail* means the tool failed or its output couldn't be parsed. Each result links to its job.
+- **Install:** for a tool that's missing, an Install button (see below), or the command to run in a terminal.
 
 There's also an **Environment** section: whether the results folder is writable, how many wordlists each wordlist folder has, whether RunBook is running as root, and whether Nmap SYN scans are available.
 
-### Self-test
+### Installing missing tools
 
-The self-test runs each selected module once, with quick options, against a practice target. It uses the normal job queue, under an engagement called *RunBook self-test*, so commands and raw output are kept like any other job. The target must be a URL on this machine (`localhost` or `127.0.0.1`) or a private lab IP address such as `192.168.56.10`. Anything else is refused.
+RunBook runs as your normal user, so it can't install packages by itself. When you run `setup.sh` in a terminal, it asks whether RunBook may install missing tools. If you answer yes, it adds `/etc/sudoers.d/runbook-installs`, a sudo rule that lets your user run only these commands without a password:
+
+- `apt-get update`
+- `apt-get install -y` followed by one of: `nmap katana whatweb testssl.sh nikto nuclei feroxbuster ffuf seclists`
+
+With the rule in place, each missing tool on the Tool check page has an **Install** button, and so does SecLists if its wordlists are missing. The install runs in the background, one at a time, with its output shown on the page. It's saved to `results/_installs/` and recorded in the activity log. The page only ever installs those packages.
+
+Without the rule, the page shows the `sudo apt install` command to copy into a terminal instead. To remove the rule later:
 
 ```bash
-docker run --rm -p 3000:3000 bkimminich/juice-shop
+sudo rm /etc/sudoers.d/runbook-installs
 ```
-
-Then run the self-test against `http://127.0.0.1:3000`. testssl.sh needs an `https://` practice target, so it's skipped against Juice Shop. A *Fail* or *Check* result tells you which module to look at before relying on it.
 
 ## Using it
 

@@ -96,6 +96,8 @@ class Module:
     # Flags build_command() relies on. The tool check page looks for each one in help_command()'s
     # output, to catch options that were renamed or removed in the installed version.
     expected_flags: tuple[str, ...] = ()
+    # Kali package that provides the tool, for the Install button on the tool check page.
+    apt_package: str = ""
 
     # --- to implement ---------------------------------------------------------
     def options(self) -> list[Option]:
@@ -112,10 +114,6 @@ class Module:
 
     def help_command(self) -> list[str] | None:
         return None
-
-    def self_test_options(self) -> dict[str, str]:
-        """Quick, light options for the tool check self-test. Missing options use the defaults."""
-        return {}
 
     def resolved_path(self) -> str | None:
         return shutil.which(self.binary)

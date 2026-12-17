@@ -22,7 +22,9 @@ os.environ["RUNBOOK_CONFIG"] = str(_tmp / "config.toml")
 for _tool in (ROOT / "tests" / "fakebin").iterdir():
     if not _tool.name.startswith("_"):
         _tool.chmod(0o755)
-os.environ["PATH"] = str(ROOT / "tests" / "fakebin") + os.pathsep + os.environ.get("PATH", "")
+(_tmp / "bin").mkdir()
+os.environ["FAKE_INSTALL_DIR"] = str(_tmp / "bin")   # where the stand-in apt-get "installs" packages
+os.environ["PATH"] = os.pathsep.join([str(ROOT / "tests" / "fakebin"), str(_tmp / "bin"), os.environ.get("PATH", "")])
 
 FIXTURES = ROOT / "tests" / "fixtures"
 TMP = _tmp

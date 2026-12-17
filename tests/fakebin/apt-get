@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Stand-in apt-get for the tests: 'installs' a package by creating an executable in FAKE_INSTALL_DIR."""
+import os
+import sys
+
+args = sys.argv[1:]
+if args == ["update"]:
+    print("Hit:1 http://http.kali.org/kali kali-rolling InRelease")
+    print("Reading package lists... Done")
+    sys.exit(0)
+if args[:2] == ["install", "-y"] and len(args) == 3:
+    package = args[2]
+    if os.environ.get("FAKE_APT_FAIL"):
+        print(f"E: Unable to locate package {package}")
+        sys.exit(100)
+    print(f"Setting up {package} (1.0-fake) ...")
+    folder = os.environ.get("FAKE_INSTALL_DIR")
+    if folder:
+        path = os.path.join(folder, package)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\necho fake\n")
+        os.chmod(path, 0o755)
+    sys.exit(0)
+print("stand-in apt-get: unsupported arguments", args)
+sys.exit(1)

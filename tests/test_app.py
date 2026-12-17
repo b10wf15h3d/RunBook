@@ -280,32 +280,82 @@ def test_tool_check_reports_missing_flags(client):
         client.get("/tools?refresh=1")
 
 
-@pytest.mark.parametrize("target", ["https://example.com", "http://8.8.8.8:3000", "portal.example.test",
-                                    "http://juice.example.test:3000"])
-def test_self_test_refuses_non_practice_targets(client, target):
-    res = client.post("/tools/self-test", data={"target": target, "module": ["whatweb"]}, follow_redirects=True)
-    assert "self-test" in res.text and 'class="alert alert-danger"' in res.text
+@pytest.fixture
+def missing_tool(client):
+    """A module whose tool isn't installed, so the page offers to install it."""
+    from app import registry, toolcheck
+    from modules.base import Module
+
+    class NotATool(Module):
+        id = "notatool"
+        name = "NotATool"
+        binary = "notatool"
+        apt_package = "notatool"
+        order = 999
+
+    registry.register(NotATool())
+    toolcheck.clear_cache()
+    yield NotATool
+    registry._modules.pop("notatool", None)
+    installed = Path(os.environ["FAKE_INSTALL_DIR"]) / "notatool"
+    installed.unlink(missing_ok=True)
+    toolcheck.clear_cache()
 
 
-def test_self_test_runs_modules(client):
-    modules = ["nmap", "katana", "whatweb", "testssl", "nikto", "nuclei", "feroxbuster", "ffuf"]
-    res = client.post("/tools/self-test", data={"target": "http://127.0.0.1:3000", "module": modules},
-                      follow_redirects=True)
-    assert "testssl.sh: needs an https:// practice target" in res.text
-    deadline = time.time() + 40
-    while time.time() < deadline and ("Queued</span>" in res.text or "Running</span>" in res.text):
-        time.sleep(0.5)
-        res = client.get("/tools")
-    assert res.text.count(">Pass</span>") == 7, res.text
-    eng_page = client.get("/").text
-    assert "RunBook self-test" in eng_page
-    # quick options were used
-    jobs = client.get("/tools").text
-    nmap_job = int(jobs.split("Nmap</strong>", 1)[1].split('href="/jobs/', 1)[1].split('"', 1)[0])
-    assert "-T4 -p 80,443" in client.get(f"/jobs/{nmap_job}/files/command.txt").text
+def wait_for_install(timeout=15):
+    from app.toolcheck import installer
+    end = time.time() + timeout
+    while installer.running and time.time() < end:
+        time.sleep(0.1)
+    return installer.status
 
 
-def test_self_test_allows_private_lab_address(client):
-    from app.toolcheck import validate_practice_target
-    assert str(validate_practice_target("http://192.168.56.10:3000")) == "http://192.168.56.10:3000"
-    assert str(validate_practice_target("http://localhost:3000")) == "http://localhost:3000"
+def test_install_missing_tool(client, missing_tool):
+    page = client.get("/tools").text
+    assert 'action="/tools/install/notatool"' in page
+    res = client.post("/tools/install/notatool", follow_redirects=False)
+    assert res.status_code == 303 and "error" not in res.headers["location"]
+    assert wait_for_install() == "done"
+    page = client.get("/tools").text
+    assert "Installing notatool" in page and ">Installed</span>" in page
+    assert "Setting up notatool (1.0-fake)" in page
+    assert 'action="/tools/install/notatool"' not in page   # now installed, so no button
+    activity = client.get(f"/engagements/{make_engagement(client, name='Install log')}/activity").text
+    assert "tool installed" in activity
+
+
+def test_install_failure_is_reported(client, missing_tool):
+    os.environ["FAKE_APT_FAIL"] = "1"
+    try:
+        client.post("/tools/install/notatool")
+        assert wait_for_install() == "failed"
+        page = client.get("/tools").text
+        assert ">Failed</span>" in page and "Unable to locate package notatool" in page
+    finally:
+        del os.environ["FAKE_APT_FAIL"]
+
+
+def test_without_sudo_rule_shows_manual_command(client, missing_tool, monkeypatch):
+    from app import toolcheck
+    monkeypatch.setattr(toolcheck.os, "geteuid", lambda: 1000)   # behave as a normal user
+    monkeypatch.setenv("FAKE_SUDO_DENY", "1")
+    page = client.get("/tools").text
+    assert 'action="/tools/install/notatool"' not in page
+    assert "sudo apt update &amp;&amp; sudo apt install -y notatool" in page
+    assert "bash setup.sh" in page
+    res = client.post("/tools/install/notatool", follow_redirects=True)
+    assert "isn&#39;t allowed to install packages" in res.text
+
+
+def test_install_with_sudo_rule_as_normal_user(client, missing_tool, monkeypatch):
+    from app import toolcheck
+    monkeypatch.setattr(toolcheck.os, "geteuid", lambda: 1000)
+    assert toolcheck.install_commands("notatool")[1][:2] == ["sudo", "-n"]
+    assert 'action="/tools/install/notatool"' in client.get("/tools").text
+    client.post("/tools/install/notatool")
+    assert wait_for_install() == "done"
+
+
+def test_install_refuses_other_packages(client):
+    res = client.post("/tools/install/netcat-traditional", follow_redirects=True)
+    assert "isn&#39;t a package RunBook installs" in res.text

@@ -131,9 +131,8 @@ input[type="checkbox"] { width: 16px; height: 16px; padding: 0; margin: 2px 0 0;
 .verdict-fail { background: var(--danger-bg); color: var(--danger); }
 .verdict-active { background: var(--accent-bg); color: var(--accent); }
 .verdict-none { background: var(--neutral-bg); color: var(--text-2); }
-.module-picks { display: flex; flex-wrap: wrap; gap: 8px 18px; }
-.module-picks label { display: flex; gap: 6px; align-items: center; font-size: 13px; }
-.self-test-form { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
-.self-test-form input[name=target] { width: 320px; }
+.inline-form { display: inline-block; margin-top: 6px; }
+.copy-text { background: var(--surface-alt); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 8px; }
+.checks li { flex-wrap: wrap; }
 .checks { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .checks li { display: flex; gap: 10px; align-items: baseline; font-size: 13px; }
