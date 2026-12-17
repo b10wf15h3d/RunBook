@@ -1,0 +1,7 @@
+{"timestamp":"2026-12-17T22:50:01.1Z","request":{"method":"GET","endpoint":"https://portal.example.test"},"response":{"status_code":200,"headers":{"content_type":"text/html"}}}
+{"timestamp":"2026-12-17T22:50:01.4Z","request":{"method":"GET","endpoint":"https://portal.example.test/login","tag":"a","attribute":"href","source":"https://portal.example.test"},"response":{"status_code":200}}
+{"timestamp":"2026-12-17T22:50:01.6Z","request":{"method":"POST","endpoint":"https://portal.example.test/login","tag":"form","attribute":"action","source":"https://portal.example.test/login","body":"username=katana&password=katana"},"response":{"status_code":302}}
+{"timestamp":"2026-12-17T22:50:01.9Z","request":{"method":"GET","endpoint":"https://portal.example.test/search?q=test&page=2","tag":"a","attribute":"href","source":"https://portal.example.test"},"response":{"status_code":200}}
+{"timestamp":"2026-12-17T22:50:02.1Z","request":{"method":"GET","endpoint":"https://portal.example.test/static/app.js","tag":"script","attribute":"src","source":"https://portal.example.test"},"response":{"status_code":200}}
+{"timestamp":"2026-12-17T22:50:02.3Z","request":{"method":"GET","endpoint":"https://portal.example.test/api/v1/users?id=1","tag":"js","attribute":"regex","source":"https://portal.example.test/static/app.js"},"response":{"status_code":401}}
+{"timestamp":"2026-12-17T22:50:02.5Z","request":{"method":"GET","endpoint":"https://portal.example.test/admin/","tag":"file","attribute":"robotstxt","source":"https://portal.example.test/robots.txt"},"response":{"status_code":403}}

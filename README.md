@@ -4,7 +4,7 @@ RunBook is a single-user web portal for the routine checks of a web application 
 
 You set up an engagement with its dates and in-scope targets. Then you run tools one at a time, check each command before it runs, and watch the output live. RunBook keeps the raw output of every job as evidence and parses it into findings you can triage. It handles the repeatable baseline, so you have more time for manual testing.
 
-**Modules:** Nmap, WhatWeb, testssl.sh, Nikto, Nuclei and Feroxbuster. Web services that Nmap finds become targets for the web tools.
+**Modules:** Nmap, Katana, WhatWeb, testssl.sh, Nikto, Nuclei and Feroxbuster. Web services that Nmap finds become targets for the web tools.
 
 ## What it does
 
@@ -15,7 +15,7 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
 - **Live output** with terminal colours, streamed as the tool prints it.
 - **Evidence for every job**, kept unmodified in its own folder (see below).
 - **Findings and triage.** Every finding links to the raw file it came from. You can mark findings as new, confirmed, false positive or needs manual check, and add notes. If a parser can't read the output, the job shows **"Parse failed: check raw output"**. RunBook never shows a clean result it couldn't confirm.
-- **Burp support.** Set an upstream proxy on the engagement and WhatWeb, testssl.sh, Nikto, Nuclei and Feroxbuster send their traffic through it. Nmap can't use a proxy, and its panel says so.
+- **Burp support.** Set an upstream proxy on the engagement and Katana, WhatWeb, testssl.sh, Nikto, Nuclei and Feroxbuster send their traffic through it. Nmap can't use a proxy, and its panel says so.
 - **Activity log** of scope changes, every job, and every triage change, as an evidence trail.
 
 ## Install on Kali
@@ -29,7 +29,7 @@ bash setup.sh
 `setup.sh` creates a Python virtual environment, installs the dependencies, creates `config.toml`, checks for the tools and runs the tests. If any tools are missing, it prints the `apt` command to install them, for example:
 
 ```bash
-sudo apt update && sudo apt install -y nmap whatweb testssl.sh nikto nuclei feroxbuster seclists
+sudo apt update && sudo apt install -y nmap katana whatweb testssl.sh nikto nuclei feroxbuster seclists
 nuclei -ut    # download or update Nuclei's templates
 ```
 
@@ -58,7 +58,7 @@ RunBook has no login, because it's designed for one user reaching it only throug
 1. Select **New engagement**. Enter the dates, then the targets from the statement of work, one per line, in the production or non-production box.
 2. On the engagement page, use **Check** in the scope bar to confirm a target is treated as you expect.
 3. Run **Nmap** against a hostname or IP. The web services it finds appear under *Discovered services*, and in-scope ones are added to the target dropdowns of the web modules.
-4. Run **WhatWeb**, **testssl.sh**, **Nikto**, **Nuclei** and **Feroxbuster** against the web targets. Check each command preview first.
+4. Run **Katana**, **WhatWeb**, **testssl.sh**, **Nikto**, **Nuclei** and **Feroxbuster** against the web targets. Check each command preview first.
 5. Triage the findings, and use the evidence links to check them against the raw output.
 
 ### How scope matching works
@@ -93,6 +93,12 @@ Re-running a test always creates a new folder. You can set a different results f
   ```
   Some Nmap features also need `--privileged`, which RunBook doesn't add. Use TCP connect scans if anything misbehaves.
 - **Nikto** sometimes exits with code 1 after a completed scan, so RunBook accepts exit codes 0 and 1 for Nikto. The output is parsed either way. Its findings are marked *unrated*, because Nikto doesn't rate severity.
+- **Katana** crawls the selected target to map endpoints, parameters, forms and JavaScript files.
+  - **Every crawl stays on the target:** `-fs fqdn` plus a `-cs` rule that only follows URLs with the same scheme, host, port and path prefix as the target. Links to anywhere else are not followed, even other in-scope hosts, so crawl each target separately.
+  - Forms are never auto-filled or submitted.
+  - Options cover JavaScript parsing (`-jc`), robots.txt and sitemap.xml (`-kf`), headless mode (`-hl`, which needs Chromium), depth, a time limit, and the request rate (10 per second on production targets).
+  - Findings are informational lists for manual testing: every endpoint with its method and status, URLs with parameters and their parameter names, forms, JavaScript files, and potentially sensitive paths.
+  - Live output is Katana's JSON lines, because `-j` makes it print the same JSON it saves.
 - **Nuclei** has safe defaults for client work:
   - Out-of-band testing (interactsh) is **off** (`-ni`). Turning it on makes Nuclei send data about the target to a third-party interactsh server, so only do that if the engagement allows it.
   - Templates tagged `dos`, `intrusive` or `fuzz` are excluded unless you choose *Include*.

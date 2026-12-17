@@ -151,3 +151,28 @@ def test_nuclei_missing_output_is_not_clean(tmp_path):
     (tmp_path / "stdout.log").write_text("[2026-12-17 22:40:00] [INF] Templates loaded\n")
     result = nuclei.parse(tmp_path, "x")
     assert result.status == "empty"
+
+
+# --- Katana ----------------------------------------------------------------------
+from modules.katana import module as katana  # noqa: E402
+
+
+def test_katana(tmp_path):
+    result = katana.parse(stage(tmp_path, "katana.jsonl", "katana.jsonl"), "https://portal.example.test")
+    assert result.status == "ok"
+    assert result.summary == ("6 endpoint(s), 2 with parameters, 1 form(s), 1 JS file(s), "
+                              "1 potentially sensitive")
+    titles = [f.title for f in result.findings]
+    assert titles[0] == "6 endpoint(s) discovered"
+    params = next(f for f in result.findings if f.title.startswith("2 URL(s) with parameters"))
+    assert "https://portal.example.test/search  ?page, q" in params.detail
+    assert "Potentially sensitive path: /admin/" in titles
+
+
+def test_katana_malformed(tmp_path):
+    with pytest.raises(ParseError):
+        katana.parse(stage(tmp_path, "katana_malformed.jsonl", "katana.jsonl"), "x")
+
+
+def test_katana_no_output_is_not_clean(tmp_path):
+    assert katana.parse(tmp_path, "x").status == "empty"

@@ -26,7 +26,7 @@ fi
 echo
 echo "Checking tools:"
 missing=()
-for tool in nmap whatweb nikto feroxbuster testssl nuclei; do
+for tool in nmap whatweb nikto feroxbuster testssl nuclei katana; do
   if command -v "$tool" >/dev/null 2>&1; then
     echo "  found    $tool"
   else

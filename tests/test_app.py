@@ -103,7 +103,7 @@ def test_full_flow_nmap_feeds_web_modules(client):
     bad = client.post(f"/engagements/{eid}/modules/testssl/run", data={"target": "http://portal.example.test"})
     assert bad.status_code == 400
 
-    for module_id in ("whatweb", "nikto", "testssl", "nuclei"):
+    for module_id in ("whatweb", "nikto", "testssl", "nuclei", "katana"):
         res = client.post(f"/engagements/{eid}/modules/{module_id}/run",
                           data={"target": "https://portal.example.test"}).json()
         assert wait_for(client, res["job_id"]) == "finished"
@@ -113,6 +113,7 @@ def test_full_flow_nmap_feeds_web_modules(client):
     assert "The anti-clickjacking X-Frame-Options header is not present" in page
     assert "ROBOT: VULNERABLE (NOT ok)" in page and "sev-critical" in page
     assert "Git Configuration - Detect" in page
+    assert "URL(s) with parameters: candidates for manual testing" in page
 
     activity = client.get(f"/engagements/{eid}/activity").text
     assert "job queued" in activity and "job finished" in activity and "scope changed" in activity

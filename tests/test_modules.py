@@ -79,3 +79,21 @@ def test_nuclei_command_safe_defaults():
     cmd = nuclei.build_command("https://a.test", opts, Context())
     assert cmd == ["nuclei", "-u", "https://a.test", "-tags", "cve", "-s", "medium,high,critical,unknown",
                    "-rl", "50", "-duc", "-jle", "nuclei.jsonl"]
+
+
+def test_katana_stays_on_target():
+    import re
+    from modules.katana import crawl_scope_regex, module as katana
+    opts = katana.resolve_options({}, production=True)
+    cmd = katana.build_command("https://shop.example.test/app", opts, Context(proxy="http://127.0.0.1:8080"))
+    assert cmd[:7] == ["katana", "-u", "https://shop.example.test/app", "-d", "3", "-fs", "fqdn"]
+    assert "-aff" not in cmd and "-rl" in cmd and cmd[cmd.index("-rl") + 1] == "10"
+    assert cmd[-6:] == ["-proxy", "http://127.0.0.1:8080", "-duc", "-j", "-o", "katana.jsonl"]
+    scope = re.compile(crawl_scope_regex("https://shop.example.test/app"))
+    for url in ("https://shop.example.test/app", "https://shop.example.test/app/cart?id=1",
+                "https://shop.example.test/app?x=1"):
+        assert scope.match(url), url
+    for url in ("https://shop.example.test/application", "https://shop.example.test/",
+                "http://shop.example.test/app", "https://shop.example.test:8443/app",
+                "https://shop.example.test.evil.test/app", "https://shopXexample.test/app"):
+        assert not scope.match(url), url

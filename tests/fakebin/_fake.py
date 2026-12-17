@@ -15,6 +15,7 @@ TOOLS = {
     "feroxbuster": ("--version", "-o", "ferox.json"),
     "testssl": ("--version", "--jsonfile", "testssl.json"),
     "nuclei": ("-version", "-jle", "nuclei.jsonl"),
+    "katana": ("-version", "-o", "katana.jsonl"),
 }
 
 
