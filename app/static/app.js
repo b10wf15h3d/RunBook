@@ -183,7 +183,7 @@
     const stopBtn = document.getElementById("live-stop");
     const consoleView = Console(out, document.getElementById("live-pause"));
     let attached = null;
-    let lastLatest = null;
+    let lastLatest; // undefined until the first poll, then the newest job id (or null)
 
     async function refreshSections() {
       try {
@@ -247,8 +247,9 @@
           show(data.latest);
           consoleView.attach(data.latest.id, null);
         }
-        if (data.latest && lastLatest !== null && data.latest.id !== lastLatest) refreshSections();
-        if (data.latest) lastLatest = data.latest.id;
+        const newest = data.latest ? data.latest.id : null;
+        if (lastLatest !== undefined && newest !== lastLatest) refreshSections();
+        lastLatest = newest;
       } catch (e) { /* RunBook may be restarting */ }
     }
 
