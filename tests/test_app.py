@@ -504,3 +504,37 @@ def test_engagement_form_has_txt_only_upload(client):
     assert page.count('class="scope-upload"') == 2
     assert page.count('accept=".txt,text/plain"') == 2
     assert 'data-target="scope-prod"' in page and 'data-target="scope-nonprod"' in page
+
+
+def test_delete_from_engagements_list(client):
+    eid = make_engagement(client, name="List delete")
+    page = client.get("/").text
+    assert f'data-id="{eid}" data-name="List delete"' in page and 'id="delete-dialog"' in page
+
+    wrong = client.post(f"/engagements/{eid}/delete", data={"confirm_name": "nope", "return_to": "index"},
+                        follow_redirects=True)
+    assert str(wrong.url).endswith(f"/?delete_error=name&engagement={eid}")
+    assert "didn't match <strong>List delete</strong>" in wrong.text
+
+    ok = client.post(f"/engagements/{eid}/delete", data={"confirm_name": "List delete", "return_to": "index"},
+                     follow_redirects=True)
+    assert "Deleted engagement <strong>List delete</strong>" in ok.text
+    assert f'data-id="{eid}"' not in ok.text
+
+
+def test_delete_from_list_refused_while_job_active(client):
+    os.environ["FAKE_DELAY"] = "0.5"
+    os.environ["FAKE_LINES"] = "20"
+    try:
+        eid = make_engagement(client, name="List busy")
+        res = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
+        time.sleep(0.8)
+        page = client.get("/").text
+        assert f'data-id="{eid}" data-name="List busy"' in page and 'data-active="1"' in page
+        refused = client.post(f"/engagements/{eid}/delete", data={"confirm_name": "List busy", "return_to": "index"},
+                              follow_redirects=True)
+        assert "has a queued or running job" in refused.text
+        client.post(f"/jobs/{res['job_id']}/stop")
+        wait_for(client, res["job_id"])
+    finally:
+        del os.environ["FAKE_DELAY"], os.environ["FAKE_LINES"]

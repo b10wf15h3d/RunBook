@@ -72,9 +72,16 @@ def favicon():
 def index(request: Request, session: Session = Depends(get_session)):
     engagements = all_engagements(session)
     counts = {e.id: len(scope_entries(session, e.id)) for e in engagements}
-    return page(request, "index.html", engagements=engagements, counts=counts,
+    jobs = list(session.exec(select(Job.engagement_id, Job.status)))
+    job_counts = {e.id: sum(1 for eid, _ in jobs if eid == e.id) for e in engagements}
+    active = {eid for eid, status in jobs if status in ACTIVE}
+    error_id = request.query_params.get("engagement", "")
+    error_engagement = next((e for e in engagements if str(e.id) == error_id), None)
+    return page(request, "index.html", engagements=engagements, counts=counts, job_counts=job_counts,
+                active=active, evidence_roots={e.id: engagement_folder(e) for e in engagements},
                 deleted=request.query_params.get("deleted", ""),
-                evidence=request.query_params.get("evidence", ""))
+                evidence=request.query_params.get("evidence", ""),
+                delete_error=request.query_params.get("delete_error", ""), error_engagement=error_engagement)
 
 
 def _form_values(engagement: Engagement | None, entries: list[ScopeEntry]) -> dict:
@@ -231,16 +238,23 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
 
 @app.post("/engagements/{engagement_id}/delete")
 def delete_engagement_route(engagement_id: int, confirm_name: str = Form(""), delete_evidence: str = Form(""),
-                            session: Session = Depends(get_session)):
+                            return_to: str = Form(""), session: Session = Depends(get_session)):
     engagement = get_engagement(session, engagement_id)
+
+    def back(error: str) -> RedirectResponse:
+        # Return to wherever the delete was started: the engagements list or the engagement page.
+        if return_to == "index":
+            return RedirectResponse(f"/?delete_error={error}&engagement={engagement_id}", status_code=303)
+        return RedirectResponse(f"/engagements/{engagement_id}?delete_error={error}#delete", status_code=303)
+
     if confirm_name.strip() != engagement.name:
-        return RedirectResponse(f"/engagements/{engagement_id}?delete_error=name#delete", status_code=303)
+        return back("name")
     name, client = engagement.name, engagement.client
     job_ids = [j.id for j in session.exec(select(Job).where(Job.engagement_id == engagement_id))]
     try:
         result = delete_engagement(session, engagement, delete_evidence == "1")
     except ValueError:
-        return RedirectResponse(f"/engagements/{engagement_id}?delete_error=active#delete", status_code=303)
+        return back("active")
     runner.forget(job_ids)
     if delete_evidence == "1":
         evidence = f"{result.folders_deleted} job evidence folder(s) deleted"

@@ -155,6 +155,27 @@
     });
   });
 
+  // --- delete from the engagements list ---------------------------------------------
+  const deleteDialog = document.getElementById("delete-dialog");
+  if (deleteDialog) {
+    const form = document.getElementById("delete-dialog-form");
+    const fill = (field, text) => deleteDialog.querySelectorAll('[data-field="' + field + '"]').forEach((el) => { el.textContent = text; });
+    document.querySelectorAll("button.delete-engagement").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const jobs = parseInt(btn.dataset.jobs || "0", 10);
+        form.action = "/engagements/" + btn.dataset.id + "/delete";
+        form.reset();
+        fill("name", btn.dataset.name);
+        fill("jobs", jobs + " job record" + (jobs === 1 ? "" : "s"));
+        fill("evidence", btn.dataset.evidence);
+        deleteDialog.querySelector('[data-field="active-warning"]').hidden = !btn.dataset.active;
+        deleteDialog.showModal();
+        form.confirm_name.focus();
+      });
+    });
+    deleteDialog.querySelector('[data-action="cancel"]').addEventListener("click", () => deleteDialog.close());
+  }
+
   // --- stop everything ----------------------------------------------------------
   const stopAll = document.getElementById("stop-all");
   if (stopAll) {

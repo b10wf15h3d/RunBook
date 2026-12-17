@@ -4,6 +4,12 @@
 <div class="alert alert-success">Deleted engagement <strong>{{ deleted }}</strong>.
   {% if evidence == 'deleted' %}Its evidence folders were deleted too.{% elif evidence %}Its raw evidence was kept in <span class="mono">{{ evidence }}</span>.{% endif %}</div>
 {% endif %}
+{% if delete_error and error_engagement %}
+<div class="alert alert-danger">
+  {% if delete_error == 'name' %}The name you typed didn't match <strong>{{ error_engagement.name }}</strong>. Nothing was deleted.
+  {% elif delete_error == 'active' %}<strong>{{ error_engagement.name }}</strong> has a queued or running job. Stop it first. Nothing was deleted.{% endif %}
+</div>
+{% endif %}
 <section class="card">
   <div class="row">
     <h1>Engagements</h1>
@@ -13,7 +19,7 @@
   </div>
   {% if engagements %}
   <table class="table">
-    <thead><tr><th>Name</th><th>Client</th><th>Dates</th><th>Status</th><th>Scope</th></tr></thead>
+    <thead><tr><th>Name</th><th>Client</th><th>Dates</th><th>Status</th><th>Scope</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
     {% for e in engagements %}
     {% set status = engagement_status(e) %}
@@ -23,6 +29,12 @@
       <td>{{ e.start_date.strftime('%d %b %Y') }} to {{ e.end_date.strftime('%d %b %Y') }}</td>
       <td><span class="pill pill-{{ status[1] }}">{{ status[0] }}</span></td>
       <td>{{ counts[e.id] }} target{{ '' if counts[e.id] == 1 else 's' }}</td>
+      <td class="actions">
+        <button class="button danger small-button delete-engagement" type="button"
+                data-id="{{ e.id }}" data-name="{{ e.name }}" data-jobs="{{ job_counts[e.id] }}"
+                data-evidence="{{ evidence_roots[e.id] }}" data-active="{{ '1' if e.id in active else '' }}"
+                aria-label="Delete {{ e.name }}">Delete</button>
+      </td>
     </tr>
     {% endfor %}
     </tbody>
@@ -31,4 +43,21 @@
   <p class="muted">Create your first engagement to set its dates and in-scope targets.</p>
   {% endif %}
 </section>
+
+<dialog id="delete-dialog" class="dialog" aria-labelledby="delete-title">
+  <form method="post" id="delete-dialog-form" class="danger-zone">
+    <input type="hidden" name="return_to" value="index">
+    <h2 id="delete-title">Delete <span data-field="name"></span>?</h2>
+    <div class="note note-danger" data-field="active-warning" hidden>This engagement has a queued or running job. Stop it before deleting the engagement.</div>
+    <p class="muted small">This removes the engagement from RunBook: its scope, <span data-field="jobs"></span>, findings and triage notes, discovered services and activity log. It can't be undone.</p>
+    <label><input type="checkbox" name="delete_evidence" value="1">
+      <span>Also delete the raw evidence on disk: the job folders RunBook created under <span class="mono" data-field="evidence"></span>. Leave this unticked to keep the evidence.</span></label>
+    <label class="stack">Type the engagement name to confirm: <strong data-field="name"></strong>
+      <input name="confirm_name" autocomplete="off" spellcheck="false" aria-label="Engagement name"></label>
+    <div class="row">
+      <button class="button danger" type="submit">Delete engagement</button>
+      <button class="button" type="button" data-action="cancel">Cancel</button>
+    </div>
+  </form>
+</dialog>
 {% endblock %}
