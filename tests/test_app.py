@@ -259,3 +259,53 @@ def test_theme_toggle_present(client):
     page = client.get("/").text
     assert 'id="theme-toggle"' in page and 'data-theme-icon="system"' in page
     assert 'localStorage.getItem("runbook-theme")' in page
+
+
+def test_tool_check_page(client):
+    page = client.get("/tools?refresh=1").text
+    for name in ("Nmap", "Katana", "WhatWeb", "testssl.sh", "Nikto", "Nuclei", "Feroxbuster", "ffuf"):
+        assert f"<strong>{name}</strong>" in page
+    assert page.count("0.0-fake") == 8
+    assert "Not found:" not in page and page.count(" found</span>") == 8
+    assert "Results folder" in page and "Wordlist folder" in page
+
+
+def test_tool_check_reports_missing_flags(client):
+    os.environ["FAKE_HELP"] = "-u -w -mc only"
+    try:
+        page = client.get("/tools?refresh=1").text
+        assert "Not found: -e -ac -recursion" in page
+    finally:
+        del os.environ["FAKE_HELP"]
+        client.get("/tools?refresh=1")
+
+
+@pytest.mark.parametrize("target", ["https://example.com", "http://8.8.8.8:3000", "portal.example.test",
+                                    "http://juice.example.test:3000"])
+def test_self_test_refuses_non_practice_targets(client, target):
+    res = client.post("/tools/self-test", data={"target": target, "module": ["whatweb"]}, follow_redirects=True)
+    assert "self-test" in res.text and 'class="alert alert-danger"' in res.text
+
+
+def test_self_test_runs_modules(client):
+    modules = ["nmap", "katana", "whatweb", "testssl", "nikto", "nuclei", "feroxbuster", "ffuf"]
+    res = client.post("/tools/self-test", data={"target": "http://127.0.0.1:3000", "module": modules},
+                      follow_redirects=True)
+    assert "testssl.sh: needs an https:// practice target" in res.text
+    deadline = time.time() + 40
+    while time.time() < deadline and ("Queued</span>" in res.text or "Running</span>" in res.text):
+        time.sleep(0.5)
+        res = client.get("/tools")
+    assert res.text.count(">Pass</span>") == 7, res.text
+    eng_page = client.get("/").text
+    assert "RunBook self-test" in eng_page
+    # quick options were used
+    jobs = client.get("/tools").text
+    nmap_job = int(jobs.split("Nmap</strong>", 1)[1].split('href="/jobs/', 1)[1].split('"', 1)[0])
+    assert "-T4 -p 80,443" in client.get(f"/jobs/{nmap_job}/files/command.txt").text
+
+
+def test_self_test_allows_private_lab_address(client):
+    from app.toolcheck import validate_practice_target
+    assert str(validate_practice_target("http://192.168.56.10:3000")) == "http://192.168.56.10:3000"
+    assert str(validate_practice_target("http://localhost:3000")) == "http://localhost:3000"

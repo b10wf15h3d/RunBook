@@ -55,6 +55,27 @@ Then browse to http://localhost:8000.
 
 RunBook has no login, because it's designed for one user reaching it only through the tunnel. Don't change `bind` to a network address: anyone who could reach the port could run tools from your box.
 
+## Check your tools first
+
+Open **Tool check** in the top bar before using RunBook on client work, and again after updating Kali. For each module it shows:
+
+- **Installed:** whether the tool is on PATH, and where.
+- **Version:** the installed version.
+- **Flags RunBook uses:** RunBook runs the tool's help command and looks for every option its module passes. *Not found* usually means the option was renamed or removed in your version, so that module's command may fail until the module is updated.
+- **Self-test:** the result of the last self-test run. *Pass* means the job finished and RunBook read the tool's output. *Check* means there was no output to read. *Fail* means the tool failed or its output couldn't be parsed. Each result links to its job.
+
+There's also an **Environment** section: whether the results folder is writable, how many wordlists each wordlist folder has, whether RunBook is running as root, and whether Nmap SYN scans are available.
+
+### Self-test
+
+The self-test runs each selected module once, with quick options, against a practice target. It uses the normal job queue, under an engagement called *RunBook self-test*, so commands and raw output are kept like any other job. The target must be a URL on this machine (`localhost` or `127.0.0.1`) or a private lab IP address such as `192.168.56.10`. Anything else is refused.
+
+```bash
+docker run --rm -p 3000:3000 bkimminich/juice-shop
+```
+
+Then run the self-test against `http://127.0.0.1:3000`. testssl.sh needs an `https://` practice target, so it's skipped against Juice Shop. A *Fail* or *Check* result tells you which module to look at before relying on it.
+
 ## Using it
 
 1. Select **New engagement**. Enter the dates, then the targets from the statement of work, one per line, in the production or non-production box.

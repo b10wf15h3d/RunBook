@@ -20,9 +20,25 @@ TOOLS = {
 }
 
 
+# Help text listing every flag the modules use, so the tool check's flag test passes.
+HELP = """stand-in help
+-sT -sS -sV -Pn --top-ports --open -oX -oN
+-a, --aggression=LEVEL  --log-json=FILE  --proxy <host:port>
+--jsonfile <file> --warnings <batch|off> --ip <ip> -p, --protocols -U, --vulnerable -S, --server-defaults
+-h -Tuning -Pause -maxtime -Format -output -ask -nointeractive -useproxy
+-u -tags -as -s -etags -rl -ni -proxy -duc -jle
+-d -fs -cs -jc -kf -hl -ct -j -o
+-w -k -p --rate-limit --json --no-state --quiet
+-mc -e -ac -recursion -recursion-depth -rate -x -replay-proxy -c -noninteractive -of
+"""
+
+
 def main(tool: str) -> int:
     version_flag, out_flag, fixture = TOOLS[tool]
     args = sys.argv[1:]
+    if args in (["-h"], ["--help"], ["-Help"]):
+        print(os.environ.get("FAKE_HELP", HELP))
+        return 0
     if version_flag in args:
         print(f"{tool} 0.0-fake (RunBook test stand-in)")
         return 0

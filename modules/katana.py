@@ -31,6 +31,13 @@ class KatanaModule(Module):
     target_type = "url"
     supports_proxy = True
     order = 15
+    expected_flags = ("-u", "-d", "-fs", "-cs", "-jc", "-kf", "-hl", "-rl", "-ct", "-proxy", "-duc", "-j", "-o")
+
+    def help_command(self) -> list[str]:
+        return ["katana", "-h"]
+
+    def self_test_options(self) -> dict[str, str]:
+        return {"depth": "3", "rate": "150", "duration": "10m"}
 
     def options(self) -> list[Option]:
         return [

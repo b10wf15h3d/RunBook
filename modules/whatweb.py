@@ -47,6 +47,10 @@ class WhatWebModule(Module):
     target_type = "url"
     supports_proxy = True
     order = 20
+    expected_flags = ("-a", "--log-json", "--proxy")
+
+    def help_command(self) -> list[str]:
+        return ["whatweb", "--help"]
 
     def options(self) -> list[Option]:
         return [

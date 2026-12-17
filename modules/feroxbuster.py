@@ -39,6 +39,17 @@ class FeroxbusterModule(Module):
     target_type = "url"
     supports_proxy = True
     order = 40
+    expected_flags = ("-u", "-w", "-d", "-s", "-k", "-p", "-o", "--rate-limit", "--json", "--no-state", "--quiet")
+
+    def help_command(self) -> list[str]:
+        return ["feroxbuster", "-h"]
+
+    def self_test_options(self) -> dict[str, str]:
+        return {"wordlist": self._quick_wordlist(), "depth": "1", "rate": "150"}
+
+    def _quick_wordlist(self) -> str:
+        lists = [c.value for c in find_wordlists()]
+        return next((w for w in lists if w.endswith("/common.txt")), lists[0] if lists else "")
 
     def options(self) -> list[Option]:
         wordlists = find_wordlists()

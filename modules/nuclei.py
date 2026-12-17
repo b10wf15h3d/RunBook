@@ -45,6 +45,13 @@ class NucleiModule(Module):
     target_type = "url"
     supports_proxy = True
     order = 35
+    expected_flags = ("-u", "-tags", "-as", "-s", "-etags", "-rl", "-ni", "-proxy", "-duc", "-jle")
+
+    def help_command(self) -> list[str]:
+        return ["nuclei", "-h"]
+
+    def self_test_options(self) -> dict[str, str]:
+        return {"templates": "tech", "rate": "150"}
 
     def options(self) -> list[Option]:
         return [

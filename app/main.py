@@ -23,6 +23,7 @@ from app.jobs import ACTIVE, runner
 from app.models import Activity, Engagement, Finding, Job, ScopeEntry, Service
 from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
+from app import toolcheck
 
 APP_DIR = Path(__file__).resolve().parent
 TRIAGE = {"new": "New", "confirmed": "Confirmed", "false_positive": "False positive",
@@ -401,6 +402,44 @@ def job_file(job_id: int, name: str, session: Session = Depends(get_session)):
     if kind in (None, "text/plain", "application/json", "application/xml", "text/xml") or path.suffix in (".log", ".nmap"):
         return PlainTextResponse(path.read_text(encoding="utf-8", errors="replace"))
     return FileResponse(path)
+
+
+# --- tool check ----------------------------------------------------------------
+
+@app.get("/tools")
+def tools_page(request: Request, session: Session = Depends(get_session)):
+    tools, checked_at = toolcheck.check_tools(refresh=request.query_params.get("refresh") == "1")
+    latest = toolcheck.latest_self_test_jobs(session)
+    rows = []
+    for status in tools:
+        job = latest.get(status.module.id)
+        rows.append({"status": status, "job": job, "verdict": toolcheck.self_test_verdict(job)})
+    from datetime import datetime
+    return page(request, "tools.html", rows=rows, env=toolcheck.environment_checks(),
+                checked_at=datetime.fromtimestamp(checked_at),
+                practice_target=toolcheck.last_practice_target(session),
+                self_test=toolcheck.self_test_engagement(session),
+                active=any(r["verdict"][1] == "active" for r in rows),
+                error=request.query_params.get("error", ""),
+                skipped=request.query_params.getlist("skipped"))
+
+
+@app.post("/tools/self-test")
+async def run_self_test(request: Request):
+    form = await request.form()
+    target = str(form.get("target", ""))
+    module_ids = [str(v) for v in form.getlist("module")]
+    with session_scope() as session:
+        if not module_ids:
+            return RedirectResponse("/tools?error=" + quote("Choose at least one module") + "#self-test", status_code=303)
+        try:
+            job_ids, skipped = toolcheck.start_self_test(session, target, module_ids)
+        except ValueError as exc:
+            return RedirectResponse("/tools?error=" + quote(str(exc)) + "#self-test", status_code=303)
+    for job_id in job_ids:
+        runner.enqueue(job_id)
+    query = "&".join("skipped=" + quote(f"{name}: {reason}") for name, reason in skipped)
+    return RedirectResponse("/tools" + (f"?{query}" if query else "") + "#self-test", status_code=303)
 
 
 # --- findings ------------------------------------------------------------------

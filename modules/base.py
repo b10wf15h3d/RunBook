@@ -93,6 +93,9 @@ class Module:
     supports_proxy: bool = False
     ok_exit_codes: tuple[int, ...] = (0,)
     order: int = 100
+    # Flags build_command() relies on. The tool check page looks for each one in help_command()'s
+    # output, to catch options that were renamed or removed in the installed version.
+    expected_flags: tuple[str, ...] = ()
 
     # --- to implement ---------------------------------------------------------
     def options(self) -> list[Option]:
@@ -107,6 +110,16 @@ class Module:
     def version_command(self) -> list[str] | None:
         return None
 
+    def help_command(self) -> list[str] | None:
+        return None
+
+    def self_test_options(self) -> dict[str, str]:
+        """Quick, light options for the tool check self-test. Missing options use the defaults."""
+        return {}
+
+    def resolved_path(self) -> str | None:
+        return shutil.which(self.binary)
+
     def accepts_target(self, target: str) -> bool:
         """Narrow the in-scope targets offered to this module (e.g. HTTPS only)."""
         return True
@@ -117,7 +130,7 @@ class Module:
 
     # --- shared helpers -------------------------------------------------------
     def installed(self) -> bool:
-        return shutil.which(self.binary) is not None
+        return self.resolved_path() is not None
 
     def resolve_options(self, submitted: dict[str, str], production: bool, use_defaults: bool = False) -> dict[str, str]:
         """Validate submitted values against the allowed choices. Missing values get defaults."""

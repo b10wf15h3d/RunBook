@@ -23,6 +23,13 @@ class NmapModule(Module):
     target_type = "host"
     supports_proxy = False
     order = 10
+    expected_flags = ("-sT", "-sS", "-sV", "-Pn", "--top-ports", "--open", "-oX", "-oN")
+
+    def help_command(self) -> list[str]:
+        return ["nmap", "-h"]
+
+    def self_test_options(self) -> dict[str, str]:
+        return {"ports": "web", "timing": "T4"}
 
     def options(self) -> list[Option]:
         return [
