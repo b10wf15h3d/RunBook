@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Fri Dec 18 22:13:50 2026 as: /opt/capbin/nmap -sU -&#45;privileged -Pn -sV -&#45;version-light -sC -T4 -p 53,123 -&#45;open -oX nmap_udp_sc.xml -oN nmap_udp_sc.txt 127.0.0.1 -->
+<nmaprun scanner="nmap" args="/opt/capbin/nmap -sU -&#45;privileged -Pn -sV -&#45;version-light -sC -T4 -p 53,123 -&#45;open -oX nmap_udp_sc.xml -oN nmap_udp_sc.txt 127.0.0.1" start="1797632030" startstr="Fri Dec 18 22:13:50 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="udp" protocol="udp" numservices="2" services="53,123"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1797632030" endtime="1797632064"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="127.0.0.1" addrtype="ipv4"/>
+<hostnames>
+<hostname name="localhost" type="PTR"/>
+</hostnames>
+<ports><extraports state="closed" count="1">
+<extrareasons reason="port-unreach" count="1" proto="udp" ports="123"/>
+</extraports>
+<port protocol="udp" portid="53"><state state="open" reason="udp-response" reason_ttl="64"/><service name="domain" servicefp="SF-Port53-UDP:V=7.94SVN%I=2%D=12/18%Time=6B25B023%P=x86_64-pc-linux-gnu%r(DNSVersionBindReq,1E,&quot;\0\x06\x85\x83\0\x01\0\0\0\0\0\0\x07version\x04bind\0\0\x10\0\x03&quot;)%r(DNSStatusRequest,11,&quot;\0\0\x94\x83\0\x01\0\0\0\0\0\0\0\0\x01\0\x01&quot;)%r(DTLSSessionReq,11,&quot;\x16\xfe\xff\x83\0\x01\0\0\0\0\0\0\0\0\x01\0\x01&quot;);" method="table" conf="3"/><script id="fingerprint-strings" output="&#xa;  DNSVersionBindReq: &#xa;    version&#xa;    bind"><elem key="DNSVersionBindReq">&#xa;    version&#xa;    bind</elem>
+</script></port>
+</ports>
+<times srtt="142" rttvar="4009" to="100000"/>
+</host>
+<runstats><finished time="1797632064" timestr="Fri Dec 18 22:14:24 2026" summary="Nmap done at Fri Dec 18 22:14:24 2026; 1 IP address (1 host up) scanned in 34.27 seconds" elapsed="34.27" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

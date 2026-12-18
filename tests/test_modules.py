@@ -10,8 +10,12 @@ from modules.whatweb import module as whatweb
 def test_nmap_command_defaults():
     opts = nmap.resolve_options({}, production=False)
     cmd = nmap.build_command("portal.example.test", opts, Context())
-    assert cmd == ["nmap", "-sT", "-sV", "-Pn", "-T3", "--top-ports", "1000", "--open",
+    assert cmd == ["nmap", "-sT", "-sV", "-sC", "-Pn", "-T3", "--top-ports", "1000", "--open",
                    "-oX", "nmap.xml", "-oN", "nmap.txt", "portal.example.test"]
+    # Default scripts are on for production targets too
+    assert nmap.resolve_options({}, production=True)["scripts"] == "on"
+    off = nmap.resolve_options({"scripts": "off"}, production=False)
+    assert "-sC" not in nmap.build_command("portal.example.test", off, Context())
 
 
 def test_production_defaults_are_gentler():

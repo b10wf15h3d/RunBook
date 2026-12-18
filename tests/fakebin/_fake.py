@@ -24,7 +24,7 @@ TOOLS = {
 
 # Help text listing every flag the modules use, so the tool check's flag test passes.
 HELP = """stand-in help
--sT -sS -sU -sV -Pn --top-ports --open -oX -oN --privileged --version-light
+-sT -sS -sU -sV -sC -Pn --top-ports --open -oX -oN --privileged --version-light
 -a, --aggression=LEVEL  --log-json=FILE  --proxy <host:port>
 --jsonfile <file> --warnings <batch|off> --ip <ip> --starttls <protocol> -p, --protocols -U, --vulnerable -S, --server-defaults
 -h -Tuning -Pause -maxtime -Format -output -ask -nointeractive -useproxy

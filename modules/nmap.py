@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -20,6 +21,39 @@ CAPABILITIES = "cap_net_raw,cap_net_admin,cap_net_bind_service+eip"
 RAW_BLOCKED = ("needs raw socket access, which nmap doesn't have. Use Set capabilities on the Tool check page "
                "(or bash setup.sh). An nmap update removes them, so set them again after updating nmap.")
 _raw_cache: dict = {"at": 0.0, "value": None}
+
+# Nmap's default scripts (-sC). Their output is added to each open port's finding. These clear
+# issues also get their own finding, unrated for you to rate. The strings are the scripts' own output.
+SCRIPT_ISSUES = (
+    ("ftp-anon", "Anonymous FTP login allowed", "Anonymous FTP login allowed"),
+    ("http-git", "Git repository found", "Git repository exposed over HTTP (.git)"),
+    ("dns-recursion", "Recursion appears to be enabled", "DNS recursion enabled (open resolver)"),
+    ("smb2-security-mode", "not required", "SMB signing not required"),
+    ("smb2-security-mode", "Message signing is disabled", "SMB signing disabled"),
+    ("smb-security-mode", "message_signing: disabled", "SMB signing disabled (SMBv1)"),
+    ("ssl-known-key", "Found in ", "TLS certificate uses a publicly known private key"),
+)
+# Not scripts: -sV's raw responses for services it couldn't name. Shown in nmap.txt, not as findings.
+NOT_SCRIPTS = ("fingerprint-strings",)
+
+
+def script_issues(script_id: str, output: str) -> list[str]:
+    titles = [title for sid, text, title in SCRIPT_ISSUES if sid == script_id and text in output]
+    if script_id == "ssl-cert":
+        from datetime import datetime
+        after = re.search(r"Not valid after:\s*(\d{4}-\d{2}-\d{2})T?(\d{2}:\d{2}:\d{2})?", output)
+        before = re.search(r"Not valid before:\s*(\d{4}-\d{2}-\d{2})", output)
+        today = datetime.now().strftime("%Y-%m-%d")
+        if after and after[1] < today:
+            titles.append(f"TLS certificate expired ({after[1]})")
+        if before and before[1] > today:
+            titles.append(f"TLS certificate not valid yet (from {before[1]})")
+    return titles
+
+
+def scripts_of(element) -> list[tuple[str, str]]:
+    return [(sc.get("id", ""), (sc.get("output") or "").strip()) for sc in element.findall("script")
+            if sc.get("id") not in NOT_SCRIPTS]
 
 
 def nmap_path() -> str:
@@ -55,6 +89,13 @@ def _is_web(name: str, tls: bool) -> bool:
     return name.startswith("http") or name in ("ssl/http", "https") or (tls and "http" in name)
 
 
+SCRIPTS_OPTION = Option("scripts", "Default scripts", [
+    Choice("on", "On (-sC)"),
+    Choice("off", "Off"),
+], default="on", help="Nmap's default scripts: safe checks such as TLS certificates, anonymous FTP, SSH host keys, "
+                      "SMB signing and SNMP. ftp-anon logs in anonymously; the SNMP scripts try the community 'public'.")
+
+
 class NmapModule(Module):
     id = "nmap"
     name = "Nmap"
@@ -65,7 +106,7 @@ class NmapModule(Module):
     supports_proxy = False
     order = 10
     apt_package = "nmap"
-    expected_flags = ("-sT", "-sS", "-sV", "-Pn", "--top-ports", "--open", "-oX", "-oN", "--privileged")
+    expected_flags = ("-sT", "-sS", "-sV", "-sC", "-Pn", "--top-ports", "--open", "-oX", "-oN", "--privileged")
     xml_file, text_file = "nmap.xml", "nmap.txt"
 
     def help_command(self) -> list[str]:
@@ -96,6 +137,7 @@ class NmapModule(Module):
                 Choice("T3", "Normal (-T3)"),
                 Choice("T4", "Aggressive (-T4)"),
             ], default="T3", production_default="T2"),
+            SCRIPTS_OPTION,
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
@@ -104,6 +146,8 @@ class NmapModule(Module):
             cmd.append("--privileged")
         if opts["version"] == "on":
             cmd.append("-sV")
+        if opts["scripts"] == "on":
+            cmd.append("-sC")
         if opts["ping"] == "skip":
             cmd.append("-Pn")
         cmd.append(f"-{opts['timing']}")
@@ -136,6 +180,7 @@ class NmapModule(Module):
         if root.find("runstats/finished") is None:
             raise ParseError(f"{name} is incomplete (the scan did not finish)")
         no_response: list[str] = []   # UDP ports that didn't answer: open|filtered
+        issues = 0                    # issues flagged from default script output
 
         findings: list[FindingData] = []
         services: list[ServiceData] = []
@@ -190,10 +235,32 @@ class NmapModule(Module):
                     url = f"{scheme}://{host_part}" + ("" if default else f":{portid}")
                 services.append(ServiceData(display, portid, protocol, name, product, version, tls, url, method))
                 detail = " ".join(p for p in (product, version, f"({extra})" if extra else "") if p)
+                scripts = scripts_of(port)
+                if scripts:
+                    detail = (detail or "No service details") + "\n\nScripts:\n" + "\n".join(
+                        f"{sid}:\n" + "\n".join(f"  {line}" for line in out.splitlines()) for sid, out in scripts)
                 findings.append(FindingData(
                     title=f"Open port {portid}/{protocol}: {name or 'unknown'}" + (" (web)" if url else ""),
                     severity="info", target=label, detail=detail or "No service details", raw_file=self.text_file,
                 ))
+                for sid, out in scripts:
+                    for title in script_issues(sid, out):
+                        issues += 1
+                        findings.append(FindingData(
+                            title=f"{title} ({portid}/{protocol})", severity="unrated", target=label,
+                            detail=f"Nmap script {sid}:\n{out}", raw_file=self.text_file))
+            host_scripts = scripts_of(host.find("hostscript")) if host.find("hostscript") is not None else []
+            if host_scripts:
+                findings.append(FindingData(
+                    title=f"Nmap host scripts: {', '.join(sid for sid, _ in host_scripts)}", severity="info",
+                    target=label, raw_file=self.text_file,
+                    detail="\n".join(f"{sid}:\n" + "\n".join(f"  {l}" for l in out.splitlines())
+                                     for sid, out in host_scripts)))
+                for sid, out in host_scripts:
+                    for title in script_issues(sid, out):
+                        issues += 1
+                        findings.append(FindingData(title=title, severity="unrated", target=label,
+                                                    detail=f"Nmap script {sid}:\n{out}", raw_file=self.text_file))
 
         # With --open, Nmap leaves out hosts that had no open ports, so count hosts from its run statistics.
         stats = root.find("runstats/hosts")
@@ -201,6 +268,8 @@ class NmapModule(Module):
             hosts_up = int(stats.get("up"))
         web = sum(1 for s in services if s.url)
         summary = f"{hosts_up} host(s) up, {len(services)} open port(s), {web} web service(s)"
+        if issues:
+            summary += f", {issues} issue(s) from scripts"
         if no_response:
             # Not services: no reply can mean open (and silent) or filtered. They're listed, not offered to tools.
             findings.append(FindingData(

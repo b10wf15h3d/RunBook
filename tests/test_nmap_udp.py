@@ -54,11 +54,11 @@ def normal_user(monkeypatch):
 def test_udp_command():
     prod = nmap_udp.resolve_options({}, production=True)
     assert nmap_udp.build_command("192.0.2.5", prod, Context()) == [
-        "nmap", "-sU", "--privileged", "-Pn", "-sV", "--version-light", "-T2", "--top-ports", "20", "--open",
+        "nmap", "-sU", "--privileged", "-Pn", "-sV", "--version-light", "-sC", "-T2", "--top-ports", "20", "--open",
         "-oX", "nmap-udp.xml", "-oN", "nmap-udp.txt", "192.0.2.5"]
-    opts = nmap_udp.resolve_options({"ports": "common", "version": "off"}, production=False)
+    opts = nmap_udp.resolve_options({"ports": "common", "version": "off", "scripts": "off"}, production=False)
     cmd = nmap_udp.build_command("192.0.2.5", opts, Context())
-    assert "-T3" in cmd and "-sV" not in cmd and cmd[cmd.index("-p") + 1] == COMMON_UDP
+    assert "-T3" in cmd and "-sV" not in cmd and "-sC" not in cmd and cmd[cmd.index("-p") + 1] == COMMON_UDP
     assert "all" not in {c.value for c in nmap_udp.options()[0].choices}      # no "all ports" for UDP
 
 

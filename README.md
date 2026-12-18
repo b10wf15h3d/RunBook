@@ -181,6 +181,10 @@ sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap
 ## Notes on the tools
 
 - **Nmap** defaults to a TCP connect scan (`-sT`), so it doesn't need root. SYN scans (`-sS`) need raw socket access: see [UDP and SYN scans](#udp-and-syn-scans).
+- **Default scripts** (`-sC`) are on by default in Nmap and Nmap UDP, on production and non-production targets. They're Nmap's "default" category: 126 scripts in Nmap 7.94, none of them intrusive, brute-force or exploit scripts. They report things such as TLS certificates, SSH host keys, HTTP titles, SMB signing and SNMP details. Be aware that `ftp-anon` logs in anonymously when it can, the SNMP scripts try the community string `public`, and the HTTP scripts send a few extra requests per web port. Turn them off in the panel if the engagement rules require.
+  - Each open port's finding includes its script output.
+  - These clear issues also get their own finding, *unrated* for you to rate: anonymous FTP login allowed, a Git repository exposed over HTTP, DNS recursion enabled, SMB signing not required or disabled, a TLS certificate using a publicly known key, and a TLS certificate that has expired or isn't valid yet. The job summary counts them.
+  - `fingerprint-strings`, which `-sV` prints for services it can't name, isn't a script and isn't listed in findings; it stays in `nmap.txt`.
 - **Nmap UDP** finds UDP services (DNS, SNMP, NTP, IKE, IPMI, SIP and others). It's offered on External infrastructure engagements, in the Discovery group.
   - UDP is slow, because hosts rate-limit the replies that show a port is closed. The choices are the top 20, top 100 or top 1000 UDP ports, or a list of common UDP services; there's no "all ports". Production targets default to the top 20 and polite timing (`-T2`).
   - Light service detection (`-sV --version-light`) is on by default. It identifies services, and a silent port that answers a service probe counts as open.

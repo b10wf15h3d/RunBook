@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Fri Dec 18 22:13:16 2026 as: nmap -sT -sV -sC -Pn -T4 -p 2121,2222,2525,8080,8443 -&#45;open -oX nmap_sc.xml -oN nmap_sc.txt 127.0.0.1 -->
+<nmaprun scanner="nmap" args="nmap -sT -sV -sC -Pn -T4 -p 2121,2222,2525,8080,8443 -&#45;open -oX nmap_sc.xml -oN nmap_sc.txt 127.0.0.1" start="1797631996" startstr="Fri Dec 18 22:13:16 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="5" services="2121,2222,2525,8080,8443"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1797631997" endtime="1797632030"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="127.0.0.1" addrtype="ipv4"/>
+<hostnames>
+<hostname name="localhost" type="PTR"/>
+</hostnames>
+<ports><port protocol="tcp" portid="2121"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="ftp" product="pyftpdlib" version="2.2.0" method="probed" conf="10"><cpe>cpe:/a:giampaolo_rodola:pyftpdlib</cpe></service><script id="ftp-anon" output="Anonymous FTP login allowed (FTP code 230)&#xa;-rw-r-&#45;r-&#45;   1 root     root            6 Dec 18 22:13 readme.txt"/><script id="ftp-syst" output="&#xa;  STAT: &#xa;FTP server status:&#xa; Connected to: 127.0.0.1:2121&#xa; Waiting for username.&#xa; TYPE: ASCII; STRUcture: File; MODE: Stream&#xa; Data connection closed.&#xa;End of status."><elem key="STAT">&#xa;FTP server status:&#xa; Connected to: 127.0.0.1:2121&#xa; Waiting for username.&#xa; TYPE: ASCII; STRUcture: File; MODE: Stream&#xa; Data connection closed.&#xa;End of status.</elem>
+</script></port>
+<port protocol="tcp" portid="2222"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="ssh" product="OpenSSH" version="9.6p1 Ubuntu 3ubuntu13.20" extrainfo="Ubuntu Linux; protocol 2.0" ostype="Linux" method="probed" conf="10"><cpe>cpe:/a:openbsd:openssh:9.6p1</cpe><cpe>cpe:/o:linux:linux_kernel</cpe></service><script id="ssh-hostkey" output="&#xa;  256 ae:87:8c:b3:b0:91:4f:f9:2c:3d:c7:cb:77:f9:0c:a2 (ECDSA)&#xa;  256 30:04:e7:31:52:39:5d:98:f5:8e:7d:16:2c:cf:14:72 (ED25519)"><table>
+<elem key="bits">256</elem>
+<elem key="fingerprint">ae878cb3b0914ff92c3dc7cb77f90ca2</elem>
+<elem key="key">AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBP89ouXn6r5vP9P4su+wJmJNgWXC/jqGRV3Wkfu1h5OiPAZv2gBVZBrgJs+z8pBKZkUaHDGycul4k3J/GJ2GkoE=</elem>
+<elem key="type">ecdsa-sha2-nistp256</elem>
+</table>
+<table>
+<elem key="bits">256</elem>
+<elem key="fingerprint">3004e73152395d98f58e7d162ccf1472</elem>
+<elem key="key">AAAAC3NzaC1lZDI1NTE5AAAAIALVKc556bGFQXfSa7L1B66o7+mf9EB/Oo2JvFggW3mw</elem>
+<elem key="type">ssh-ed25519</elem>
+</table>
+</script></port>
+<port protocol="tcp" portid="2525"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="smtp" servicefp="SF-Port2525-TCP:V=7.94SVN%I=7%D=12/18%Time=6B25B003%P=x86_64-pc-linux-gnu%r(NULL,2A,&quot;220\x20relay\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n&quot;)%r(GetRequest,6A,&quot;220\x20relay\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n500\x20Error:\x20command\x20\&quot;GET\&quot;\x20not\x20recognized\r\n500\x20Error:\x20bad\x20syntax\r\n&quot;)%r(GenericLines,58,&quot;220\x20relay\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n500\x20Error:\x20bad\x20syntax\r\n500\x20Error:\x20bad\x20syntax\r\n&quot;)%r(Hello,45,&quot;220\x20relay\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n501\x20Syntax:\x20EHLO\x20hostname\r\n&quot;)%r(Help,7A,&quot;220\x20relay\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n250\x20Supported\x20commands:\x20AUTH\x20DATA\x20EHLO\x20HELO\x20HELP\x20MAIL\x20NOOP\x20QUIT\x20RCPT\x20RSET\x20VRFY\r\n&quot;);" method="probed" conf="10"/><script id="smtp-commands" output="relay.example.test, SIZE 33554432, 8BITMIME, SMTPUTF8, HELP"/><script id="fingerprint-strings" output="&#xa;  GenericLines: &#xa;    220 relay.example.test Python SMTP 1.4.6&#xa;    Error: bad syntax&#xa;    Error: bad syntax&#xa;  GetRequest: &#xa;    220 relay.example.test Python SMTP 1.4.6&#xa;    Error: command &quot;GET&quot; not recognized&#xa;    Error: bad syntax&#xa;  Hello: &#xa;    220 relay.example.test Python SMTP 1.4.6&#xa;    Syntax: EHLO hostname&#xa;  Help: &#xa;    220 relay.example.test Python SMTP 1.4.6&#xa;    Supported commands: AUTH DATA EHLO HELO HELP MAIL NOOP QUIT RCPT RSET VRFY&#xa;  NULL: &#xa;    220 relay.example.test Python SMTP 1.4.6"><elem key="GenericLines">&#xa;    220 relay.example.test Python SMTP 1.4.6&#xa;    Error: bad syntax&#xa;    Error: bad syntax</elem>
+<elem key="GetRequest">&#xa;    220 relay.example.test Python SMTP 1.4.6&#xa;    Error: command &quot;GET&quot; not recognized&#xa;    Error: bad syntax</elem>
+<elem key="Hello">&#xa;    220 relay.example.test Python SMTP 1.4.6&#xa;    Syntax: EHLO hostname</elem>
+<elem key="Help">&#xa;    220 relay.example.test Python SMTP 1.4.6&#xa;    Supported commands: AUTH DATA EHLO HELO HELP MAIL NOOP QUIT RCPT RSET VRFY</elem>
+<elem key="NULL">&#xa;    220 relay.example.test Python SMTP 1.4.6</elem>
+</script></port>
+<port protocol="tcp" portid="8080"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http" product="SimpleHTTPServer" version="0.6" extrainfo="Python 3.13.18" method="probed" conf="10"><cpe>cpe:/a:python:simplehttpserver:0.6</cpe></service><script id="http-server-header" output="SimpleHTTP/0.6 Python/3.13.18"><elem>SimpleHTTP/0.6 Python/3.13.18</elem>
+</script><script id="http-title" output="Portal"><elem key="title">Portal</elem>
+</script><script id="http-git" output="&#xa;  127.0.0.1:8080/.git/&#xa;    Potential Git repository found (found 2/6 expected files)&#xa;    Remotes:&#xa;      https://example.test/acme/portal.git&#xa;"><table key="127.0.0.1:8080/.git/">
+<table key="files-found">
+<elem key=".git/COMMIT_EDITMSG">false</elem>
+<elem key=".git/config">true</elem>
+<elem key=".git/info/exclude">false</elem>
+<elem key=".git/description">false</elem>
+<elem key=".gitignore">false</elem>
+</table>
+<table key="remotes">
+<elem>https://example.test/acme/portal.git</elem>
+</table>
+</table>
+</script></port>
+<port protocol="tcp" portid="8443"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http" product="SimpleHTTPServer" version="0.6" extrainfo="Python 3.13.18" tunnel="ssl" method="probed" conf="10"><cpe>cpe:/a:python:simplehttpserver:0.6</cpe></service><script id="http-server-header" output="SimpleHTTP/0.6 Python/3.13.18"><elem>SimpleHTTP/0.6 Python/3.13.18</elem>
+</script><script id="http-title" output="Portal"><elem key="title">Portal</elem>
+</script><script id="http-git" output="&#xa;  127.0.0.1:8443/.git/&#xa;    Potential Git repository found (found 2/6 expected files)&#xa;    Remotes:&#xa;      https://example.test/acme/portal.git&#xa;"><table key="127.0.0.1:8443/.git/">
+<table key="files-found">
+<elem key=".git/COMMIT_EDITMSG">false</elem>
+<elem key=".git/config">true</elem>
+<elem key=".git/info/exclude">false</elem>
+<elem key=".git/description">false</elem>
+<elem key=".gitignore">false</elem>
+</table>
+<table key="remotes">
+<elem>https://example.test/acme/portal.git</elem>
+</table>
+</table>
+</script><script id="ssl-date" output="TLS randomness does not represent time"></script><script id="ssl-cert" output="Subject: commonName=mail.example.test&#xa;Not valid before: 2026-12-18T19:49:18&#xa;Not valid after:  2027-01-17T19:49:18"><table key="subject">
+<elem key="commonName">mail.example.test</elem>
+</table>
+<table key="issuer">
+<elem key="commonName">mail.example.test</elem>
+</table>
+<table key="pubkey">
+<elem key="type">rsa</elem>
+<elem key="bits">2048</elem>
+<elem key="modulus">A487BCC0B3CCD8239360778841D99FF2DFC4E5B5238EE469B43F0D32E12E1808B5E2DCF5B93397E54122F4B743B3EB679B6F1E0FF3B00869CCD88E1EA45C7DC7CD1D9F7946B88735D2729C56DC75339CB5468CD42AB77FB8B35CC99A262B0435EE0356A5B30C4B814015E2A2477C8CB3FAB8BDF9CED526EF7BB099095EC2E6577D345E664335A83B2CD1F8FDC0342664BB9B933748F344EBF4FA4913E9178ED25A29FB251797F6D5A32731B26F97689B2E74617F9794CAEA46BB9BB8BCD239F5F7B2D908AA36E469390B55C183429807F84D0D2896546FB6B29FABA0F77BE0A2B5D4793914A7E95313D83642751F7C169825B31533B7C0B00FEDC1438C2FC361</elem>
+<elem key="exponent">65537</elem>
+</table>
+<table key="extensions">
+<table>
+<elem key="name">X509v3 Subject Key Identifier</elem>
+<elem key="value">3F:7B:B5:19:2D:80:38:31:58:88:A0:FA:D7:F9:28:71:9D:68:E2:F5</elem>
+</table>
+<table>
+<elem key="name">X509v3 Authority Key Identifier</elem>
+<elem key="value">3F:7B:B5:19:2D:80:38:31:58:88:A0:FA:D7:F9:28:71:9D:68:E2:F5</elem>
+</table>
+<table>
+<elem key="name">X509v3 Basic Constraints</elem>
+<elem key="value">CA:TRUE</elem>
+<elem key="critical">true</elem>
+</table>
+</table>
+<elem key="sig_algo">sha256WithRSAEncryption</elem>
+<table key="validity">
+<elem key="notBefore">2026-12-18T19:49:18</elem>
+<elem key="notAfter">2027-01-17T19:49:18</elem>
+</table>
+<elem key="md5">afd4b8fb9f06de0cfe4c084a931ae793</elem>
+<elem key="sha1">54d77b6626359ccb10f1ef88ddf5c830f17373f0</elem>
+<elem key="pem">-&#45;&#45;&#45;&#45;BEGIN CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;MIIDGTCCAgGgAwIBAgIUXqvA+TnzTN8FAmXpCzQGPf4CpM8wDQYJKoZIhvcNAQEL&#xa;BQAwHDEaMBgGA1UEAwwRbWFpbC5leGFtcGxlLnRlc3QwHhcNMjYxMjE4MTk0OTE4&#xa;WhcNMjcwMTE3MTk0OTE4WjAcMRowGAYDVQQDDBFtYWlsLmV4YW1wbGUudGVzdDCC&#xa;ASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAKSHvMCzzNgjk2B3iEHZn/Lf&#xa;xOW1I47kabQ/DTLhLhgIteLc9bkzl+VBIvS3Q7PrZ5tvHg/zsAhpzNiOHqRcfcfN&#xa;HZ95RriHNdJynFbcdTOctUaM1Cq3f7izXMmaJisENe4DVqWzDEuBQBXiokd8jLP6&#xa;uL35ztUm73uwmQlewuZXfTReZkM1qDss0fj9wDQmZLubkzdI80Tr9PpJE+kXjtJa&#xa;KfslF5f21aMnMbJvl2ibLnRhf5eUyupGu5u4vNI59fey2QiqNuRpOQtVwYNCmAf4&#xa;TQ0ollRvtrKfq6D3e+CitdR5ORSn6VMT2DZCdR98FpglsxUzt8CwD+3BQ4wvw2EC&#xa;AwEAAaNTMFEwHQYDVR0OBBYEFD97tRktgDgxWIig+tf5KHGdaOL1MB8GA1UdIwQY&#xa;MBaAFD97tRktgDgxWIig+tf5KHGdaOL1MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZI&#xa;hvcNAQELBQADggEBAJMm0w1jkzqovVGtAkSvPT2jErCZL6jwyzjbkwfsQ6AWO5uj&#xa;yQhk5pYLya8SlwQhNZIeXrPh91UQ3/53mrYWqtMrRODUHIdCzxnYXfsJbm1IVJ2a&#xa;RV+fQV2QI+04NSUblumNhsUb46aomBFxUPJVooyIQMITNtqmLA0CF3mjipwHP5tB&#xa;uNR+Rt3SauZgHDqIW4nkVQkGvj6ARSqDDTiUZTyjxekJF+5vhkiyQogUpCP4uKDo&#xa;/IpwdKLe6zS/viQe6Np4JEiQfZvG9ufz6ZXDi3/apjIB1NUVIRmRYFK/JqNrgbI9&#xa;3a1QY9p1FpcVdNRrKf+GycYCA8Y8TojJ46JayxU=&#xa;-&#45;&#45;&#45;&#45;END CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;</elem>
+</script></port>
+</ports>
+<times srtt="343" rttvar="1712" to="100000"/>
+</host>
+<runstats><finished time="1797632030" timestr="Fri Dec 18 22:13:50 2026" summary="Nmap done at Fri Dec 18 22:13:50 2026; 1 IP address (1 host up) scanned in 33.61 seconds" elapsed="33.61" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

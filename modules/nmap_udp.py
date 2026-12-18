@@ -14,7 +14,7 @@ tools. Ports that replied, or that service detection identified, are recorded as
 from __future__ import annotations
 
 from modules.base import Choice, Context, Option
-from modules.nmap import RAW_BLOCKED, NmapModule, raw_sockets_available
+from modules.nmap import RAW_BLOCKED, SCRIPTS_OPTION, NmapModule, raw_sockets_available
 
 # DNS, DHCP, TFTP, RPC, NTP, NetBIOS, SNMP, IKE, IPMI, MS-SQL browser, OpenVPN, SSDP, NAT-T, SIP, mDNS, memcached
 COMMON_UDP = "53,67,69,111,123,137,161,500,623,1194,1434,1900,4500,5060,5353,11211"
@@ -26,7 +26,7 @@ class NmapUdpModule(NmapModule):
     description = "UDP port and service discovery: DNS, SNMP, NTP, IKE and more. Slow; needs nmap's capabilities."
     order = 11
     engagement_types = ("infra",)
-    expected_flags = ("-sU", "-sV", "--version-light", "-Pn", "--top-ports", "--open", "-oX", "-oN", "--privileged")
+    expected_flags = ("-sU", "-sV", "-sC", "--version-light", "-Pn", "--top-ports", "--open", "-oX", "-oN", "--privileged")
     xml_file, text_file = "nmap-udp.xml", "nmap-udp.txt"
 
     def options(self) -> list[Option]:
@@ -48,6 +48,7 @@ class NmapUdpModule(NmapModule):
                 Choice("T3", "Normal (-T3)"),
                 Choice("T4", "Aggressive (-T4)"),
             ], default="T3", production_default="T2"),
+            SCRIPTS_OPTION,
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
@@ -56,6 +57,8 @@ class NmapUdpModule(NmapModule):
             cmd.append("-sV")
             if opts["version"] == "light":
                 cmd.append("--version-light")
+        if opts["scripts"] == "on":
+            cmd.append("-sC")
         cmd.append(f"-{opts['timing']}")
         if opts["ports"] == "common":
             cmd += ["-p", COMMON_UDP]
