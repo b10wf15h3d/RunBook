@@ -17,7 +17,7 @@ from app import toolcheck
 from app.main import app
 from modules.base import Context
 from modules.httpx import module as httpx
-from test_app import make_engagement, wait_for
+from test_app import make_engagement, services_text, wait_for
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SS_FLAGS = ["-ss", "-system-chrome", "-esb", "-ehb", "-srd", "output"]
@@ -111,7 +111,7 @@ def test_screenshot_job_end_to_end(client, with_chromium):
     png = client.get(link)
     assert png.status_code == 200 and png.headers["content-type"] == "image/png" and png.content[:4] == b"\x89PNG"
     page = client.get(f"/engagements/{eid}").text
-    services = page.split("Discovered services", 1)[1].split("Findings", 1)[0]
+    services = services_text(client, eid)
     assert f'href="/jobs/{res["job_id"]}/files/output/screenshot/portal.example.test/' in services
     # Evidence links reach into subfolders, but never out of the job folder
     assert client.get(f"/jobs/{res['job_id']}/files/output/../../../../etc/passwd").status_code == 404

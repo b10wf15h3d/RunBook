@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from test_app import make_engagement, wait_for
+from test_app import findings_text, make_engagement, services_text, wait_for
 
 
 @pytest.fixture(scope="module")
@@ -41,7 +41,7 @@ def infra_module(client):
 
 
 def headings(page: str) -> list[str]:
-    return re.findall(r'<h2 class="group-heading">([^<]+)</h2>', page)
+    return re.findall(r'<h2 class="group-heading"><button[^>]*><span class="chev"[^>]*>[^<]*</span>([^<]+)</button>', page)
 
 
 def group(page: str, group_id: str) -> str:
@@ -176,7 +176,7 @@ def test_changing_type_keeps_results_and_is_logged(client):
     res = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
     assert wait_for(client, res["job_id"]) == "finished"
     before = client.get(f"/engagements/{eid}").text
-    findings_before = before.count('class="triage"')
+    findings_before = findings_text(client, eid).count('class="triage"')
     assert findings_before
 
     edit = client.get(f"/engagements/{eid}/edit").text
@@ -184,9 +184,9 @@ def test_changing_type_keeps_results_and_is_logged(client):
     make_engagement_edit(client, eid, "infra")
     after = client.get(f"/engagements/{eid}").text
     assert headings(after) == ["Discovery", "Infrastructure", "Web"]
-    assert after.count('class="triage"') == findings_before          # findings kept
+    assert findings_text(client, eid).count('class="triage"') == findings_before   # findings kept
     assert f'href="/jobs/{res["job_id"]}"' in after                    # jobs kept
-    assert "portal.example.test:8443" in after                         # discovered services kept
+    assert "portal.example.test:8443" in services_text(client, eid)              # discovered services kept
     log = client.get(f"/engagements/{eid}/activity").text
     assert "engagement type changed" in log and "Web application to External infrastructure" in log
 

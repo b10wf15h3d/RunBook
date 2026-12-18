@@ -300,6 +300,196 @@
     refresh(false);
   }
 
+  // --- tab bar: counts, "new" dots and the running job strip (every engagement tab) ------
+  const store = {
+    get(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* storage unavailable */ } },
+  };
+
+  function elapsed(iso) {
+    const secs = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+    const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
+    return (h ? h + "h " : "") + (h || m ? m + "m " : "") + s + "s";
+  }
+
+  // Calls onChange() when the engagement's newest job changes (a job queued or finished).
+  function initTab(engagementId, onChange) {
+    const bar = document.getElementById("tabbar");
+    if (!bar) return;
+    const tab = bar.dataset.tab;
+    const seenKey = (what) => "runbook-seen-" + what + "-" + engagementId;
+    const strip = document.getElementById("jobstrip");
+    const stripText = strip.querySelector(".jobstrip-text");
+    const live = strip.querySelector(".live");
+    const stopBtn = document.getElementById("jobstrip-stop");
+    let running = null;
+    let lastLatest;
+
+    function showCounts(counts) {
+      bar.querySelector('[data-count="services"]').textContent = counts.services;
+      bar.querySelector('[data-count="findings"]').textContent = counts.findings;
+      const unrated = bar.querySelector('[data-count="unrated"]');
+      unrated.hidden = !counts.unrated;
+      unrated.querySelector("span").textContent = counts.unrated;
+      // The tab you're on counts as seen; the others show a dot when something arrived since your last look.
+      if (tab === "findings") store.set(seenKey("findings"), counts.latest_finding);
+      if (tab === "services") store.set(seenKey("services"), counts.latest_service);
+      const seenF = parseInt(store.get(seenKey("findings")) || "0", 10);
+      const seenS = parseInt(store.get(seenKey("services")) || "0", 10);
+      bar.querySelector('[data-new="findings"]').hidden = tab === "findings" || !(counts.latest_finding > seenF);
+      bar.querySelector('[data-new="services"]').hidden = tab === "services" || !(counts.latest_service > seenS);
+    }
+    // First visit to an engagement: nothing is "new" yet.
+    if (store.get(seenKey("findings")) === null) store.set(seenKey("findings"), bar.dataset.latestFinding);
+    if (store.get(seenKey("services")) === null) store.set(seenKey("services"), bar.dataset.latestService);
+
+    stopBtn.addEventListener("click", async () => {
+      if (!running) return;
+      try { await post("/jobs/" + running.id + "/stop"); } catch (e) { alert(e.message); }
+    });
+
+    function showJob(data) {
+      running = data.running;
+      live.hidden = !running;
+      stopBtn.hidden = !running;
+      if (running) {
+        stripText.className = "jobstrip-text";
+        stripText.innerHTML = "";
+        const link = document.createElement("a");
+        link.href = "/jobs/" + running.id;
+        link.innerHTML = "<strong>Job #" + running.id + "</strong>";
+        stripText.append(link, " " + running.module + " on " + running.target +
+          (running.started_at ? " · running " + elapsed(running.started_at) : "") +
+          (data.queued.length ? " · " + data.queued.length + " queued" : ""));
+      } else {
+        stripText.className = "jobstrip-text muted";
+        stripText.textContent = data.queued.length ? data.queued.length + " job(s) queued" : "No job running";
+      }
+    }
+
+    async function poll() {
+      try {
+        const res = await fetch("/engagements/" + engagementId + "/status");
+        const data = await res.json();
+        showCounts(data.counts);
+        showJob(data);
+        const newest = data.latest ? data.latest.id + ":" + data.latest.status : null;
+        if (lastLatest !== undefined && newest !== lastLatest && onChange) onChange(data);
+        lastLatest = newest;
+      } catch (e) { /* RunBook may be restarting */ }
+    }
+    poll();
+    setInterval(poll, 2000);
+  }
+
+  // Filters on the Services and Findings tabs apply as soon as they change.
+  function autoSubmit(form) {
+    if (!form) return;
+    form.querySelectorAll("select, input[type=checkbox], input[type=radio]").forEach((el) => {
+      el.addEventListener("change", () => form.submit());
+    });
+  }
+
+  // Re-render #refreshable from the server, unless the user is in the middle of something there.
+  async function refreshContent() {
+    const current = document.getElementById("refreshable");
+    if (!current) return;
+    const active = document.activeElement;
+    if ((active && current.contains(active) && /INPUT|SELECT|TEXTAREA/.test(active.tagName)) ||
+        current.querySelector("input.pick:checked")) return;
+    try {
+      const res = await fetch(location.pathname + location.search);
+      const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+      const fresh = doc.getElementById("refreshable");
+      if (!fresh) return;
+      const open = new Set([...current.querySelectorAll("details[open] > summary")].map((s) => s.textContent));
+      current.innerHTML = fresh.innerHTML;
+      current.querySelectorAll("details > summary").forEach((s) => { if (open.has(s.textContent)) s.parentElement.open = true; });
+      bindTriage(current);
+      autoSubmit(current.querySelector("form.filters"));
+      bindBulk(current);
+    } catch (e) { /* try again on the next change */ }
+  }
+
+  // --- Findings tab: bulk triage ----------------------------------------------------
+  let bulkEngagement = null;
+  function bindBulk(root) {
+    const bar = root.querySelector("#bulk-bar");
+    if (!bar) return;
+    const picks = () => [...root.querySelectorAll("input.pick")];
+    const chosen = () => picks().filter((c) => c.checked).map((c) => c.value);
+    const update = () => {
+      const n = chosen().length;
+      bar.hidden = n === 0;
+      root.querySelector("#bulk-count").textContent = n;
+      const all = root.querySelector("#select-all");
+      if (all) all.checked = n > 0 && n === picks().length;
+    };
+    picks().forEach((c) => c.addEventListener("change", update));
+    const all = root.querySelector("#select-all");
+    if (all) all.addEventListener("change", () => { picks().forEach((c) => { c.checked = all.checked; }); update(); });
+    root.querySelector("#bulk-clear").addEventListener("click", () => { picks().forEach((c) => { c.checked = false; }); update(); });
+    bar.querySelectorAll("[data-triage]").forEach((btn) => btn.addEventListener("click", async () => {
+      const ids = chosen();
+      if (!ids.length) return;
+      try {
+        await post("/engagements/" + bulkEngagement + "/findings/bulk", { ids: ids.join(","), triage: btn.dataset.triage });
+        location.reload();
+      } catch (e) { alert(e.message); }
+    }));
+  }
+
+  function initFindings(engagementId) {
+    bulkEngagement = engagementId;
+    bindTriage(document);
+    bindBulk(document);
+    autoSubmit(document.getElementById("finding-filters"));
+  }
+
+  // --- Run tab: collapsible tool groups, and opening a tool from the Services tab ------
+  function initGroups() {
+    document.querySelectorAll(".panel-group").forEach((group) => {
+      const toggle = group.querySelector(".group-toggle");
+      if (!toggle) return;
+      const key = "runbook-group-" + group.dataset.group;
+      const set = (open) => {
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        toggle.querySelector(".chev").textContent = open ? "▾" : "▸";
+        group.classList.toggle("collapsed-group", !open);
+        const summary = group.querySelector(".group-summary");
+        if (summary) summary.hidden = open;
+      };
+      set(store.get(key) !== "closed");
+      if (!toggle.dataset.bound) {
+        toggle.dataset.bound = "1";
+        toggle.addEventListener("click", () => {
+          const open = toggle.getAttribute("aria-expanded") !== "true";
+          store.set(key, open ? "open" : "closed");
+          set(open);
+        });
+      }
+    });
+  }
+
+  function openFromLink() {
+    const params = new URLSearchParams(location.search);
+    const key = params.get("tool"), target = params.get("target");
+    if (!key) return;
+    const panel = document.getElementById("panel-" + key);
+    if (!panel) return;
+    const group = panel.closest(".panel-group");
+    const toggle = group && group.querySelector(".group-toggle");
+    if (toggle && toggle.getAttribute("aria-expanded") !== "true") toggle.click();
+    const select = panel.querySelector("select.target");
+    if (select && target && [...select.options].some((o) => o.value === target)) {
+      select.value = target;
+      select.dispatchEvent(new Event("change"));
+    }
+    panel.classList.add("highlight");
+    panel.scrollIntoView({ block: "center" });
+    setTimeout(() => panel.classList.remove("highlight"), 2500);
+  }
+
   // --- engagement page ----------------------------------------------------------
   function initEngagement(engagementId) {
     const out = document.getElementById("live-output");
@@ -313,7 +503,7 @@
 
     async function refreshSections() {
       try {
-        const res = await fetch(location.pathname);
+        const res = await fetch(location.pathname + location.search);
         const doc = new DOMParser().parseFromString(await res.text(), "text/html");
         const fresh = doc.getElementById("refreshable");
         const current = document.getElementById("refreshable");
@@ -332,6 +522,7 @@
           if (group && signature(group) !== signature(freshGroup)) {
             group.innerHTML = freshGroup.innerHTML;
             group.querySelectorAll(".panel").forEach((p) => bindPanel(p, onQueued));
+            initGroups();
           }
         });
         // Newly discovered services can add targets to the panels, so refresh the target lists too.
@@ -405,6 +596,9 @@
 
     function onQueued() { setTimeout(poll, 300); }
     document.querySelectorAll(".panel").forEach((p) => bindPanel(p, onQueued));
+    initGroups();
+    openFromLink();
+    initTab(engagementId);
     bindTriage(document);
 
     const form = document.getElementById("check-form");
@@ -431,5 +625,11 @@
     bindTriage(document);
   }
 
-  window.RunBook = { initEngagement, initJob, ansiToHtml };
+  // Services and Findings tabs: live counts, and fresh content when a job finishes.
+  function initTabPage(engagementId) {
+    autoSubmit(document.getElementById("service-filters"));
+    initTab(engagementId, (data) => { if (data.latest && !["queued", "running"].includes(data.latest.status)) refreshContent(); });
+  }
+
+  window.RunBook = { initEngagement, initJob, initTab: initTabPage, initFindings, ansiToHtml };
 })();

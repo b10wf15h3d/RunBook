@@ -26,6 +26,7 @@ from app.models import Activity, Engagement, Finding, Job, ScopeEntry, Service
 from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
 from app import toolcheck
+from app.views import findings_view, services_view, tab_counts
 
 APP_DIR = Path(__file__).resolve().parent
 TRIAGE = {"new": "New", "confirmed": "Confirmed", "false_positive": "False positive",
@@ -231,21 +232,54 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
             continue
         for module, subset in modules:
             group["panels"].append(_panel(session, engagement, module, subset))
+        group["summary"] = [(p["module"].name + (" (TLS services)" if p["subset"] == "services" else ""),
+                             _target_summary(engagement, p)) for p in group["panels"]]
 
-    jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement_id)
-                             .order_by(col(Job.id).desc()).limit(25)))
-    findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement_id)))
-    findings.sort(key=lambda f: (SEVERITY_ORDER.get(f.severity, 9), f.module, f.target, f.id))
-    services = list(session.exec(select(Service).where(Service.engagement_id == engagement_id)
-                                 .order_by(Service.host, Service.port)))
+    all_jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement_id).order_by(col(Job.id).desc())))
+    jobs_status = request.query_params.get("jobs", "")
+    jobs = [j for j in all_jobs if not jobs_status or jobs_status == "all" or j.status == jobs_status
+            or (jobs_status == "running" and j.status in ACTIVE)]
+    show_all = request.query_params.get("all_jobs") == "1"
     modules_by_id = {m.id: m for m in all_modules()}
-    job_count = len(list(session.exec(select(Job.id).where(Job.engagement_id == engagement_id))))
     return page(request, "engagement.html", engagement=engagement, engagements=all_engagements(session),
-                entries=entries, groups=groups, jobs=jobs, findings=findings, services=services,
+                entries=entries, groups=groups, jobs=jobs if show_all else jobs[:10], jobs_matching=len(jobs),
+                jobs_total=len(all_jobs), jobs_status=jobs_status, show_all=show_all,
+                failed_jobs=sum(1 for j in all_jobs if j.status == "failed"),
                 modules=modules_by_id, load_errors=load_errors, today=date.today(),
-                target_notes=service_notes(session, engagement_id),
-                job_count=job_count, evidence_root=engagement_folder(engagement),
+                target_notes=service_notes(session, engagement_id), tab="run",
+                counts=tab_counts(session, engagement_id),
+                job_count=len(all_jobs), evidence_root=engagement_folder(engagement),
                 delete_error=request.query_params.get("delete_error", ""))
+
+
+@app.get("/engagements/{engagement_id}/services")
+def services_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    return page(request, "services.html", engagement=engagement, engagements=all_engagements(session), tab="services",
+                counts=tab_counts(session, engagement_id), target_notes=service_notes(session, engagement_id),
+                **services_view(session, engagement, dict(request.query_params)))
+
+
+@app.get("/engagements/{engagement_id}/findings")
+def findings_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    return page(request, "findings.html", engagement=engagement, engagements=all_engagements(session), tab="findings",
+                counts=tab_counts(session, engagement_id), modules={m.id: m for m in all_modules()},
+                **findings_view(session, engagement, dict(request.query_params)))
+
+
+def _target_summary(engagement, panel: dict) -> str:
+    """For a collapsed group: what each tool is offered, e.g. "2 SSH services"."""
+    module, n = panel["module"], len(panel["targets"])
+    if not n:
+        return "none yet"
+    if module.target_type == "service" or panel["subset"] == "services":
+        noun = f"{module.service_label or 'matching'} service"
+    elif module.target_type == "url":
+        noun = "web target"
+    else:
+        noun = "target"
+    return f"{n} {noun}{'' if n == 1 else 's'}"
 
 
 def _panel(session: Session, engagement: Engagement, module, subset: str = "") -> dict:
@@ -431,6 +465,7 @@ def engagement_jobs_status(engagement_id: int, session: Session = Depends(get_se
         "running": _job_summary(running) if running else None,
         "queued": [_job_summary(j) for j in active if j.status == "queued"],
         "latest": _job_summary(latest) if latest else None,
+        "counts": tab_counts(session, engagement_id),
     }
 
 
@@ -543,6 +578,31 @@ def install_tool(package: str):
 
 
 # --- findings ------------------------------------------------------------------
+
+@app.post("/engagements/{engagement_id}/findings/bulk")
+def bulk_triage(engagement_id: int, ids: str = Form(""), triage: str = Form(""),
+                session: Session = Depends(get_session)):
+    """Set the triage state of several findings of one engagement at once."""
+    get_engagement(session, engagement_id)
+    if triage not in TRIAGE:
+        raise HTTPException(400, "Unknown triage state")
+    wanted = {int(i) for i in ids.split(",") if i.strip().isdigit()}
+    findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement_id,
+                                                       col(Finding.id).in_(wanted)))) if wanted else []
+    if len(findings) != len(wanted):
+        raise HTTPException(400, "Some of those findings don't belong to this engagement")
+    changed = []
+    for finding in findings:
+        if finding.triage != triage:
+            changed.append(f"#{finding.id} {finding.triage} -> {triage}")
+            finding.triage = triage
+            session.add(finding)
+    session.commit()
+    if changed:
+        log_activity(session, engagement_id, "findings updated",
+                     f"Bulk triage of {len(changed)} finding(s) to {TRIAGE[triage]}: {', '.join(changed)}")
+    return {"ok": True, "changed": len(changed)}
+
 
 @app.post("/findings/{finding_id}")
 def update_finding(finding_id: int, triage: str | None = Form(None), notes: str | None = Form(None),

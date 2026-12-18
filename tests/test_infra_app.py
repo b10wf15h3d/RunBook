@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app.db import session_scope
 from app.main import app
 from app.models import Service
-from test_app import make_engagement, wait_for
+from test_app import findings_text, make_engagement, wait_for
 
 
 @pytest.fixture(scope="module")
@@ -114,8 +114,7 @@ def test_ssh_audit_job(client):
     job = client.get(f"/jobs/{res['job_id']}").text
     assert "OpenSSH_9.6p1: 3 fail and 7 warn note(s)" in job and "ssh-audit.out" in job
     assert "ssh-audit v0.0-fake" in client.get(f"/jobs/{res['job_id']}/files/versions.txt").text
-    page = client.get(f"/engagements/{eid}").text
-    assert "ssh-audit FAIL: using broken SHA-1 hash algorithm" in page
+    assert "ssh-audit FAIL: using broken SHA-1 hash algorithm" in findings_text(client, eid)
 
 
 def test_ssh_audit_connection_error_fails_without_clean_result(client):
@@ -138,8 +137,8 @@ def test_smtp_job(client):
     assert "--script +smtp-commands,+smtp-open-relay,+smtp-enum-users" in preview["command"]
     res = client.post(f"/engagements/{eid}/modules/smtp/run", data={"target": "127.0.0.1:2525"}).json()
     assert wait_for(client, res["job_id"]) == "finished"
+    assert "Open mail relay: 14 of 16 relay tests accepted" in findings_text(client, eid)
     page = client.get(f"/engagements/{eid}").text
-    assert "Open mail relay: 14 of 16 relay tests accepted" in page
     # The SMTP job's script scan doesn't replace the services Nmap discovered
     assert offered(page, "smtp") == ["127.0.0.1:2525", "127.0.0.1:2526", "127.0.0.1:2587"]
 

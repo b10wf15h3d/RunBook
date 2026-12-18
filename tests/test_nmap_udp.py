@@ -16,7 +16,7 @@ from app.main import app
 from modules.base import Context
 from modules.nmap import module as nmap
 from modules.nmap_udp import COMMON_UDP, module as nmap_udp
-from test_app import make_engagement, wait_for
+from test_app import findings_text, make_engagement, services_text, wait_for
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -116,7 +116,9 @@ def test_udp_job_records_udp_services(client, with_caps):
     res = client.post(f"/engagements/{eid}/modules/nmap-udp/run", data={"target": "127.0.0.1"}).json()
     assert wait_for(client, res["job_id"]) == "finished"
     page = client.get(f"/engagements/{eid}").text
-    assert "5353/udp" in page and "9161/udp" not in page.split("Discovered services", 1)[1].split("Findings", 1)[0]
+    services = services_text(client, eid)
+    assert "5353/udp" in services and "9161/udp" not in services
+    page = findings_text(client, eid)
     assert "1 port(s) didn&#39;t answer (open|filtered)" in page
     assert "nmap-udp.xml" in client.get(f"/jobs/{res['job_id']}").text
 

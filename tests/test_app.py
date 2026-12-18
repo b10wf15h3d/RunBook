@@ -29,6 +29,16 @@ def make_engagement(client, prod="portal.example.test\nhttps://portal.example.te
     return int(res.headers["location"].rsplit("/", 1)[1])
 
 
+def findings_text(client, eid):
+    """The Findings tab with every severity shown (info is hidden by default)."""
+    return client.get(f"/engagements/{eid}/findings", params={"sev": "unrated,critical,high,medium,low,info"}).text
+
+
+def services_text(client, eid):
+    """The Services tab with every service shown, in scope or not."""
+    return client.get(f"/engagements/{eid}/services", params={"scope": "0"}).text
+
+
 def wait_for(client, job_id, timeout=20):
     end = time.time() + timeout
     while time.time() < end:
@@ -108,7 +118,7 @@ def test_full_flow_nmap_feeds_web_modules(client):
                           data={"target": "https://portal.example.test"}).json()
         assert wait_for(client, res["job_id"]) == "finished"
 
-    page = client.get(f"/engagements/{eid}").text
+    page = findings_text(client, eid)
     assert "Potentially sensitive path: /.git/HEAD" in page
     assert "The anti-clickjacking X-Frame-Options header is not present" in page
     assert "ROBOT: VULNERABLE (NOT ok)" in page and "sev-critical" in page
@@ -627,7 +637,7 @@ def test_httpx_updates_services_and_web_targets(client):
     assert "http://portal.example.test:3000 (prod) · HTTP 302 · Grafana</option>" in nikto
     assert "https://portal.example.test (prod) · HTTP 200 · Customer Portal</option>" in nikto
     assert "https://portal.example.test:8443 (prod) · no HTTP response</option>" in nikto
-    services = page.split("Discovered services", 1)[1]
+    services = services_text(client, eid)
     assert "Grafana" in services and "No response" in services
 
 

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Services · {{ engagement.name }} · RunBook{% endblock %}
+{% block content %}
+{% include "_tabs.html" %}
+<div id="refreshable">
+<section class="card table-card">
+  <form class="filters" method="get" id="service-filters">
+    {% for key, label in [('all', 'All'), ('tcp', 'TCP'), ('udp', 'UDP')] %}
+    <label class="chip {{ 'on' if filters.proto == key }}"><input type="radio" name="proto" value="{{ key }}" {% if filters.proto == key %}checked{% endif %} hidden>{{ label }} {{ proto_counts[key] }}</label>
+    {% endfor %}
+    <input type="hidden" name="scope" value="0">
+    <label class="toggle"><input type="checkbox" name="scope" value="1" {% if filters.scope %}checked{% endif %}> In scope only</label>
+    <label class="toggle"><input type="checkbox" name="web" value="1" {% if filters.web %}checked{% endif %}> Web only</label>
+    <label class="toggle" title="Hide services Nmap only named from the port number"><input type="checkbox" name="identified" value="1" {% if filters.identified %}checked{% endif %}> Identified only (hide ? guesses)</label>
+    <span class="spacer"></span>
+    <input type="search" name="q" value="{{ filters.q }}" placeholder="Filter by host, port or product" aria-label="Filter services">
+  </form>
+  {% for b in blocks %}
+  <details class="host-block" open>
+    <summary class="hosthead"><strong class="mono">{{ b.host }}</strong>
+      <span class="muted">{{ b.rows|length }} service{{ '' if b.rows|length == 1 else 's' }}{% if b.production %} · prod{% endif %}</span>
+      <span class="spacer"></span>
+      <span class="muted small">{% for j in b.jobs %}<a href="/jobs/{{ j }}">job #{{ j }}</a>{{ ' · ' if not loop.last }}{% endfor %}</span></summary>
+    <table class="table">
+      <thead><tr><th>Port</th><th>Service</th><th>Product</th><th>HTTP (httpx)</th><th>Run a tool on it</th><th>Screenshot</th></tr></thead>
+      <tbody>
+      {% for r in b.rows %}{% set s = r.service %}
+      <tr>
+        <td class="nowrap">{{ s.port }}/{{ s.protocol }}</td>
+        <td>{{ s.name }}{% if s.method == 'table' %}<span class="muted" title="Named from the port number only; service detection didn't identify it">?</span>{% endif %}{{ ' (TLS)' if s.tls else '' }}
+          {% if not r.in_scope %}<br><span class="pill pill-neutral">out of scope</span>{% endif %}</td>
+        <td>{{ s.product }} {{ s.version }}{% if s.url %}<br><span class="mono small">{{ s.url }}</span>{% endif %}</td>
+        <td>{% if s.probe_live %}<span class="pill status-finished">{{ s.probe_status }}</span> {{ s.probe_title }}{% if s.probe_tech %}<br><span class="muted small">{{ s.probe_tech }}</span>{% endif %}
+            {% elif s.probe_live == false %}<span class="pill status-stopped">No response</span>{% endif %}</td>
+        <td>{% for name, link in r.actions[:3] %}<a class="act" href="{{ link }}">{{ name }}</a>{% endfor %}
+          {% if r.actions|length > 3 %}<details class="more-tools"><summary class="act">more…</summary>
+            <div class="more-list">{% for name, link in r.actions[3:] %}<a class="act" href="{{ link }}">{{ name }}</a>{% endfor %}</div></details>{% endif %}</td>
+        <td>{% if s.probe_screenshot %}<a href="{{ s.probe_screenshot }}" target="_blank" title="Open the full screenshot"><img class="thumb-img" src="{{ s.probe_screenshot }}" alt="Screenshot of {{ s.url }}" loading="lazy"></a>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </details>
+  {% else %}
+  <p class="muted pad">{% if proto_counts.all %}No services match these filters ({{ proto_counts.all }} discovered).{% else %}No services discovered yet. Run Nmap from the <a href="/engagements/{{ engagement.id }}">Run</a> tab.{% endif %}</p>
+  {% endfor %}
+</section>
+{% if blocks %}<p class="muted small tab-hint">Showing {{ shown }} of {{ proto_counts.all }} service{{ "" if proto_counts.all == 1 else 's' }}. "Run a tool on it" opens the Run tab with that tool and this service selected; nothing runs until you press Run.</p>{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script>RunBook.initTab({{ engagement.id }});</script>{% endblock %}

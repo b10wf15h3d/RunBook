@@ -2,6 +2,7 @@
 {% block title %}{{ engagement.name }} · RunBook{% endblock %}
 {% block content %}
 <div id="engagement" data-id="{{ engagement.id }}"></div>
+{% include "_tabs.html" %}
 
 {% if load_errors %}
 <div class="alert alert-danger"><strong>Some modules failed to load.</strong>{% for e in load_errors %}<pre>{{ e }}</pre>{% endfor %}</div>
@@ -24,14 +25,16 @@
 
 {% for g in groups %}
 <section class="panel-group" data-group="{{ g.id }}">
-  <h2 class="group-heading">{{ g.label }}</h2>
+  <h2 class="group-heading"><button class="group-toggle" type="button" aria-expanded="true"><span class="chev" aria-hidden="true">▾</span>{{ g.label }}</button>
+    <span class="muted small group-count">{% if g.panels %}{{ g.panels|length }} tool{{ '' if g.panels|length == 1 else 's' }}{% endif %}</span></h2>
+  {% if g.summary %}<div class="card group-summary" hidden>{% for name, what in g.summary %}<span class="summary-item">{{ name }} <span class="count">{{ what }}</span></span>{% endfor %}<span class="spacer"></span><span class="muted small">Click the heading to open</span></div>{% endif %}
   {% if g.placeholder %}
   <div class="card group-empty muted">{{ g.placeholder }}</div>
   {% else %}
   <div class="panels">
   {% for p in g.panels %}
   {% set m = p.module %}
-  <div class="card panel" data-module="{{ m.id }}" data-panel="{{ p.key }}" data-subset="{{ p.subset }}" data-engagement="{{ engagement.id }}">
+  <div class="card panel" id="panel-{{ p.key }}" data-module="{{ m.id }}" data-panel="{{ p.key }}" data-subset="{{ p.subset }}" data-engagement="{{ engagement.id }}">
     <div class="panel-title">{{ m.name }}{% if p.subset == 'services' %} <span class="muted small">· non-web TLS services</span>{% endif %}</div>
     <div class="muted small">{{ m.description }}</div>
     {% set installed = m.installed() %}
@@ -97,7 +100,15 @@
 
 <div id="refreshable">
 <section class="card table-card">
-  <div class="row card-head"><span class="panel-title">Jobs</span></div>
+  <div class="row card-head"><span class="panel-title">Jobs</span>
+    {% for key, label in [('', 'All'), ('running', 'Running'), ('failed', 'Failed'), ('finished', 'Finished')] %}
+    <a class="chip {{ 'on' if jobs_status == key }}" href="?{{ 'jobs=' + key if key }}#jobs">{{ label }}{% if key == 'failed' and failed_jobs %} ({{ failed_jobs }}){% endif %}</a>
+    {% endfor %}
+    <span class="spacer"></span>
+    {% if jobs_matching > jobs|length %}<span class="muted small">Latest {{ jobs|length }} of {{ jobs_matching }} · <a href="?{{ 'jobs=' + jobs_status + '&' if jobs_status }}all_jobs=1#jobs">Show all</a></span>
+    {% elif show_all %}<span class="muted small">All {{ jobs_matching }} · <a href="?{{ 'jobs=' + jobs_status if jobs_status }}#jobs">Show latest 10</a></span>{% endif %}
+  </div>
+  <div id="jobs"></div>
   {% if jobs %}
   <table class="table">
     <thead><tr><th>#</th><th>Module</th><th>Target</th><th>Status</th><th>Result</th><th>Started</th></tr></thead>
@@ -114,51 +125,10 @@
     {% endfor %}
     </tbody>
   </table>
+  {% elif jobs_total %}<p class="muted pad">No {{ jobs_status }} jobs.</p>
   {% else %}<p class="muted pad">No jobs yet. Choose a module above and press Run.</p>{% endif %}
 </section>
-
-{% if services %}
-<section class="card table-card">
-  <div class="row card-head"><span class="panel-title">Discovered services</span><span class="muted small">From Nmap and httpx. In-scope web services are offered to the web tools, and services Nmap identified to the tools that handle them. A ? means Nmap only guessed the name from the port number.</span></div>
-  <table class="table">
-    <thead><tr><th>Host</th><th>Port</th><th>Service</th><th>Product</th><th>Web URL</th><th>HTTP (httpx)</th><th>In scope</th></tr></thead>
-    <tbody>
-    {% for s in services %}
-    <tr>
-      <td class="mono">{{ s.host }}</td><td>{{ s.port }}/{{ s.protocol }}</td><td>{{ s.name }}{% if s.method == 'table' %}<span class="muted" title="Named from the port number only; service detection didn't identify it">?</span>{% endif %}{{ ' (TLS)' if s.tls else '' }}</td>
-      <td>{{ s.product }} {{ s.version }}</td><td class="mono">{{ s.url }}</td>
-      <td>{% if s.probe_live %}<span class="pill status-finished">{{ s.probe_status }}</span> {{ s.probe_title }}{% if s.probe_tech %}<br><span class="muted small">{{ s.probe_tech }}</span>{% endif %}{% if s.probe_screenshot %}<br><a class="small" href="{{ s.probe_screenshot }}" target="_blank">Screenshot</a>{% endif %}
-          {% elif s.probe_live == false %}<span class="pill status-stopped">No response</span>{% endif %}</td>
-      <td>{% if s.url %}{{ 'Yes' if s.in_scope else 'No' }}{% endif %}</td>
-    </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-</section>
-{% endif %}
-
-<section class="card table-card">
-  <div class="row card-head"><span class="panel-title">Findings</span><span class="muted small">{{ findings|length }} total. Every finding links to the raw output it came from.</span></div>
-  {% if findings %}
-  <table class="table findings">
-    <thead><tr><th>Severity</th><th>Finding</th><th>Target</th><th>Triage</th><th>Notes</th><th>Evidence</th></tr></thead>
-    <tbody>
-    {% for f in findings %}
-    <tr>
-      <td><span class="pill sev-{{ f.severity }}">{{ f.severity }}</span></td>
-      <td><details><summary>{{ f.title }}</summary><pre class="detail">{{ f.detail }}</pre></details><span class="muted small">{{ modules[f.module].name if f.module in modules else f.module }} · job #{{ f.job_id }}</span></td>
-      <td class="mono">{{ f.target }}</td>
-      <td><select class="triage" data-id="{{ f.id }}" aria-label="Triage">
-        {% for key, label in TRIAGE.items() %}<option value="{{ key }}" {% if f.triage == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select></td>
-      <td><input class="notes" data-id="{{ f.id }}" value="{{ f.notes }}" placeholder="Add a note" aria-label="Notes"></td>
-      <td>{% if f.raw_file %}<a href="/jobs/{{ f.job_id }}/files/{{ f.raw_file }}" target="_blank">{{ f.raw_file }}</a>{% endif %}</td>
-    </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}<p class="muted pad">Findings from parsed tool output appear here.</p>{% endif %}
-</section>
+<p class="muted small tab-hint">Discovered services and findings are on the <a href="/engagements/{{ engagement.id }}/services">Services</a> and <a href="/engagements/{{ engagement.id }}/findings">Findings</a> tabs.</p>
 </div>
 
 <section class="card danger-zone" id="delete">

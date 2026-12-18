@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Findings · {{ engagement.name }} · RunBook{% endblock %}
+{% block content %}
+{% include "_tabs.html" %}
+<div id="refreshable">
+<section class="card table-card" id="findings-card" data-engagement="{{ engagement.id }}">
+  <form class="filters" method="get" id="finding-filters">
+    {% for c in chips %}<a class="chip {{ 'on' if c.on }}" href="{{ c.link }}" data-severity="{{ c.severity }}">{{ c.severity|capitalize }} {{ c.count }}</a>{% endfor %}
+    <input type="hidden" name="sev" value="{{ filters.sev or 'none' }}">
+    <select name="triage" aria-label="Triage">
+      <option value="">Triage: any</option>
+      {% for key, label in TRIAGE.items() %}<option value="{{ key }}" {% if filters.triage == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <select name="module" aria-label="Tool">
+      <option value="">Tool: any</option>
+      {% for mid in module_ids %}<option value="{{ mid }}" {% if filters.module == mid %}selected{% endif %}>{{ modules[mid].name if mid in modules else mid }}</option>{% endfor %}
+    </select>
+    <select name="host" aria-label="Target">
+      <option value="">Target: any</option>
+      {% for h in hosts %}<option value="{{ h }}" {% if filters.host == h %}selected{% endif %}>{{ h }}</option>{% endfor %}
+    </select>
+    <input type="search" name="q" value="{{ filters.q }}" placeholder="Search findings" aria-label="Search findings">
+    <input type="hidden" name="group" value="0">
+    <label class="toggle"><input type="checkbox" name="group" value="1" {% if grouped %}checked{% endif %}> Group by target</label>
+    <span class="spacer"></span>
+    <span class="muted small">Showing {{ shown }} of {{ total }}{% if info_hidden %} · <a href="{{ show_info }}">Show info ({{ chips[-1].count }})</a>{% endif %}</span>
+  </form>
+  <div class="bulk" id="bulk-bar" hidden>
+    <strong><span id="bulk-count">0</span> selected</strong><span>Set triage to</span>
+    {% for key, label in TRIAGE.items() %}<button class="button small-button" type="button" data-triage="{{ key }}">{{ label }}</button>{% endfor %}
+    <span class="spacer"></span><button class="button small-button" type="button" id="bulk-clear">Clear selection</button>
+  </div>
+  {% if shown %}
+  <table class="table findings">
+    <thead><tr><th><input type="checkbox" id="select-all" aria-label="Select all shown findings"></th><th>Severity</th><th>Finding</th><th>Target</th><th>Triage</th><th>Notes</th><th>Evidence</th></tr></thead>
+    <tbody>
+    {% for host, items in groups %}
+    {% if grouped %}<tr class="grouprow"><td></td><td colspan="6"><span class="mono">{{ host }}</span> <span class="muted">· {{ items|length }} finding{{ '' if items|length == 1 else 's' }}</span></td></tr>{% endif %}
+    {% for f in items %}
+    <tr>
+      <td><input type="checkbox" class="pick" value="{{ f.id }}" aria-label="Select finding {{ f.id }}"></td>
+      <td><span class="pill sev-{{ f.severity }}">{{ f.severity }}</span></td>
+      <td><details><summary>{{ f.title }}</summary><pre class="detail">{{ f.detail }}</pre></details><span class="muted small">{{ modules[f.module].name if f.module in modules else f.module }} · <a href="/jobs/{{ f.job_id }}">job #{{ f.job_id }}</a></span></td>
+      <td class="mono">{{ f.target }}</td>
+      <td><select class="triage" data-id="{{ f.id }}" aria-label="Triage">
+        {% for key, label in TRIAGE.items() %}<option value="{{ key }}" {% if f.triage == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></td>
+      <td><input class="notes" data-id="{{ f.id }}" value="{{ f.notes }}" placeholder="Add a note" aria-label="Notes"></td>
+      <td>{% if f.raw_file %}<a href="/jobs/{{ f.job_id }}/files/{{ f.raw_file }}" target="_blank">{{ f.raw_file }}</a>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    {% endfor %}
+    </tbody>
+  </table>
+  {% elif total %}<p class="muted pad">No findings match these filters.{% if info_hidden %} <a href="{{ show_info }}">Show info ({{ chips[-1].count }})</a>{% endif %}</p>
+  {% else %}<p class="muted pad">Findings from parsed tool output appear here. Every finding links to the raw output it came from.</p>{% endif %}
+</section>
+</div>
+{% endblock %}
+{% block scripts %}<script>RunBook.initTab({{ engagement.id }}); RunBook.initFindings({{ engagement.id }});</script>{% endblock %}
