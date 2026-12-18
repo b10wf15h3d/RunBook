@@ -106,6 +106,9 @@ class Module:
     description: str = ""
     binary: str = ""
     target_type: str = "url"         # "url" for web modules, "host" for host/network modules
+    # Which group of panels the module belongs to: "discovery", "web" or "infra". The engagement's
+    # type decides which groups are offered (see GROUPS_FOR_TYPE in app/core.py).
+    group: str = "web"
     supports_proxy: bool = False
     ok_exit_codes: tuple[int, ...] = (0,)
     order: int = 100

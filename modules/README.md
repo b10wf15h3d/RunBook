@@ -8,6 +8,7 @@ A module file defines a subclass of `Module` (from `base.py`) and ends with `mod
 |---|---|
 | `id`, `name`, `description` | Identify the module and label its panel |
 | `binary` | The command it runs; the panel warns if it isn't installed |
+| `group` | The heading its panel appears under: `"discovery"`, `"web"` (the default) or `"infra"`. The engagement type decides which groups are offered |
 | `target_type` | `"url"` for web tools, `"host"` for host or network tools such as Nmap |
 | `supports_proxy` | Whether it can send traffic through the engagement's proxy |
 | `ok_exit_codes` | Exit codes that count as success |

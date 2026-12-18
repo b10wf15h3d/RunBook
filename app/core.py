@@ -18,6 +18,27 @@ from app.scope import ScopeError, check_target, in_scope, normalise
 from modules.base import Context, Module
 
 
+# Engagement types, and the groups of module panels each one offers, in the order they're shown.
+ENGAGEMENT_TYPES = {"web": "Web application", "infra": "External infrastructure"}
+GROUP_LABELS = {"discovery": "Discovery", "web": "Web", "infra": "Infrastructure"}
+GROUPS_FOR_TYPE = {"web": ("discovery", "web"), "infra": ("discovery", "infra", "web")}
+
+
+def engagement_type(engagement: Engagement) -> str:
+    return engagement.kind if engagement.kind in ENGAGEMENT_TYPES else "web"
+
+
+def module_allowed(engagement: Engagement, module: Module) -> bool:
+    """Does the module belong to one of the groups this engagement's type offers?"""
+    return module.group in GROUPS_FOR_TYPE[engagement_type(engagement)]
+
+
+def check_module_allowed(engagement: Engagement, module: Module) -> None:
+    if not module_allowed(engagement, module):
+        raise ValueError(f"{module.name} isn't offered on {ENGAGEMENT_TYPES[engagement_type(engagement)]} "
+                         f"engagements. Change the engagement's type to use it.")
+
+
 def slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "engagement"
 
@@ -40,8 +61,14 @@ def scope_entries(session: Session, engagement_id: int) -> list[ScopeEntry]:
 
 
 def target_choices(session: Session, engagement: Engagement, module: Module) -> list[tuple[str, bool]]:
-    """Targets offered in a module's dropdown, as (target, production). All are within scope."""
+    """Targets offered in a module's dropdown, as (target, production). All are within scope.
+
+    Web modules on a Web application engagement are offered the URLs in scope, http:// and https://
+    on each in-scope hostname and IP, and the in-scope web services discovered by Nmap or httpx.
+    On an External infrastructure engagement they're offered only the discovered in-scope web
+    services: nothing is guessed from the scope entries."""
     entries = scope_entries(session, engagement.id)
+    from_scope = module.target_type == "host" or engagement_type(engagement) == "web"
     seen: dict[str, bool] = {}
 
     def add(value: str) -> None:
@@ -53,7 +80,7 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
         if matched and module.accepts_target(str(target)) and str(target) not in seen:
             seen[str(target)] = production
 
-    for entry in entries:
+    for entry in entries if from_scope else []:
         target = normalise(entry.value)
         if module.target_type == "host":
             if target.kind in ("host", "ip", "network"):
@@ -92,9 +119,10 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
     """Validate a module request and build its command. Used for both the preview and the real run.
     for_display lets the panel and preview show an option that has no choices yet (such as no
     wordlists installed) instead of failing; the job itself is still refused in that case."""
+    check_module_allowed(engagement, module)
     choices = dict(target_choices(session, engagement, module))
     if not choices:
-        raise ValueError("No in-scope targets suit this module. Add some to the engagement's scope.")
+        raise ValueError(no_targets_message(engagement, module))
     if not target:
         target = next(iter(choices))
     try:
@@ -124,6 +152,37 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
         warnings.append("This tool can't use the engagement's proxy, so its traffic won't appear in Burp")
     return Prepared(target, options, command, production, warnings, result.allowed, result.reason, blocked,
                     installed)
+
+
+def has_web_services(session: Session, engagement_id: int) -> tuple[bool, bool]:
+    """(any web service discovered, any of them in scope)"""
+    found = list(session.exec(select(Service.in_scope).where(Service.engagement_id == engagement_id,
+                                                              Service.url != "")))
+    return bool(found), any(found)
+
+
+def no_targets_message(engagement: Engagement, module: Module) -> str:
+    """Shown in a panel that has no targets to offer."""
+    if module.target_type == "host":
+        return "No suitable targets in scope. Add a hostname or IP to scope."
+    if engagement_type(engagement) == "infra":
+        if module.id == "testssl":
+            return "No HTTPS web services discovered yet. Run Nmap, then httpx."
+        return "No in-scope web services discovered yet. Run Nmap first."
+    if module.id == "testssl":
+        return "No suitable targets in scope. Add an https:// URL, hostname or IP to scope."
+    return "No suitable targets in scope. Add a URL, hostname or IP to scope."
+
+
+def start_check(session: Session, engagement: Engagement, module: Module, target: str) -> str:
+    """Checks repeated when a queued job is due to start, beyond scope and dates: the engagement's
+    type may have changed, or the target may no longer be offered. Returns a reason, or ""."""
+    if not module_allowed(engagement, module):
+        return (f"{module.name} isn't offered on {ENGAGEMENT_TYPES[engagement_type(engagement)]} "
+                "engagements (the engagement's type was changed)")
+    if target not in dict(target_choices(session, engagement, module)):
+        return f"{target} is no longer one of {module.name}'s targets on this engagement"
+    return ""
 
 
 def web_services_on(session: Session, engagement_id: int, target: str) -> list[str]:

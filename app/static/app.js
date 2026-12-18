@@ -295,6 +295,17 @@
           current.querySelectorAll("details summary").forEach((s) => { if (openDetails.has(s.textContent)) s.parentElement.open = true; });
           bindTriage(current);
         }
+        // A group whose panels changed (for example the Web group on an infrastructure engagement,
+        // which appears once Nmap finds web services) is replaced and its panels bound again.
+        const signature = (group) => [...group.querySelectorAll(".panel")].map((p) => p.dataset.module).join(",") +
+          "|" + ((group.querySelector(".group-empty") || {}).textContent || "");
+        doc.querySelectorAll(".panel-group").forEach((freshGroup) => {
+          const group = document.querySelector('.panel-group[data-group="' + freshGroup.dataset.group + '"]');
+          if (group && signature(group) !== signature(freshGroup)) {
+            group.innerHTML = freshGroup.innerHTML;
+            group.querySelectorAll(".panel").forEach((p) => bindPanel(p, onQueued));
+          }
+        });
         // Newly discovered services can add targets to the panels, so refresh the target lists too.
         doc.querySelectorAll(".panel").forEach((freshPanel) => {
           const panel = document.querySelector('.panel[data-module="' + freshPanel.dataset.module + '"]');
@@ -351,7 +362,8 @@
       } catch (e) { /* RunBook may be restarting */ }
     }
 
-    document.querySelectorAll(".panel").forEach((p) => bindPanel(p, () => { setTimeout(poll, 300); }));
+    function onQueued() { setTimeout(poll, 300); }
+    document.querySelectorAll(".panel").forEach((p) => bindPanel(p, onQueued));
     bindTriage(document);
 
     const form = document.getElementById("check-form");

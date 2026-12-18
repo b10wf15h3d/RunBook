@@ -21,6 +21,7 @@
   </select>
   {% set status = engagement_status(engagement) %}
   <span class="pill pill-{{ status[1] }}">{{ status[0] }}</span>
+  <span class="pill pill-neutral" title="Engagement type">{{ ENGAGEMENT_TYPES[engagement_type(engagement)] }}</span>
   {% if engagement.proxy %}<span class="pill pill-accent" title="Supporting tools send traffic through this proxy">Proxy {{ engagement.proxy }}</span>{% endif %}
   {% endif %}
   <span class="spacer"></span>

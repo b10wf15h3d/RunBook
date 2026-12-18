@@ -21,6 +21,7 @@ class NmapModule(Module):
     description = "Port and service discovery. Web services found feed the other modules."
     binary = "nmap"
     target_type = "host"
+    group = "discovery"
     supports_proxy = False
     order = 10
     apt_package = "nmap"

@@ -27,6 +27,7 @@ class HttpxModule(Module):
     binary = "httpx-toolkit"
     apt_package = "httpx-toolkit"
     target_type = "host"
+    group = "discovery"
     supports_proxy = True
     order = 12
     expected_flags = ("-u", "-p", "-sc", "-title", "-server", "-cl", "-location", "-ip", "-probe", "-td",

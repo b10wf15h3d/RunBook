@@ -37,6 +37,8 @@ def test_missing_columns_are_added_with_defaults(old_database):
     with engine.connect() as conn:
         row = conn.execute(text("SELECT name, proxy, results_dir FROM engagement")).one()
     assert tuple(row) == ("Old", "", "")
+    with engine.connect() as conn:   # engagements from before engagement types are Web application
+        assert conn.execute(text("SELECT kind FROM engagement")).scalar() == "web"
     # Running again changes nothing
     assert db.run_migrations() == []
 

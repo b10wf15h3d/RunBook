@@ -71,6 +71,14 @@ input { min-width: 0; }
 .button.danger { color: var(--danger); border-color: var(--danger); }
 button:disabled { opacity: .55; cursor: wait; }
 
+.panel-group { display: flex; flex-direction: column; gap: 8px; }
+.group-heading { font-size: 15px; font-weight: 600; margin: 6px 0 0; }
+.group-empty { font-size: 13px; }
+.type-choice { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; margin: 0;
+               display: flex; flex-direction: column; gap: 8px; }
+.type-choice legend { font-size: 13px; color: var(--text-2); padding: 0 4px; }
+.form-card label.type-option { flex-direction: row; align-items: flex-start; gap: 8px; color: var(--text); }
+.type-option input[type="radio"] { width: 16px; height: 16px; margin: 3px 0 0; flex: none; accent-color: var(--accent); }
 .panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; }
 .panel { display: flex; flex-direction: column; gap: 6px; }
 .panel-title { font-size: 14px; font-weight: 600; }

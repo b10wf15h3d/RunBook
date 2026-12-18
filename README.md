@@ -8,6 +8,7 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
 
 ## What it does
 
+- **Engagement types.** Each engagement is either a **Web application** test or an **External infrastructure** test (see below). The type decides which groups of tools are offered.
 - **Engagements and scope.** Each engagement has dates and a list of in-scope URLs, hostnames, IP addresses or CIDR networks, each labelled production or non-production. Before every job, the server checks that the target is in scope and the engagement is within its dates. If either check fails, the job is refused with a reason.
 - **One panel per tool.** Each panel has dropdowns for its options and shows the exact command that will run. The preview and the real command come from the same function, so they always match. Only values from the dropdowns are accepted, and commands never pass through a shell.
 - **Missing tools are flagged.** If a module's tool isn't installed, its panel says so in red, with a link to install it from Tool check, and Run is disabled until it's installed. The options and command preview still show, so you can see what would run.
@@ -103,6 +104,21 @@ sudo rm /etc/sudoers.d/runbook-installs
 4. Run **wafw00f** against a web target before the heavier tools. If it finds a WAF, the other web modules show a warning for that target.
 5. Run **Katana**, **WhatWeb**, **shcheck**, **testssl.sh**, **Nikto**, **Nuclei**, **Feroxbuster** and **ffuf** against the web targets. Check each command preview first.
 6. Triage the findings, and use the evidence links to check them against the raw output.
+
+### Engagement types
+
+Choose the type when you create the engagement. Tools are grouped under headings on the engagement page:
+
+| Type | Groups shown | Web tools are offered |
+|---|---|---|
+| Web application | Discovery, Web | URLs in scope, `http://` and `https://` on each in-scope hostname and IP, and in-scope web services Nmap or httpx find |
+| External infrastructure | Discovery, Infrastructure, Web | **Only** the in-scope web services Nmap or httpx find. Nothing is guessed from the scope, not even a URL entry |
+
+- **Discovery:** Nmap, httpx. **Web:** Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf. **Infrastructure:** tools for non-web services.
+- On an External infrastructure engagement, until Nmap finds an in-scope web service the Web group shows *Run Nmap first. Web tools appear here once web services are found.* The panels appear by themselves when the Nmap job finishes.
+- The server refuses a tool that isn't in the engagement's type, when the job is queued and again when it's due to start.
+- You can change the type later under **Edit engagement**. Jobs, findings and discovered services are kept; only the tools offered change. A queued job that no longer fits the new type (or whose target is no longer offered) is refused when it's due to start. The change is recorded in the activity log.
+- Engagements created before types existed are Web application engagements.
 
 ### How scope matching works
 

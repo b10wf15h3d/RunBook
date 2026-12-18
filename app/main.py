@@ -17,8 +17,9 @@ from sqlmodel import Session, col, select
 from app.config import settings
 from urllib.parse import quote
 
-from app.core import (command_text, create_job, delete_engagement, engagement_folder, prepare, scope_entries,
-                      service_notes, target_choices)
+from app.core import (ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, command_text, create_job,
+                      delete_engagement, engagement_folder, engagement_type, has_web_services, no_targets_message,
+                      prepare, scope_entries, service_notes, target_choices)
 from app.db import get_session, init_db, log_activity, session_scope
 from app.jobs import ACTIVE, runner
 from app.models import Activity, Engagement, Finding, Job, ScopeEntry, Service
@@ -44,7 +45,8 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="RunBook", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=APP_DIR / "templates")
-templates.env.globals.update(TRIAGE=TRIAGE, engagement_status=engagement_status)
+templates.env.globals.update(TRIAGE=TRIAGE, engagement_status=engagement_status, ENGAGEMENT_TYPES=ENGAGEMENT_TYPES,
+                             engagement_type=engagement_type)
 
 
 def page(request: Request, name: str, **context):
@@ -89,9 +91,10 @@ def _form_values(engagement: Engagement | None, entries: list[ScopeEntry]) -> di
     if engagement is None:
         today = date.today().isoformat()
         return {"name": "", "client": "", "start_date": today, "end_date": today, "notes": "",
-                "proxy": "", "results_dir": "", "prod": "", "nonprod": ""}
+                "proxy": "", "results_dir": "", "prod": "", "nonprod": "", "kind": "web"}
     return {
         "name": engagement.name, "client": engagement.client, "notes": engagement.notes,
+        "kind": engagement_type(engagement),
         "start_date": engagement.start_date.isoformat(), "end_date": engagement.end_date.isoformat(),
         "proxy": engagement.proxy, "results_dir": engagement.results_dir,
         "prod": "\n".join(e.value for e in entries if e.production),
@@ -144,13 +147,15 @@ def save_engagement(request: Request, engagement_id: int | None = None,
                     name: str = Form(""), client: str = Form(""), start_date: str = Form(""),
                     end_date: str = Form(""), notes: str = Form(""), proxy: str = Form(""),
                     results_dir: str = Form(""), prod: str = Form(""), nonprod: str = Form(""),
-                    session: Session = Depends(get_session)):
+                    kind: str = Form(""), session: Session = Depends(get_session)):
     engagement = get_engagement(session, engagement_id) if engagement_id else None
     values = {"name": name, "client": client, "start_date": start_date, "end_date": end_date, "notes": notes,
-              "proxy": proxy, "results_dir": results_dir, "prod": prod, "nonprod": nonprod}
+              "proxy": proxy, "results_dir": results_dir, "prod": prod, "nonprod": nonprod, "kind": kind}
     errors: list[str] = []
     if not name.strip():
         errors.append("Name is required")
+    if kind not in ENGAGEMENT_TYPES:
+        errors.append("Choose the engagement type: Web application or External infrastructure")
     try:
         start, end = date.fromisoformat(start_date), date.fromisoformat(end_date)
         if end < start:
@@ -169,7 +174,9 @@ def save_engagement(request: Request, engagement_id: int | None = None,
         return page(request, "engagement_form.html", engagement=engagement, values=values, errors=errors)
 
     created = engagement is None
+    old_kind = None if created else engagement_type(engagement)
     engagement = engagement or Engagement(name=name, start_date=start, end_date=end)
+    engagement.kind = kind
     engagement.name, engagement.client, engagement.notes = name.strip(), client.strip(), notes.strip()
     engagement.start_date, engagement.end_date = start, end
     engagement.proxy, engagement.results_dir = proxy, results_dir.strip()
@@ -193,8 +200,12 @@ def save_engagement(request: Request, engagement_id: int | None = None,
         removed = sorted(f"{v}{' (prod)' if p else ''}" for v, p in old - new)
         log_activity(session, engagement.id, "scope changed",
                      f"Added: {', '.join(added) or 'none'}. Removed: {', '.join(removed) or 'none'}.")
+    if old_kind and old_kind != kind:
+        log_activity(session, engagement.id, "engagement type changed",
+                     f"{ENGAGEMENT_TYPES[old_kind]} to {ENGAGEMENT_TYPES[kind]}. Jobs, findings and discovered "
+                     "services are kept; only the module panels offered change.")
     log_activity(session, engagement.id, "engagement created" if created else "engagement updated",
-                 f"{engagement.name} ({engagement.start_date} to {engagement.end_date})")
+                 f"{engagement.name} ({ENGAGEMENT_TYPES[kind]}, {engagement.start_date} to {engagement.end_date})")
     return RedirectResponse(f"/engagements/{engagement.id}", status_code=303)
 
 
@@ -202,26 +213,23 @@ def save_engagement(request: Request, engagement_id: int | None = None,
 def engagement_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
     engagement = get_engagement(session, engagement_id)
     entries = scope_entries(session, engagement_id)
-    panels = []
-    for module in all_modules():
-        targets = target_choices(session, engagement, module)
-        panel = {"module": module, "targets": targets, "error": "", "prepared": None, "options": []}
-        try:
-            if targets:
-                prepared = prepare(session, engagement, module, targets[0][0], {}, use_defaults=True,
-                                   for_display=True)
-                panel["prepared"] = prepared
-                panel["command"] = command_text(prepared.command)
-                panel["options"] = module.options()
-            else:
-                panel["error"] = ("No suitable targets in scope. Add a hostname or IP to scope."
-                                  if module.target_type == "host" else
-                                  "No suitable targets in scope. Add an https:// URL, hostname or IP to scope."
-                                  if module.id == "testssl" else
-                                  "No suitable targets in scope. Add a URL, hostname or IP to scope.")
-        except ValueError as exc:
-            panel["error"] = str(exc)
-        panels.append(panel)
+    kind = engagement_type(engagement)
+    web_found, web_in_scope = has_web_services(session, engagement_id)
+    groups = []
+    for group_id in GROUPS_FOR_TYPE[kind]:
+        group = {"id": group_id, "label": GROUP_LABELS[group_id], "panels": [], "placeholder": ""}
+        groups.append(group)
+        modules = [m for m in all_modules() if m.group == group_id]
+        if not modules:
+            group["placeholder"] = "No modules in this group yet."
+            continue
+        if group_id == "web" and kind == "infra" and not web_in_scope:
+            # Web tools on an infrastructure test only get services Nmap or httpx actually found.
+            group["placeholder"] = ("Nmap found web services, but none of them are in scope." if web_found else
+                                    "Run Nmap first. Web tools appear here once web services are found.")
+            continue
+        for module in modules:
+            group["panels"].append(_panel(session, engagement, module))
 
     jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement_id)
                              .order_by(col(Job.id).desc()).limit(25)))
@@ -232,11 +240,27 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
     modules_by_id = {m.id: m for m in all_modules()}
     job_count = len(list(session.exec(select(Job.id).where(Job.engagement_id == engagement_id))))
     return page(request, "engagement.html", engagement=engagement, engagements=all_engagements(session),
-                entries=entries, panels=panels, jobs=jobs, findings=findings, services=services,
+                entries=entries, groups=groups, jobs=jobs, findings=findings, services=services,
                 modules=modules_by_id, load_errors=load_errors, today=date.today(),
                 target_notes=service_notes(session, engagement_id),
                 job_count=job_count, evidence_root=engagement_folder(engagement),
                 delete_error=request.query_params.get("delete_error", ""))
+
+
+def _panel(session: Session, engagement: Engagement, module) -> dict:
+    targets = target_choices(session, engagement, module)
+    panel = {"module": module, "targets": targets, "error": "", "prepared": None, "options": []}
+    try:
+        if targets:
+            prepared = prepare(session, engagement, module, targets[0][0], {}, use_defaults=True, for_display=True)
+            panel["prepared"] = prepared
+            panel["command"] = command_text(prepared.command)
+            panel["options"] = module.options()
+        else:
+            panel["error"] = no_targets_message(engagement, module)
+    except ValueError as exc:
+        panel["error"] = str(exc)
+    return panel
 
 
 @app.post("/engagements/{engagement_id}/delete")

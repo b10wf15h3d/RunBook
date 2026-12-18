@@ -22,8 +22,14 @@
   <span id="check-result" class="small"></span>
 </section>
 
-<section class="panels">
-  {% for p in panels %}
+{% for g in groups %}
+<section class="panel-group" data-group="{{ g.id }}">
+  <h2 class="group-heading">{{ g.label }}</h2>
+  {% if g.placeholder %}
+  <div class="card group-empty muted">{{ g.placeholder }}</div>
+  {% else %}
+  <div class="panels">
+  {% for p in g.panels %}
   {% set m = p.module %}
   <div class="card panel" data-module="{{ m.id }}" data-engagement="{{ engagement.id }}">
     <div class="panel-title">{{ m.name }}</div>
@@ -67,7 +73,10 @@
     {% endif %}
   </div>
   {% endfor %}
+  </div>
+  {% endif %}
 </section>
+{% endfor %}
 
 <section class="card" id="live">
   <div class="row">

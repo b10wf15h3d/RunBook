@@ -23,7 +23,7 @@ def make_engagement(client, prod="portal.example.test\nhttps://portal.example.te
     data = {"name": extra.get("name", "ACME test"), "client": "ACME",
             "start_date": extra.get("start", (TODAY - timedelta(days=1)).isoformat()),
             "end_date": extra.get("end", (TODAY + timedelta(days=3)).isoformat()),
-            "prod": prod, "nonprod": nonprod, "proxy": extra.get("proxy", "")}
+            "prod": prod, "nonprod": nonprod, "proxy": extra.get("proxy", ""), "kind": extra.get("kind", "web")}
     res = client.post("/engagements", data=data, follow_redirects=False)
     assert res.status_code == 303, res.text
     return int(res.headers["location"].rsplit("/", 1)[1])
@@ -436,7 +436,7 @@ def test_queued_job_rechecks_scope_when_it_starts(client):
         today = TODAY
         client.post(f"/engagements/{eid}", data={
             "name": "Rescope", "client": "ACME", "start_date": (today - timedelta(days=1)).isoformat(),
-            "end_date": (today + timedelta(days=3)).isoformat(), "prod": "other.example.test", "nonprod": ""})
+            "end_date": (today + timedelta(days=3)).isoformat(), "prod": "other.example.test", "nonprod": "", "kind": "web"})
         wait_for(client, first["job_id"])
         assert wait_for(client, queued["job_id"]) == "failed"
         page = client.get(f"/jobs/{queued['job_id']}").text
@@ -453,7 +453,7 @@ def test_renaming_engagement_keeps_evidence_folder(client):
     client.post(f"/engagements/{eid}", data={
         "name": "After rename", "client": "ACME", "start_date": (today - timedelta(days=1)).isoformat(),
         "end_date": (today + timedelta(days=3)).isoformat(), "prod": "portal.example.test\nhttps://portal.example.test",
-        "nonprod": ""})
+        "nonprod": "", "kind": "web"})
     b = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "https://portal.example.test"}).json()
     wait_for(client, b["job_id"])
     root_a = _job_folder(client, a["job_id"]).parent.parent

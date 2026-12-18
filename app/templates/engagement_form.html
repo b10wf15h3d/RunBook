@@ -16,6 +16,14 @@
       <label>Start date<input type="date" name="start_date" value="{{ values.start_date }}" required></label>
       <label>End date<input type="date" name="end_date" value="{{ values.end_date }}" required></label>
     </div>
+    <fieldset class="type-choice">
+      <legend>Engagement type</legend>
+      <label class="type-option"><input type="radio" name="kind" value="web" {% if values.kind == 'web' %}checked{% endif %} required>
+        <span><strong>Web application</strong><br><small>Discovery and Web tools. Web tools are offered the URLs in scope, the http:// and https:// versions of in-scope hostnames and IPs, and web services Nmap finds.</small></span></label>
+      <label class="type-option"><input type="radio" name="kind" value="infra" {% if values.kind == 'infra' %}checked{% endif %} required>
+        <span><strong>External infrastructure</strong><br><small>Discovery, Infrastructure and Web tools. Web tools are offered only the in-scope web services Nmap or httpx find, so run Nmap first.</small></span></label>
+      {% if engagement %}<small>Changing the type later only changes which tools are offered. Jobs, findings and discovered services are kept.</small>{% endif %}
+    </fieldset>
     <div class="grid-2">
       <label>Production targets
         <textarea name="prod" id="scope-prod" rows="6" placeholder="https://portal.acme-client.com&#10;api.acme-client.com&#10;203.0.113.10">{{ values.prod }}</textarea>

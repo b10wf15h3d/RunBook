@@ -18,6 +18,9 @@ class Engagement(SQLModel, table=True):
     notes: str = ""
     proxy: str = ""          # upstream proxy for supporting tools, e.g. http://127.0.0.1:8080
     results_dir: str = ""    # optional override of the results folder for this engagement
+    # "web" (Web application) or "infra" (External infrastructure). Decides which module groups are
+    # offered. Existing databases get "web" for old engagements (see add_missing_columns in app/db.py).
+    kind: str = "web"
     created_at: NaiveDatetime = Field(default_factory=datetime.now)
 
 
