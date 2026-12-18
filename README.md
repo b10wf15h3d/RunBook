@@ -29,15 +29,27 @@ cd RunBook
 bash setup.sh
 ```
 
-`setup.sh` creates a Python virtual environment, installs the dependencies, creates `config.toml`, checks for the tools and runs the tests. If any tools are missing, it prints the `apt` command to install them, for example:
+Run it as your normal user, not root. It uses `sudo` where needed and asks for your password once. On a fresh Kali build, `setup.sh`:
 
-```bash
-sudo apt update && sudo apt install -y nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf seclists pipx
-pipx install shcheck   # not packaged for Kali; installs shcheck.py in ~/.local/bin
-nuclei -ut    # download or update Nuclei's templates
-```
+1. installs Python's venv support (`python3-venv`), which a fresh Kali doesn't include
+2. creates the `.venv` virtual environment and installs RunBook's Python packages. A broken `.venv` left by an earlier failed attempt is detected and rebuilt.
+3. creates `config.toml` from `config.example.toml`, if there isn't one
+4. checks for every testing tool and, after one confirmation, installs the missing ones with apt: `nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf seclists pipx`. It then installs shcheck with pipx and downloads Nuclei's templates.
+5. offers to add the optional sudo rule that lets the Tool check page install tools later (see below)
+6. runs the test suite, which uses stand-in tools and doesn't touch the network or any target
 
-Run RunBook as your normal user, not root.
+It's safe to run again at any time: it only installs what's missing. If something can't be installed, for example a package your apt sources don't have, it carries on and lists it as a warning at the end.
+
+Options:
+
+| Option | Effect |
+|---|---|
+| `--yes` | Install missing tools without asking |
+| `--no-tools` | Set up RunBook only, not the testing tools |
+| `--skip-tests` | Don't run the test suite at the end |
+| `--sudo-rule` | Add the Tool check install rule without asking |
+
+RunBook needs Python 3.11 or newer, and it's tested on Python 3.14, the current Kali version.
 
 ## Start it
 

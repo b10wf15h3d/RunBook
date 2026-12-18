@@ -1,67 +1,192 @@
 #!/usr/bin/env bash
-# One-command setup for RunBook on Kali Linux. Safe to run again.
-# Run with: bash setup.sh
-set -euo pipefail
+# RunBook setup for Kali Linux (and other Debian-based systems). Safe to run again at any time.
+#
+#   bash setup.sh                 install everything, asking before installing tools
+#   bash setup.sh --yes           don't ask: install all missing tools
+#   bash setup.sh --no-tools      only set up RunBook itself, not the testing tools
+#   bash setup.sh --skip-tests    don't run the test suite at the end
+#   bash setup.sh --sudo-rule     add the Tool check install rule without asking (see below)
+#
+# What it does, on a fresh Kali build:
+#   1. Installs what RunBook needs from apt: Python 3 with venv support.
+#   2. Creates (or repairs) the .venv virtual environment and installs RunBook's Python packages.
+#   3. Creates config.toml from config.example.toml if there isn't one.
+#   4. Installs any missing testing tools from apt, shcheck with pipx, and Nuclei's templates.
+#   5. Optionally adds a sudo rule so the Tool check page can install tools later.
+#   6. Runs the test suite.
+set -uo pipefail
 cd "$(dirname "$0")"
-chmod +x run.sh tests/fakebin/* 2>/dev/null || true
 
-if [[ $EUID -eq 0 ]]; then
-  echo "Run this as your normal user, not root. RunBook and the tools it starts should not run as root."
-  exit 1
+ASSUME_YES=0; INSTALL_TOOLS=1; RUN_TESTS=1; SUDO_RULE=ask
+for arg in "$@"; do
+  case $arg in
+    -y|--yes) ASSUME_YES=1 ;;
+    --no-tools) INSTALL_TOOLS=0 ;;
+    --skip-tests) RUN_TESTS=0 ;;
+    --sudo-rule) SUDO_RULE=yes ;;
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unknown option: $arg (see bash setup.sh --help)"; exit 2 ;;
+  esac
+done
+
+# --- output helpers ----------------------------------------------------------------
+if [[ -t 1 ]]; then BOLD=$'\e[1m'; GREEN=$'\e[32m'; YELLOW=$'\e[33m'; RED=$'\e[31m'; RESET=$'\e[0m'
+else BOLD=""; GREEN=""; YELLOW=""; RED=""; RESET=""; fi
+step()  { echo; echo "${BOLD}== $* ==${RESET}"; }
+ok()    { echo "  ${GREEN}ok${RESET}       $*"; }
+warn()  { echo "  ${YELLOW}warning${RESET}  $*"; WARNINGS+=("$*"); }
+fail()  { echo; echo "${RED}Setup stopped:${RESET} $*"; exit 1; }
+WARNINGS=()
+TOOLS_MISSING=0
+
+confirm() {   # confirm "question" -> 0 for yes. Default yes; --yes answers yes; no terminal answers yes.
+  (( ASSUME_YES )) && return 0
+  [[ -t 0 ]] || return 0
+  local answer; read -r -p "$1 [Y/n] " answer
+  [[ -z $answer || $answer =~ ^[Yy] ]]
+}
+
+APT_UPDATED=0
+apt_install() {   # apt_install pkg... : installs with sudo, updating the package lists once
+  (( APT_UPDATED )) || { sudo apt-get -o DPkg::Lock::Timeout=300 update || return 1; APT_UPDATED=1; }
+  sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y "$@"
+}
+apt_available() { apt-cache show "$1" >/dev/null 2>&1; }
+
+# --- 0. preflight --------------------------------------------------------------------
+step "Checking the system"
+[[ $EUID -ne 0 ]] || fail "Run this as your normal user, not root (sudo is used where needed).
+RunBook and the tools it starts shouldn't run as root."
+command -v apt-get >/dev/null || fail "This script needs apt (Kali, Debian or Ubuntu)."
+command -v sudo >/dev/null || fail "sudo isn't installed. As root, run: apt-get install -y sudo, and add $(id -un) to the sudo group."
+if [[ -r /etc/os-release ]]; then
+  . /etc/os-release
+  [[ ${ID:-} == kali ]] && ok "${PRETTY_NAME:-Kali Linux}" || warn "Not Kali (${PRETTY_NAME:-unknown}). Some tools may not be available from apt."
 fi
+echo "  sudo may ask for your password to install packages."
+sudo -v || fail "sudo didn't work for $(id -un). Check that your user can use sudo."
 
+# --- 1. Python ------------------------------------------------------------------------
+step "Python"
+need=()
+command -v python3 >/dev/null || need+=(python3)
+if command -v python3 >/dev/null; then
+  # A fresh Kali has Python but not its venv support (ensurepip), which is a separate package.
+  python3 -c 'import ensurepip, venv' 2>/dev/null || need+=(python3-venv)
+fi
+if (( ${#need[@]} )); then
+  echo "  installing ${need[*]}"
+  if ! apt_install "${need[@]}"; then
+    # Fall back to the version-specific package name, e.g. python3.14-venv
+    ver=$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null || true)
+    [[ -n $ver ]] && apt_install "python$ver-venv" || fail "Couldn't install Python's venv support. Try: sudo apt install python3-venv"
+  fi
+fi
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' \
-  || { echo "RunBook needs Python 3.11 or newer."; exit 1; }
+  || fail "RunBook needs Python 3.11 or newer; this system has $(python3 --version 2>&1)."
+python3 -c 'import ensurepip, venv' 2>/dev/null || fail "Python's venv support still isn't available. Try: sudo apt install python3-venv"
+ok "$(python3 --version) with venv support"
 
-echo "Creating virtual environment in .venv"
-python3 -m venv .venv
-.venv/bin/pip install --quiet --upgrade pip
-.venv/bin/pip install --quiet -r requirements-dev.txt
+# --- 2. Virtual environment and Python packages ----------------------------------------------
+step "RunBook's Python packages"
+if [[ -d .venv ]] && ! .venv/bin/python -m pip --version >/dev/null 2>&1; then
+  echo "  removing a broken .venv left by an earlier attempt"
+  rm -rf .venv
+fi
+if [[ ! -d .venv ]]; then
+  python3 -m venv .venv || fail "Couldn't create the virtual environment in .venv."
+  ok "created .venv"
+fi
+.venv/bin/python -m pip install --quiet --upgrade pip || warn "Couldn't upgrade pip; continuing with the installed version."
+.venv/bin/python -m pip install --quiet -r requirements-dev.txt \
+  || fail "Couldn't install RunBook's Python packages. Check your internet connection, then run bash setup.sh again."
+ok "installed from requirements-dev.txt"
 
+chmod +x run.sh tests/fakebin/* 2>/dev/null || true
 if [[ ! -f config.toml ]]; then
   cp config.example.toml config.toml
-  echo "Created config.toml"
+  ok "created config.toml"
+else
+  ok "config.toml already exists"
 fi
 
-echo
-echo "Checking tools:"
+# --- 3. Testing tools -------------------------------------------------------------------------
+step "Testing tools"
+# command:package pairs. "dir:" entries are checked as folders.
+TOOLS=(
+  nmap:nmap httpx-toolkit:httpx-toolkit katana:katana whatweb:whatweb wafw00f:wafw00f
+  testssl:testssl.sh nikto:nikto nuclei:nuclei feroxbuster:feroxbuster ffuf:ffuf
+  dir:/usr/share/seclists:seclists pipx:pipx
+)
 missing=()
-for tool in nmap httpx-toolkit whatweb wafw00f nikto feroxbuster ffuf testssl nuclei katana; do
-  if command -v "$tool" >/dev/null 2>&1; then
-    echo "  found    $tool"
+for entry in "${TOOLS[@]}"; do
+  if [[ $entry == dir:* ]]; then
+    rest=${entry#dir:}; path=${rest%%:*}; pkg=${rest##*:}
+    [[ -d $path ]] && ok "$pkg" || missing+=("$pkg")
   else
-    echo "  missing  $tool"
-    [[ $tool == testssl ]] && missing+=("testssl.sh") || missing+=("$tool")
+    cmd=${entry%%:*}; pkg=${entry##*:}
+    command -v "$cmd" >/dev/null && ok "$pkg" || missing+=("$pkg")
   fi
 done
-if [[ ! -d /usr/share/seclists ]]; then
-  echo "  missing  seclists (wordlists for Feroxbuster)"
-  missing+=("seclists")
-fi
-if command -v shcheck.py >/dev/null 2>&1 || [[ -x "$HOME/.local/bin/shcheck.py" ]]; then
-  echo "  found    shcheck.py"
-else
-  echo "  missing  shcheck.py (install with: pipx install shcheck)"
-  command -v pipx >/dev/null 2>&1 || missing+=("pipx")
-fi
+
 if (( ${#missing[@]} )); then
-  echo
-  echo "Install the missing tools with:"
-  echo "  sudo apt update && sudo apt install -y ${missing[*]}"
+  echo "  missing: ${missing[*]}"
+  if (( INSTALL_TOOLS )) && confirm "Install the missing tools with apt now?"; then
+    (( APT_UPDATED )) || { sudo apt-get -o DPkg::Lock::Timeout=300 update && APT_UPDATED=1; }
+    available=(); unavailable=()
+    for pkg in "${missing[@]}"; do apt_available "$pkg" && available+=("$pkg") || unavailable+=("$pkg"); done
+    if (( ${#available[@]} )); then
+      if apt_install "${available[@]}"; then ok "installed ${available[*]}"
+      else warn "apt couldn't install: ${available[*]}"; TOOLS_MISSING=1; fi
+    fi
+    if (( ${#unavailable[@]} )); then
+      warn "not available from your apt sources: ${unavailable[*]}. On Kali, check /etc/apt/sources.list uses kali-rolling."
+      TOOLS_MISSING=1
+    fi
+  else
+    warn "tools not installed: ${missing[*]}. Install later with: sudo apt install -y ${missing[*]}"; TOOLS_MISSING=1
+  fi
 fi
 
-# Optional: let RunBook's Tool check page install missing tools without a password.
-# The rule only allows "apt-get update" and "apt-get install -y <package>" for these packages.
+# shcheck isn't packaged for Kali; it's installed per user with pipx into ~/.local/bin.
+if command -v shcheck.py >/dev/null || [[ -x "$HOME/.local/bin/shcheck.py" ]]; then
+  ok "shcheck"
+elif (( INSTALL_TOOLS )) && command -v pipx >/dev/null; then
+  # RunBook adds ~/.local/bin to its own PATH, so pipx's note about PATH doesn't apply; only show output on failure.
+  if out=$(pipx install shcheck 2>&1); then ok "installed shcheck with pipx"
+  else echo "$out" | tail -5; warn "pipx couldn't install shcheck. Try: pipx install shcheck"; TOOLS_MISSING=1; fi
+else
+  warn "shcheck not installed. Install pipx, then run: pipx install shcheck"; TOOLS_MISSING=1
+fi
+
+# Nuclei needs its templates before its first scan. RunBook runs Nuclei with update checks off.
+if command -v nuclei >/dev/null; then
+  if [[ -d "$HOME/nuclei-templates" || -d "$HOME/.local/nuclei-templates" ]]; then
+    ok "nuclei templates"
+  elif (( INSTALL_TOOLS )); then
+    echo "  downloading nuclei templates"
+    nuclei -update-templates -silent >/dev/null 2>&1 && ok "nuclei templates" \
+      || warn "couldn't download nuclei templates. Run: nuclei -update-templates"
+  fi
+fi
+
+# --- 4. Optional sudo rule for the Tool check page ----------------------------------------------
 RULE=/etc/sudoers.d/runbook-installs
 PACKAGES="nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf seclists pipx"
-if [[ -t 0 && ! -f $RULE ]]; then
-  echo
-  echo "RunBook can install missing tools from its Tool check page. This needs a sudo rule that"
-  echo "lets $(id -un) run only these commands without a password:"
-  echo "  apt-get update"
-  echo "  apt-get install -y <one of: $PACKAGES>"
-  read -r -p "Add the rule? [y/N] " answer
-  if [[ $answer =~ ^[Yy]$ ]]; then
+if [[ ! -f $RULE ]]; then
+  add_rule=0
+  if [[ $SUDO_RULE == yes ]]; then
+    add_rule=1
+  elif [[ -t 0 ]] && (( ! ASSUME_YES )); then
+    step "Installing tools from RunBook (optional)"
+    echo "  RunBook's Tool check page can install missing tools for you. That needs a sudo rule"
+    echo "  letting $(id -un) run only these commands without a password:"
+    echo "    apt-get update"
+    echo "    apt-get install -y <one of: $PACKAGES>"
+    read -r -p "  Add the rule? [y/N] " answer
+    [[ $answer =~ ^[Yy]$ ]] && add_rule=1
+  fi
+  if (( add_rule )); then
     apt=$(command -v apt-get)
     cmds="$apt update"
     for p in $PACKAGES; do cmds+=", $apt install -y $p"; done
@@ -69,17 +194,27 @@ if [[ -t 0 && ! -f $RULE ]]; then
     echo "$(id -un) ALL=(root) NOPASSWD: $cmds" > "$tmp"
     if sudo visudo -cf "$tmp" >/dev/null; then
       sudo install -m 0440 -o root -g root "$tmp" "$RULE"
-      echo "Added $RULE. Remove it any time with: sudo rm $RULE"
+      ok "added $RULE (remove it any time with: sudo rm $RULE)"
     else
-      echo "The sudo rule didn't validate, so it wasn't added. Install tools from a terminal instead."
+      warn "the sudo rule didn't validate, so it wasn't added"
     fi
     rm -f "$tmp"
   fi
 fi
 
-echo
-echo "Running tests"
-.venv/bin/python -m pytest -q
+# --- 5. Tests --------------------------------------------------------------------------------
+if (( RUN_TESTS )); then
+  step "Running RunBook's tests"
+  echo "  (these use stand-in tools, so they don't touch the network or any target)"
+  .venv/bin/python -m pytest -q || fail "Some tests failed. RunBook may still start, but please report the output above."
+fi
 
-echo
-echo "Setup complete. Start RunBook with:  ./run.sh"
+# --- summary --------------------------------------------------------------------------------
+step "Done"
+if (( ${#WARNINGS[@]} )); then
+  echo "  Setup finished with ${#WARNINGS[@]} warning(s):"
+  for w in "${WARNINGS[@]}"; do echo "    - $w"; done
+  (( TOOLS_MISSING )) && echo "  RunBook works without the missing tools; their panels show a warning until they're installed."
+fi
+echo "  Start RunBook with:  ./run.sh"
+echo "  Then, from your laptop:  ssh -L 8000:127.0.0.1:8000 $(id -un)@<this machine>  and open http://localhost:8000"
