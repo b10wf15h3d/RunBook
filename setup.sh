@@ -102,7 +102,12 @@ fi
   || fail "Couldn't install RunBook's Python packages. Check your internet connection, then run bash setup.sh again."
 ok "installed from requirements-dev.txt"
 
-chmod +x run.sh tests/fakebin/* 2>/dev/null || true
+# Git already stores these as executable; this repairs a copy that lost the bit. Files starting with _
+# are helpers, not tools: changing their mode would show as a local edit and block git pull.
+chmod +x run.sh 2>/dev/null || true
+for tool in tests/fakebin/*; do
+  [[ $(basename "$tool") == _* ]] || chmod +x "$tool" 2>/dev/null || true
+done
 if [[ ! -f config.toml ]]; then
   cp config.example.toml config.toml
   ok "created config.toml"
