@@ -173,7 +173,7 @@ def test_run_on_all_services(client):
     commands = [client.get(f"/jobs/{i}/files/command.txt").text.strip() for i in ids]
     assert commands == ["ssh-audit -j -t 15 -p 2222 127.0.0.1", "ssh-audit -j -t 15 -p 2223 127.0.0.1"]
     log = client.get(f"/engagements/{eid}/activity").text
-    assert f"ssh-audit: 2 job(s) queued, one per discovered SSH service (jobs #{ids[0]} to #{ids[1]})" in log
+    assert f"ssh-audit: 2 job(s) queued, one per SSH target (jobs #{ids[0]} to #{ids[1]})" in log
 
 
 def test_run_on_all_keeps_production_gentle(client):
@@ -204,10 +204,10 @@ def test_run_on_all_web_services_on_infra(client):
     eid = infra(client, "Infra web run all", nonprod="portal.example.test")
     discover(client, eid, target="portal.example.test", fixture="nmap.xml")
     page = client.get(f"/engagements/{eid}").text
-    assert "Run on all 3 discovered web services" in panel(page, "whatweb")
+    assert "Run on all 3 web targets" in panel(page, "whatweb")
     # testssl.sh's Web panel has the two HTTPS services; its TLS panel has none (SSH isn't TLS)
     assert offered(page, "testssl:web") == ["https://portal.example.test", "https://portal.example.test:8443"]
-    assert "Run on all 2 discovered web services" in panel(page, "testssl:web")
+    assert "Run on all 2 web targets" in panel(page, "testssl:web")
     assert "No TLS services discovered yet" in panel(page, "testssl:services")
     res = client.post(f"/engagements/{eid}/modules/whatweb/run-all", data={"expected_count": "3"}).json()
     assert len(res["job_ids"]) == 3

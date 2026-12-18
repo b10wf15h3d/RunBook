@@ -107,7 +107,7 @@ sudo rm /etc/sudoers.d/runbook-installs
 5. Run **Katana**, **WhatWeb**, **shcheck**, **testssl.sh**, **Nikto**, **Nuclei**, **Feroxbuster** and **ffuf** against the web targets. Check each command preview first.
 6. Triage the findings, and use the evidence links to check them against the raw output.
 
-On an **External infrastructure** engagement, run Nmap with service detection on (and *All ports* if services may be on unusual ports). The Infrastructure tools are then offered the services Nmap identified, and the Web tools the web services it found. Use **Run on all** to cover every discovered service of a kind.
+On an **External infrastructure** engagement, run Nmap with service detection on (and *All ports* if services may be on unusual ports). The Infrastructure tools are then offered the services Nmap identified, and the Web tools the web services it found, plus any URLs in scope. Use **Run on all** to cover every discovered service of a kind.
 
 ### Engagement types
 
@@ -116,10 +116,10 @@ Choose the type when you create the engagement. Tools are grouped under headings
 | Type | Groups shown | Web tools are offered |
 |---|---|---|
 | Web application | Discovery, Web | URLs in scope, `http://` and `https://` on each in-scope hostname and IP, and in-scope web services Nmap or httpx find |
-| External infrastructure | Discovery, Infrastructure, Web | **Only** the in-scope web services Nmap or httpx find. Nothing is guessed from the scope, not even a URL entry |
+| External infrastructure | Discovery, Infrastructure, Web | URLs in scope, and in-scope web services Nmap or httpx find. Nothing is guessed: no `http://` or `https://` on in-scope hostnames and IPs |
 
 - **Discovery:** Nmap, httpx. **Web:** Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf. **Infrastructure:** ssh-audit, SMTP, Mail DNS records, and on infrastructure engagements a second testssl.sh panel for non-web TLS services.
-- On an External infrastructure engagement, until Nmap finds an in-scope web service the Web group shows *Run Nmap first. Web tools appear here once web services are found.* The panels appear by themselves when the Nmap job finishes.
+- On an External infrastructure engagement with no URLs in scope, the Web group shows *Run Nmap first. Web tools appear here once web services are found.* until Nmap finds an in-scope web service. The panels appear by themselves when the Nmap job finishes. A URL you add to scope (for example a virtual host such as `https://portal.example.com`, which a scan of its IP won't find) is offered to the web tools straight away.
 - The server refuses a tool that isn't in the engagement's type, when the job is queued and again when it's due to start.
 - You can change the type later under **Edit engagement**. Jobs, findings and discovered services are kept; only the tools offered change. A queued job that no longer fits the new type (or whose target is no longer offered) is refused when it's due to start. The change is recorded in the activity log.
 - Engagements created before types existed are Web application engagements.
@@ -132,7 +132,7 @@ Infrastructure tools work on the services Nmap has already found, so the scope i
 - Until Nmap has found a matching service, the panel says to run Nmap first.
 - A `host:port` target is in scope when its host is: a hostname, IP or network entry. A URL entry doesn't cover other services on the same host.
 - On infrastructure engagements, testssl.sh gets a second panel under Infrastructure for non-web TLS services: ones Nmap saw TLS on (such as `imaps`, `smtps`), and plain-text protocols that can upgrade with STARTTLS (SMTP, submission, IMAP, POP3, FTP, LDAP, XMPP, NNTP, PostgreSQL, MySQL), run with `--starttls <protocol>`. Its Web panel keeps the `https://` services. Non-web traffic isn't sent through the engagement's proxy.
-- When a panel has two or more discovered services, **Run on all N discovered … services** queues one job per service, still run one at a time, with the options shown. On production targets, options with a gentler production default always use it. Every target is checked first, and nothing is queued unless all pass. If the list of services changed since the page loaded, nothing is queued and you're asked to reload. This is offered on service tools, and on the web tools on infrastructure engagements. The activity log records it as "run on all".
+- When a panel has two or more discovered services, **Run on all N discovered … services** queues one job per service, still run one at a time, with the options shown. On production targets, options with a gentler production default always use it. Every target is checked first, and nothing is queued unless all pass. If the list of services changed since the page loaded, nothing is queued and you're asked to reload. This is offered on service tools, and on the web tools on infrastructure engagements. On web tools it covers the URLs in scope as well as the discovered web services. The activity log records it as "run on all".
 
 ### How scope matching works
 

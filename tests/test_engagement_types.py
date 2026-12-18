@@ -60,6 +60,7 @@ def fast():
 def test_form_offers_both_types_and_requires_one(client):
     page = client.get("/engagements/new").text
     assert 'name="kind" value="web" checked' in page and 'name="kind" value="infra"' in page
+    assert "never guessed http:// or https:// versions" in page
     assert "Both" not in page
     res = client.post("/engagements", data={"name": "No type", "start_date": "2026-12-01", "end_date": "2026-12-05",
                                             "prod": "", "nonprod": "", "proxy": ""})
@@ -95,8 +96,7 @@ def test_server_refuses_modules_outside_the_type(client, infra_module):
 
 
 def test_infra_engagement_before_nmap(client, infra_module):
-    eid = make_engagement(client, name="Infra fresh", prod="portal.example.test\nhttps://portal.example.test\n192.0.2.20",
-                          kind="infra")
+    eid = make_engagement(client, name="Infra fresh", prod="portal.example.test\n192.0.2.20", kind="infra")
     page = client.get(f"/engagements/{eid}").text
     assert headings(page) == ["Discovery", "Infrastructure", "Web"]
     web = group(page, "web")
@@ -104,10 +104,39 @@ def test_infra_engagement_before_nmap(client, infra_module):
     assert 'class="card panel"' not in web
     assert 'data-module="banner"' in group(page, "infra")
     assert "External infrastructure" in page
-    # Nothing is guessed from the scope: not even an in-scope URL entry is offered to web tools
+    # Nothing is guessed from in-scope hostnames or IPs
     for target in ("https://portal.example.test", "http://192.0.2.20", "https://192.0.2.20"):
         res = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": target})
-        assert res.status_code == 400 and res.json()["error"] == "No in-scope web services discovered yet. Run Nmap first."
+        assert res.status_code == 400
+        assert res.json()["error"] == "No URLs in scope and no in-scope web services discovered yet. Run Nmap first."
+
+
+def test_infra_offers_url_scope_entries_but_guesses_nothing(client):
+    """A URL written into the scope is a web target on an infrastructure engagement too (it isn't a
+    guess). http:// and https:// versions of in-scope hostnames and IPs are still never offered."""
+    prod = "portal.example.test\n192.0.2.20\nhttps://shop.example.test/app"
+    eid = make_engagement(client, name="Infra URL entry", prod=prod, kind="infra")
+    page = client.get(f"/engagements/{eid}").text
+    web = group(page, "web")
+    assert "Run Nmap first" not in web
+    whatweb = web.split('data-module="whatweb"', 1)[1].split('class="card panel"', 1)[0]
+    offered = re.findall(r'<option value="([^"]+)">', whatweb.split('class="target"', 1)[1].split("</select>", 1)[0])
+    assert offered == ["https://shop.example.test/app"]
+    for target in ("https://portal.example.test", "http://192.0.2.20"):
+        res = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": target})
+        assert res.status_code == 400 and "isn't one of this module's in-scope targets" in res.json()["error"]
+    res = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "https://shop.example.test/app"})
+    assert res.status_code == 200
+    assert wait_for(client, res.json()["job_id"]) == "finished"
+    # After Nmap, the discovered services are added alongside the URL entry
+    res = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
+    assert wait_for(client, res["job_id"]) == "finished"
+    web = group(client.get(f"/engagements/{eid}").text, "web")
+    whatweb = web.split('data-module="whatweb"', 1)[1].split('class="card panel"', 1)[0]
+    offered = re.findall(r'<option value="([^"]+)">', whatweb.split('class="target"', 1)[1].split("</select>", 1)[0])
+    assert offered == ["https://shop.example.test/app", "http://portal.example.test", "https://portal.example.test",
+                       "https://portal.example.test:8443"]
+    assert "192.0.2.20" not in web
 
 
 def test_infra_web_targets_are_only_discovered_services(client):
@@ -191,14 +220,14 @@ def test_queued_job_refused_at_start_after_type_change(client, infra_module):
 
 
 def test_queued_web_job_refused_when_its_target_is_no_longer_offered(client):
-    """A web job queued on a scope-derived target can't start after the engagement becomes infrastructure."""
+    """A web job queued on a target guessed from an in-scope IP can't start once the engagement
+    becomes infrastructure, where nothing is guessed."""
     slow()
     try:
-        prod = "portal.example.test\nhttp://portal.example.test:9999"
+        prod = "portal.example.test\n192.0.2.20"
         eid = make_engagement(client, name="Switch type", prod=prod)
         first = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
-        queued = client.post(f"/engagements/{eid}/modules/whatweb/run",
-                             data={"target": "http://portal.example.test:9999"}).json()
+        queued = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "http://192.0.2.20"}).json()
         make_engagement_edit(client, eid, "infra", prod=prod)
         wait_for(client, first["job_id"])
         assert wait_for(client, queued["job_id"]) == "failed"

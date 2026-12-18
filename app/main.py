@@ -18,7 +18,7 @@ from app.config import settings
 from urllib.parse import quote
 
 from app.core import (ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, command_text, create_job,
-                      delete_engagement, engagement_folder, engagement_type, has_web_services, no_targets_message,
+                      delete_engagement, engagement_folder, engagement_type, has_url_entries, has_web_services, no_targets_message,
                       in_subset, panel_subsets, prepare, run_all_label, scope_entries, service_notes, target_choices)
 from app.db import get_session, init_db, log_activity, session_scope
 from app.jobs import ACTIVE, runner
@@ -224,7 +224,7 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
         if not modules:
             group["placeholder"] = "No modules in this group yet."
             continue
-        if group_id == "web" and kind == "infra" and not web_in_scope:
+        if group_id == "web" and kind == "infra" and not web_in_scope and not has_url_entries(session, engagement_id):
             # Web tools on an infrastructure test only get services Nmap or httpx actually found.
             group["placeholder"] = ("Nmap found web services, but none of them are in scope." if web_found else
                                     "Run Nmap first. Web tools appear here once web services are found.")
@@ -253,7 +253,9 @@ def _panel(session: Session, engagement: Engagement, module, subset: str = "") -
     label = run_all_label(engagement, module, subset)
     panel = {"module": module, "targets": targets, "error": "", "prepared": None, "options": [], "subset": subset,
              "key": module.id + (f":{subset}" if subset else ""),
-             "run_all": f"Run on all {len(targets)} discovered {label} services" if label and len(targets) > 1 else ""}
+             "run_all": "" if not label or len(targets) < 2 else
+                        f"Run on all {len(targets)} web targets" if label == "web" else
+                        f"Run on all {len(targets)} discovered {label} services"}
     try:
         if targets:
             prepared = prepare(session, engagement, module, targets[0][0], {}, use_defaults=True, for_display=True)
@@ -411,8 +413,8 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
             return JSONResponse({"error": "Nothing was queued. " + "; ".join(dict.fromkeys(errors))}, status_code=400)
         job_ids = [create_job(session, engagement, module, target, options).id for target, options in plans]
         log_activity(session, engagement_id, "run on all",
-                     f"{module.name}: {len(job_ids)} job(s) queued, one per discovered "
-                     f"{run_all_label(engagement, module, subset)} service (jobs #{job_ids[0]} to #{job_ids[-1]})")
+                     f"{module.name}: {len(job_ids)} job(s) queued, one per "
+                     f"{run_all_label(engagement, module, subset)} target (jobs #{job_ids[0]} to #{job_ids[-1]})")
     for job_id in job_ids:
         runner.enqueue(job_id)
     return {"job_ids": job_ids, "count": len(job_ids)}

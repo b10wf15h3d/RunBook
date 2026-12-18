@@ -86,12 +86,12 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
 
     Web modules on a Web application engagement are offered the URLs in scope, http:// and https://
     on each in-scope hostname and IP, and the in-scope web services discovered by Nmap or httpx.
-    On an External infrastructure engagement they're offered only the discovered in-scope web
-    services: nothing is guessed from the scope entries.
+    On an External infrastructure engagement they're offered the URLs in scope and the discovered
+    in-scope web services, but nothing is guessed: no http:// or https:// on in-scope hosts or IPs.
     Service modules are offered host:port for each in-scope service where Nmap identified one of
     the module's service names. The scope is never rescanned to find them."""
     entries = scope_entries(session, engagement.id)
-    from_scope = module.target_type == "host" or (module.target_type == "url" and engagement_type(engagement) == "web")
+    guess_urls = engagement_type(engagement) == "web"   # http(s):// on in-scope hosts and IPs
     seen: dict[str, bool] = {}
 
     def add(value: str) -> None:
@@ -103,7 +103,7 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
         if matched and module.accepts_target(str(target)) and str(target) not in seen:
             seen[str(target)] = production
 
-    for entry in entries if from_scope else []:
+    for entry in entries if module.target_type in ("host", "url") else []:
         target = normalise(entry.value)
         if module.target_type == "host":
             if target.kind in ("host", "ip", "network"):
@@ -111,7 +111,7 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
         else:
             if target.kind == "url":
                 add(str(target))
-            elif target.kind in ("host", "ip"):
+            elif target.kind in ("host", "ip") and guess_urls:
                 host = f"[{target.host}]" if ":" in target.host else target.host
                 add(f"https://{host}")
                 add(f"http://{host}")
@@ -222,6 +222,11 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
                     installed)
 
 
+def has_url_entries(session: Session, engagement_id: int) -> bool:
+    """Does the scope list any full URLs? On infrastructure engagements these are web targets too."""
+    return any(normalise(e.value).kind == "url" for e in scope_entries(session, engagement_id))
+
+
 def has_web_services(session: Session, engagement_id: int) -> tuple[bool, bool]:
     """(any web service discovered, any of them in scope)"""
     found = list(session.exec(select(Service.in_scope).where(Service.engagement_id == engagement_id,
@@ -254,8 +259,8 @@ def no_targets_message(engagement: Engagement, module: Module, session: Session 
         return "No suitable targets in scope. Add a hostname or IP to scope."
     if engagement_type(engagement) == "infra":
         if module.id == "testssl":
-            return "No HTTPS web services discovered yet. Run Nmap first."
-        return "No in-scope web services discovered yet. Run Nmap first."
+            return "No https:// URLs in scope and no HTTPS web services discovered yet. Run Nmap first."
+        return "No URLs in scope and no in-scope web services discovered yet. Run Nmap first."
     if module.id == "testssl":
         return "No suitable targets in scope. Add an https:// URL, hostname or IP to scope."
     return "No suitable targets in scope. Add a URL, hostname or IP to scope."
