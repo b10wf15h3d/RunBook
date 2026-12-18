@@ -30,6 +30,12 @@ def client():
 
 
 @pytest.fixture
+def with_chromium(monkeypatch):
+    """Chromium is installed, whatever this machine has. The stand-in httpx doesn't use it."""
+    monkeypatch.setattr(httpx_mod, "chrome_path", lambda: "/usr/bin/chromium")
+
+
+@pytest.fixture
 def no_chromium(monkeypatch):
     monkeypatch.setattr(httpx_mod, "chrome_path", lambda: None)
 
@@ -92,7 +98,7 @@ def test_without_screenshots_nothing_changes(tmp_path):
     assert "screenshot" not in r.summary and all("Screenshot" not in f.detail for f in r.findings)
 
 
-def test_screenshot_job_end_to_end(client):
+def test_screenshot_job_end_to_end(client, with_chromium):
     eid = make_engagement(client, name="Screenshots", prod="", nonprod="portal.example.test", kind="infra")
     res = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
     wait_for(client, res["job_id"])

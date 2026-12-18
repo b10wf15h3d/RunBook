@@ -35,6 +35,14 @@ def no_caps(monkeypatch):
 
 
 @pytest.fixture
+def with_caps(monkeypatch):
+    """nmap has its capabilities. Tests run as whoever runs them, with a stand-in nmap that has none,
+    so a test that needs a UDP job to run says so here rather than relying on running as root."""
+    monkeypatch.setattr(nmap_mod, "raw_sockets_available", lambda: True)
+    monkeypatch.setattr("modules.nmap_udp.raw_sockets_available", lambda: True)
+
+
+@pytest.fixture
 def normal_user(monkeypatch):
     monkeypatch.setattr(toolcheck.os, "geteuid", lambda: 1000)
     monkeypatch.setattr(nmap_mod.os, "geteuid", lambda: 1000)
@@ -103,7 +111,7 @@ def test_udp_offered_on_infra_only(client):
     assert discovery.index('data-panel="nmap"') < discovery.index('data-panel="nmap-udp"') < discovery.index('data-panel="httpx"')
 
 
-def test_udp_job_records_udp_services(client):
+def test_udp_job_records_udp_services(client, with_caps):
     eid = make_engagement(client, name="Infra UDP job", nonprod="127.0.0.1", prod="", kind="infra")
     res = client.post(f"/engagements/{eid}/modules/nmap-udp/run", data={"target": "127.0.0.1"}).json()
     assert wait_for(client, res["job_id"]) == "finished"
