@@ -34,10 +34,32 @@ HELP = """stand-in help
 -mc -e -ac -recursion -recursion-depth -rate -x -replay-proxy -c -noninteractive -of
 -j, --json-output -m, --use-method -i -x -k -d --colours --no-follow
 -a, --findall -r, --noredirect -f, --format -V, --version
--sc -title -server -cl -location -ip -probe -td -fr -fhr -proxy, -http-proxy
+-sc -title -server -cl -location -ip -probe -td -fr -fhr -proxy, -http-proxy -ss -system-chrome -esb -ehb -srd
 --script -j, --json -t, --timeout --skip-rate-test # ssh-audit v0.0-fake
 +[no]cmd +[no]all +[no]comments +[no]question +[no]answer +timeout=### +tries=###
 """
+
+
+def tiny_png() -> bytes:
+    """A valid 1x1 PNG, standing in for a screenshot."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\x00\x18\x5f\xa5")) + chunk(b"IEND", b""))
+
+
+def write_screenshots(fixture: Path, store_dir: str) -> None:
+    """Like httpx -ss: <store dir>/screenshot/<host>/<hash>.png for each result that has one."""
+    import json
+    for line in fixture.read_text().splitlines():
+        rel = json.loads(line).get("screenshot_path_rel")
+        if rel:
+            path = Path(store_dir) / "screenshot" / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(tiny_png())
 
 
 def main(tool: str) -> int:
@@ -60,6 +82,8 @@ def main(tool: str) -> int:
         fixture = os.environ.get("FAKE_SMTP_FIXTURE", "smtp_relay.xml")
     elif tool == "nmap" and "-sU" in args:                    # the Nmap UDP module
         fixture = os.environ.get("FAKE_NMAP_UDP_FIXTURE", "nmap_udp.xml")
+    elif tool == "httpx-toolkit" and "-ss" in args:           # screenshots
+        fixture = "httpx_screenshot.jsonl"
     fixture = os.environ.get(f"FAKE_{tool.upper()}_FIXTURE", fixture)
     delay = float(os.environ.get("FAKE_DELAY", "0.05"))
     lines = int(os.environ.get("FAKE_LINES", "5"))
@@ -71,5 +95,7 @@ def main(tool: str) -> int:
         shutil.copy(FIXTURES / fixture, out)
         if tool == "nmap" and "-oN" in args:
             Path(args[args.index("-oN") + 1]).write_text("Nmap stand-in normal output\n")
+        if tool == "httpx-toolkit" and "-ss" in args:
+            write_screenshots(FIXTURES / fixture, args[args.index("-srd") + 1] if "-srd" in args else "output")
     print("done", flush=True)
     return int(os.environ.get("FAKE_EXIT", "0"))

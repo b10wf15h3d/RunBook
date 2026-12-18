@@ -435,6 +435,8 @@ class JobRunner:
                     svc.in_scope = False
             svc.probe_live, svc.probe_status = probe.live, probe.status
             svc.probe_title, svc.probe_server, svc.probe_tech = probe.title, probe.server, probe.tech
+            if probe.screenshot:   # a run without screenshots keeps the link to the last one
+                svc.probe_screenshot = f"/jobs/{job.id}/files/{probe.screenshot}"
             svc.probed_at = datetime.now()
             session.add(svc)
         session.commit()

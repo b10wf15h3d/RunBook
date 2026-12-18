@@ -127,7 +127,7 @@
     <tr>
       <td class="mono">{{ s.host }}</td><td>{{ s.port }}/{{ s.protocol }}</td><td>{{ s.name }}{% if s.method == 'table' %}<span class="muted" title="Named from the port number only; service detection didn't identify it">?</span>{% endif %}{{ ' (TLS)' if s.tls else '' }}</td>
       <td>{{ s.product }} {{ s.version }}</td><td class="mono">{{ s.url }}</td>
-      <td>{% if s.probe_live %}<span class="pill status-finished">{{ s.probe_status }}</span> {{ s.probe_title }}{% if s.probe_tech %}<br><span class="muted small">{{ s.probe_tech }}</span>{% endif %}
+      <td>{% if s.probe_live %}<span class="pill status-finished">{{ s.probe_status }}</span> {{ s.probe_title }}{% if s.probe_tech %}<br><span class="muted small">{{ s.probe_tech }}</span>{% endif %}{% if s.probe_screenshot %}<br><a class="small" href="{{ s.probe_screenshot }}" target="_blank">Screenshot</a>{% endif %}
           {% elif s.probe_live == false %}<span class="pill status-stopped">No response</span>{% endif %}</td>
       <td>{% if s.url %}{{ 'Yes' if s.in_scope else 'No' }}{% endif %}</td>
     </tr>

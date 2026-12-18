@@ -32,6 +32,7 @@ from modules.nmap import CAPABILITIES, clear_raw_cache, nmap_path, raw_sockets_a
 
 CACHE_SECONDS = 600
 SECLISTS = "seclists"
+CHROMIUM = "chromium"
 # Not a package: giving nmap raw socket capabilities, offered on the page like an install.
 NMAP_CAPS = "nmap-capabilities"
 MAX_INSTALL_LINES = 3000
@@ -153,6 +154,12 @@ def environment_checks() -> list[EnvCheck]:
     else:
         checks.append(EnvCheck("Running as", "ok", "a normal user"))
 
+    from modules.httpx import chrome_path
+    chrome = chrome_path()
+    checks.append(EnvCheck("Chromium", "ok" if chrome else "warn",
+                           f"installed: {chrome}" if chrome else "not installed. httpx screenshots and Katana's "
+                           "headless mode need it.", install="" if chrome else CHROMIUM))
+
     if shutil.which("nmap"):
         clear_raw_cache()
         if os.geteuid() == 0:
@@ -182,6 +189,7 @@ def installable_packages() -> dict[str, tuple[str, str]]:
         elif m.pipx_package:
             packages.setdefault(m.pipx_package, ("pipx", m.name))
     packages[SECLISTS] = ("apt", "SecLists wordlists")
+    packages[CHROMIUM] = ("apt", "Chromium (headless browser)")
     if shutil.which("nmap"):
         packages[NMAP_CAPS] = ("setcap", "Nmap raw socket capabilities")
     packages["pipx"] = ("apt", "pipx")

@@ -53,6 +53,7 @@ class Service(SQLModel, table=True):
     probe_title: str = ""
     probe_server: str = ""
     probe_tech: str = ""
+    probe_screenshot: str = ""   # link to the latest screenshot of the page (/jobs/<id>/files/<path>)
     probed_at: NaiveDatetime | None = None
 
 

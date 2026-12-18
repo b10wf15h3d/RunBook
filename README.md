@@ -35,7 +35,7 @@ Run it as your normal user, not root. It uses `sudo` where needed and asks for y
 1. installs Python's venv support (`python3-venv`), which a fresh Kali doesn't include
 2. creates the `.venv` virtual environment and installs RunBook's Python packages. A broken `.venv` left by an earlier failed attempt is detected and rebuilt.
 3. creates `config.toml` from `config.example.toml`, if there isn't one
-4. checks for every testing tool and, after one confirmation, installs the missing ones with apt: `nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils seclists pipx`. It then installs shcheck with pipx and downloads Nuclei's templates.
+4. checks for every testing tool and, after one confirmation, installs the missing ones with apt: `nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx`. It then installs shcheck with pipx and downloads Nuclei's templates.
 5. offers to give nmap raw socket capabilities, so Nmap UDP and SYN scans run without sudo (see [UDP and SYN scans](#udp-and-syn-scans))
 6. offers to add the optional sudo rule that lets the Tool check page install tools later (see below). If you added the rule with an older RunBook, it offers to update it so it covers the newer tools.
 7. runs the test suite, which uses stand-in tools and doesn't touch the network or any target
@@ -81,14 +81,14 @@ Open **Tool check** in the top bar before using RunBook on client work, and agai
 - **Flags RunBook uses:** RunBook runs the tool's help command and looks for every option its module passes. *Not found* usually means the option was renamed or removed in your version, so that module's command may fail until the module is updated.
 - **Install:** for a tool that's missing, an Install button (see below), or the command to run in a terminal.
 
-There's also an **Environment** section: whether the results folder is writable, how many wordlists each wordlist folder has, whether RunBook is running as root, and whether Nmap SYN and UDP scans are available. If they aren't, it has a **Set capabilities** button.
+There's also an **Environment** section: whether the results folder is writable, how many wordlists each wordlist folder has, whether RunBook is running as root, whether Chromium is installed (for httpx screenshots and Katana's headless mode), and whether Nmap SYN and UDP scans are available. If they aren't, it has a **Set capabilities** button.
 
 ### Installing missing tools
 
 RunBook runs as your normal user, so it can't install packages by itself. When you run `setup.sh` in a terminal, it asks whether RunBook may install missing tools. If you answer yes, it adds `/etc/sudoers.d/runbook-installs`, a sudo rule that lets your user run only these commands without a password:
 
 - `apt-get update`
-- `apt-get install -y` followed by one of: `nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils seclists pipx`
+- `apt-get install -y` followed by one of: `nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx`
 - `setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap`, exactly, for the Set capabilities button
 
 A rule added by an older RunBook doesn't include the newer packages or the `setcap` command; run `bash setup.sh --sudo-rule` to update it.
@@ -191,6 +191,11 @@ sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap
   - Results are stored on the discovered services: status, title, server and technologies, or *No response*. They're shown in the Discovered services table and next to each target in the web modules' dropdowns.
   - A service that answers HTTP but that Nmap didn't recognise as web (for example an app on port 3000) becomes a web target, if it's in scope.
   - It runs with `-probe`, so targets that don't respond are recorded as such, not just left out.
+  - **Screenshots** (off by default): *On* adds `-ss -system-chrome -esb -ehb -srd output`. A headless Chromium loads each live page, scripts and images included, so it sends more requests than the probe alone, and through the engagement's proxy if one is set.
+    - `-system-chrome` makes httpx use the installed Chromium. Without it, httpx downloads a Chrome build from the internet when the scan starts. Until Chromium is installed (Tool check has an Install button), *On* is blocked with a note.
+    - Screenshots are saved in the job's evidence folder as `output/screenshot/<host>/<hash>.png`. `-ss` also makes httpx store every response it received, under `output/response/`. `-esb -ehb` keep the screenshots and rendered pages out of `httpx.jsonl`.
+    - The job page shows the screenshots, and *Discovered services* links each service to its latest one. A page httpx couldn't capture says so in its finding and in the job summary.
+  - `-server` and `-td` aren't the same: `-server` reports the `Server` header exactly as sent (for example `nginx/1.24.0`, or a custom value), and `-td` fingerprints technologies from the headers, cookies and page with Wappalyzer's rules (for example `Express, Nginx:1.24.0, jQuery:3.6.0`). They often overlap on the web server, but each finds things the other doesn't.
   - Kali packages it as `httpx-toolkit`, because `httpx` is the command of a Python HTTP client. RunBook uses `httpx-toolkit`.
 - **wafw00f** detects a WAF in front of a web target, and which one. To provoke the WAF it sends a few requests containing attack-like test strings (an XSS snippet, a SQL `UNION SELECT`, a path traversal). They're harmless, but a client's monitoring may notice them. When a WAF is found, the other web modules show a warning for that target suggesting a lower request rate. *No WAF detected* doesn't prove there isn't one. If the site is down, the job says so instead of reporting no WAF.
 - **Katana** crawls the selected target to map endpoints, parameters, forms and JavaScript files.

@@ -93,6 +93,7 @@ class ProbeData:
     server: str = ""
     tech: str = ""
     error: str = ""
+    screenshot: str = ""     # path of the page's screenshot inside the job folder, if one was taken
 
 
 @dataclass

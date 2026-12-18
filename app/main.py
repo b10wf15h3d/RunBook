@@ -447,14 +447,16 @@ def job_page(job_id: int, request: Request, session: Session = Depends(get_sessi
     if not job:
         raise HTTPException(404, "Job not found")
     engagement = get_engagement(session, job.engagement_id)
-    files = []
+    files, screenshots = [], []
     if job.folder and Path(job.folder).is_dir():
-        files = sorted(p.name for p in Path(job.folder).iterdir() if p.is_file())
+        folder = Path(job.folder)
+        files = sorted(p.name for p in folder.iterdir() if p.is_file())
+        screenshots = sorted(p.relative_to(folder).as_posix() for p in folder.glob("*/screenshot/**/*.png"))
     findings = list(session.exec(select(Finding).where(Finding.job_id == job_id)))
     findings.sort(key=lambda f: (SEVERITY_ORDER.get(f.severity, 9), f.id))
     return page(request, "job.html", job=job, engagement=engagement, engagements=all_engagements(session),
                 module=get_module(job.module), command=command_text(json.loads(job.command)),
-                options=json.loads(job.options), files=files, findings=findings)
+                options=json.loads(job.options), files=files, findings=findings, screenshots=screenshots)
 
 
 @app.get("/jobs/{job_id}/stream")
@@ -497,14 +499,15 @@ def stop_all():
     return {"stopped": runner.stop_all()}
 
 
-@app.get("/jobs/{job_id}/files/{name}")
+@app.get("/jobs/{job_id}/files/{name:path}")
 def job_file(job_id: int, name: str, session: Session = Depends(get_session)):
+    """A file from the job's evidence folder, including its subfolders (e.g. httpx's screenshots)."""
     job = session.get(Job, job_id)
     if not job or not job.folder:
         raise HTTPException(404, "Job not found")
     folder = Path(job.folder).resolve()
     path = (folder / name).resolve()
-    if path.parent != folder or not path.is_file():
+    if folder not in path.parents or not path.is_file():
         raise HTTPException(404, "File not found")
     kind, _ = mimetypes.guess_type(path.name)
     if kind in (None, "text/plain", "application/json", "application/xml", "text/xml") or path.suffix in (".log", ".nmap"):

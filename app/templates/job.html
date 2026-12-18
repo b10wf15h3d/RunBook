@@ -38,6 +38,15 @@
 </section>
 {% endif %}
 
+{% if screenshots %}
+<section class="card">
+  <div class="panel-title">Screenshots</div>
+  <div class="shots">{% for name in screenshots %}
+    <a class="shot" href="/jobs/{{ job.id }}/files/{{ name }}" target="_blank"><img src="/jobs/{{ job.id }}/files/{{ name }}" alt="Screenshot {{ name }}" loading="lazy"><span class="mono">{{ name.split('/')[2] if name.count('/') > 2 else name }}</span></a>
+  {% endfor %}</div>
+</section>
+{% endif %}
+
 {% if findings %}
 <section class="card table-card">
   <div class="row card-head"><span class="panel-title">Findings from this job</span></div>
