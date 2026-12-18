@@ -367,6 +367,8 @@ class JobRunner:
             try:
                 out = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
                 text = strip_ansi((out.stdout or out.stderr).strip())
+                if module.version_pattern:
+                    text = "\n".join(l for l in text.splitlines() if re.search(module.version_pattern, l))
                 lines.append(f"{module.binary} version:")
                 lines += [f"  {line}" for line in text.splitlines()[:5]] or ["  (no output)"]
             except (OSError, subprocess.TimeoutExpired) as exc:
@@ -395,6 +397,7 @@ class JobRunner:
             svc.job_id = job.id
             svc.name, svc.product, svc.version = data.name, data.product, data.version
             svc.tls, svc.url, svc.in_scope = data.tls, data.url, in_scope_flag
+            svc.method = data.method
             svc.discovered_at = datetime.now()
             session.add(svc)
         session.commit()

@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Stand-in ssh-audit for the tests: prints a saved real ssh-audit -j result (it has no output-file option).
+Real exit codes: 0 good, 2 warnings, 3 failures, 1 connection error."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _fake import FIXTURES, HELP  # noqa: E402
+
+if sys.argv[1:] in (["-h"], ["--help"]):
+    print(os.environ.get("FAKE_HELP", HELP))
+    sys.exit(0)
+fixture = os.environ.get("FAKE_SSH_AUDIT_FIXTURE", "ssh_audit_weak.out")
+sys.stdout.write((FIXTURES / fixture).read_text())
+sys.exit(int(os.environ.get("FAKE_EXIT", "3" if "weak" in fixture else "1" if "refused" in fixture else "0")))

@@ -1,0 +1,221 @@
+"""Service-based targets, "Run on all" and the infrastructure modules, end to end through the app.
+
+Discovery uses tests/fixtures/nmap_infra.xml: real Nmap -sV output for 127.0.0.1 with SSH on 2222
+and 2223, SMTP on 2525, 2526 and 2587, and an implicit-TLS SMTP server on 2465 that Nmap didn't
+identify (it named the port "lbm" from its table), so it must not be offered to the SMTP module.
+"""
+import os
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db import session_scope
+from app.main import app
+from app.models import Service
+from test_app import make_engagement, wait_for
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def panel(page: str, key: str) -> str:
+    """A panel by its key: the module id, or e.g. testssl:services for testssl.sh's TLS services panel."""
+    return page.split(f'data-panel="{key}"', 1)[1].split('class="card panel"', 1)[0]
+
+
+def offered(page: str, module_id: str) -> list[str]:
+    block = panel(page, module_id)
+    if 'class="target"' not in block:
+        return []
+    return re.findall(r'<option value="([^"]+)">', block.split('class="target"', 1)[1].split("</select>", 1)[0])
+
+
+def discover(client, eid, target="127.0.0.1", fixture="nmap_infra.xml"):
+    os.environ["FAKE_NMAP_FIXTURE"] = fixture
+    try:
+        res = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": target}).json()
+        assert wait_for(client, res["job_id"]) == "finished"
+    finally:
+        del os.environ["FAKE_NMAP_FIXTURE"]
+
+
+def infra(client, name, prod="", nonprod="127.0.0.1"):
+    return make_engagement(client, name=name, prod=prod, nonprod=nonprod, kind="infra")
+
+
+def test_service_modules_before_nmap(client):
+    eid = infra(client, "Infra no services")
+    page = client.get(f"/engagements/{eid}").text
+    infra_group = page.split('data-group="infra"', 1)[1].split('class="panel-group"', 1)[0]
+    for module_id in ("ssh-audit", "smtp", "mail-dns"):
+        assert f'data-module="{module_id}"' in infra_group
+    assert "Run Nmap first. ssh-audit is offered the in-scope services where Nmap identifies ssh." in panel(page, "ssh-audit")
+    assert "Run Nmap first. SMTP is offered the in-scope services where Nmap identifies smtp, smtps, submission." \
+        in panel(page, "smtp")
+    assert "Add the mail domain" in panel(page, "mail-dns")     # 127.0.0.1 isn't a domain
+    res = client.post(f"/engagements/{eid}/modules/ssh-audit/run", data={"target": "127.0.0.1:22"})
+    assert res.status_code == 400 and "Run Nmap first" in res.json()["error"]
+
+
+def test_services_offered_by_identified_name_only(client):
+    eid = infra(client, "Infra services")
+    discover(client, eid)
+    page = client.get(f"/engagements/{eid}").text
+    assert offered(page, "ssh-audit") == ["127.0.0.1:2222", "127.0.0.1:2223"]
+    assert offered(page, "smtp") == ["127.0.0.1:2525", "127.0.0.1:2526", "127.0.0.1:2587"]   # not 2465 (lbm?)
+    # testssl.sh gets the STARTTLS-capable SMTP services in a panel under Infrastructure. No web
+    # services were found, so the Web group (with testssl.sh's web panel) still says to run Nmap.
+    infra_group = page.split('data-group="infra"', 1)[1].split('class="panel-group"', 1)[0]
+    assert 'data-panel="testssl:services"' in infra_group and "non-web TLS services" in infra_group
+    assert offered(page, "testssl:services") == ["127.0.0.1:2525", "127.0.0.1:2526", "127.0.0.1:2587"]
+    assert "Run on all 3 discovered TLS services" in panel(page, "testssl:services")
+    assert 'data-panel="testssl:web"' not in page
+    assert "127.0.0.1:2222 · ssh OpenSSH 9.6p1 Ubuntu 3ubuntu13.20" in panel(page, "ssh-audit")
+    # Any other port is refused, even on an in-scope host: the scope is never rescanned
+    res = client.post(f"/engagements/{eid}/modules/ssh-audit/run", data={"target": "127.0.0.1:22"})
+    assert res.status_code == 400 and "isn't one of this module's in-scope targets" in res.json()["error"]
+    res = client.post(f"/engagements/{eid}/modules/smtp/run", data={"target": "127.0.0.1:2465"})
+    assert res.status_code == 400
+    preview = client.get(f"/engagements/{eid}/modules/testssl/preview", params={"target": "127.0.0.1:2587"}).json()
+    assert preview["command"].endswith("--starttls smtp 127.0.0.1:2587")
+
+
+def test_out_of_scope_services_not_offered(client):
+    eid = infra(client, "Infra rescoped")
+    discover(client, eid)
+    client.post(f"/engagements/{eid}", data={
+        "name": "Infra rescoped", "client": "ACME", "start_date": "2000-01-01", "end_date": "2999-01-01",
+        "prod": "", "nonprod": "192.0.2.1", "kind": "infra"}, follow_redirects=False)
+    page = client.get(f"/engagements/{eid}").text
+    assert offered(page, "ssh-audit") == []
+    assert "identified an in-scope SSH service (ssh)" in panel(page, "ssh-audit")
+
+
+def test_port_number_guesses_are_not_used(client):
+    eid = infra(client, "Infra no -sV")
+    with session_scope() as session:
+        session.add(Service(engagement_id=eid, job_id=0, host="127.0.0.1", port=22, name="ssh", method="table"))
+        session.commit()
+    page = client.get(f"/engagements/{eid}").text
+    assert offered(page, "ssh-audit") == []
+    assert "Nmap named 1 port(s) ssh from the port number only. Run Nmap with service detection on" \
+        in panel(page, "ssh-audit")
+
+
+def test_ssh_audit_job(client):
+    eid = infra(client, "Infra ssh-audit")
+    discover(client, eid)
+    res = client.post(f"/engagements/{eid}/modules/ssh-audit/run", data={"target": "127.0.0.1:2223"}).json()
+    assert wait_for(client, res["job_id"]) == "finished"   # exit code 3 means failures were found: completed
+    job = client.get(f"/jobs/{res['job_id']}").text
+    assert "OpenSSH_9.6p1: 3 fail and 7 warn note(s)" in job and "ssh-audit.out" in job
+    assert "ssh-audit v0.0-fake" in client.get(f"/jobs/{res['job_id']}/files/versions.txt").text
+    page = client.get(f"/engagements/{eid}").text
+    assert "ssh-audit FAIL: using broken SHA-1 hash algorithm" in page
+
+
+def test_ssh_audit_connection_error_fails_without_clean_result(client):
+    eid = infra(client, "Infra ssh refused")
+    discover(client, eid)
+    os.environ["FAKE_SSH_AUDIT_FIXTURE"] = "ssh_audit_refused.out"
+    try:
+        res = client.post(f"/engagements/{eid}/modules/ssh-audit/run", data={"target": "127.0.0.1:2222"}).json()
+        assert wait_for(client, res["job_id"]) == "failed"
+    finally:
+        del os.environ["FAKE_SSH_AUDIT_FIXTURE"]
+    job = client.get(f"/jobs/{res['job_id']}").text
+    assert "ssh-audit couldn&#39;t audit the target" in job
+
+
+def test_smtp_job(client):
+    eid = infra(client, "Infra smtp")
+    discover(client, eid)
+    preview = client.get(f"/engagements/{eid}/modules/smtp/preview", params={"target": "127.0.0.1:2525"}).json()
+    assert "--script +smtp-commands,+smtp-open-relay,+smtp-enum-users" in preview["command"]
+    res = client.post(f"/engagements/{eid}/modules/smtp/run", data={"target": "127.0.0.1:2525"}).json()
+    assert wait_for(client, res["job_id"]) == "finished"
+    page = client.get(f"/engagements/{eid}").text
+    assert "Open mail relay: 14 of 16 relay tests accepted" in page
+    # The SMTP job's script scan doesn't replace the services Nmap discovered
+    assert offered(page, "smtp") == ["127.0.0.1:2525", "127.0.0.1:2526", "127.0.0.1:2587"]
+
+
+def test_mail_dns_job(client):
+    eid = make_engagement(client, name="Infra mail DNS", prod="", nonprod="good.test\n192.0.2.1", kind="infra")
+    page = client.get(f"/engagements/{eid}").text
+    assert offered(page, "mail-dns") == ["good.test"]
+    res = client.post(f"/engagements/{eid}/modules/mail-dns/run", data={"target": "good.test"}).json()
+    assert wait_for(client, res["job_id"]) == "finished"
+    job = client.get(f"/jobs/{res['job_id']}").text
+    assert "2 MX; SPF -all; DMARC p=reject; DKIM selector(s) google" in job
+    bad = client.post(f"/engagements/{eid}/modules/mail-dns/run", data={"target": "192.0.2.1"})
+    assert bad.status_code == 400
+
+
+def test_run_on_all_services(client):
+    eid = infra(client, "Infra run all")
+    discover(client, eid)
+    page = client.get(f"/engagements/{eid}").text
+    assert "Run on all 2 discovered SSH services" in panel(page, "ssh-audit")
+    assert "Run on all 3 discovered SMTP services" in panel(page, "smtp")
+    assert "Run on all" not in panel(page, "nmap")
+    res = client.post(f"/engagements/{eid}/modules/ssh-audit/run-all",
+                      data={"opt_rate": "run", "opt_timeout": "15", "expected_count": "2"})
+    assert res.status_code == 200, res.text
+    ids = res.json()["job_ids"]
+    assert len(ids) == 2
+    for job_id in ids:
+        assert wait_for(client, job_id) == "finished"
+    commands = [client.get(f"/jobs/{i}/files/command.txt").text.strip() for i in ids]
+    assert commands == ["ssh-audit -j -t 15 -p 2222 127.0.0.1", "ssh-audit -j -t 15 -p 2223 127.0.0.1"]
+    log = client.get(f"/engagements/{eid}/activity").text
+    assert f"ssh-audit: 2 job(s) queued, one per discovered SSH service (jobs #{ids[0]} to #{ids[1]})" in log
+
+
+def test_run_on_all_keeps_production_gentle(client):
+    eid = infra(client, "Infra run all prod", prod="127.0.0.1", nonprod="")
+    discover(client, eid)
+    res = client.post(f"/engagements/{eid}/modules/ssh-audit/run-all", data={"opt_rate": "run", "opt_timeout": "5"})
+    ids = res.json()["job_ids"]
+    for job_id in ids:
+        wait_for(client, job_id)
+        assert "--skip-rate-test" in client.get(f"/jobs/{job_id}/files/command.txt").text
+
+
+def test_run_on_all_refusals(client):
+    eid = infra(client, "Infra run all refusals")
+    discover(client, eid)
+    stale = client.post(f"/engagements/{eid}/modules/smtp/run-all", data={"expected_count": "2"})
+    assert stale.status_code == 409 and "changed (now 3)" in stale.json()["error"]
+    assert client.post(f"/engagements/{eid}/modules/nmap/run-all", data={}).status_code == 400
+    bad = client.post(f"/engagements/{eid}/modules/smtp/run-all", data={"opt_checks": "everything"})
+    assert bad.status_code == 400 and "Nothing was queued" in bad.json()["error"]
+    jobs = client.get(f"/engagements/{eid}/status").json()
+    assert not jobs["queued"]
+    web = make_engagement(client, name="Web run all", prod="portal.example.test")
+    assert client.post(f"/engagements/{web}/modules/whatweb/run-all", data={}).status_code == 400
+
+
+def test_run_on_all_web_services_on_infra(client):
+    eid = infra(client, "Infra web run all", nonprod="portal.example.test")
+    discover(client, eid, target="portal.example.test", fixture="nmap.xml")
+    page = client.get(f"/engagements/{eid}").text
+    assert "Run on all 3 discovered web services" in panel(page, "whatweb")
+    # testssl.sh's Web panel has the two HTTPS services; its TLS panel has none (SSH isn't TLS)
+    assert offered(page, "testssl:web") == ["https://portal.example.test", "https://portal.example.test:8443"]
+    assert "Run on all 2 discovered web services" in panel(page, "testssl:web")
+    assert "No TLS services discovered yet" in panel(page, "testssl:services")
+    res = client.post(f"/engagements/{eid}/modules/whatweb/run-all", data={"expected_count": "3"}).json()
+    assert len(res["job_ids"]) == 3
+    for job_id in res["job_ids"]:
+        assert wait_for(client, job_id) == "finished"
+    res = client.post(f"/engagements/{eid}/modules/testssl/run-all", data={"subset": "web", "expected_count": "2"})
+    assert res.status_code == 200 and len(res.json()["job_ids"]) == 2
+    for job_id in res.json()["job_ids"]:
+        assert wait_for(client, job_id) == "finished"
+    wrong = client.post(f"/engagements/{eid}/modules/testssl/run-all", data={"subset": "everything"})
+    assert wrong.status_code == 400

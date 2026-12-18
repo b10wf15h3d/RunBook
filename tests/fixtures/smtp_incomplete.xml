@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Fri Dec 18 19:44:12 2026 as: nmap -sT -Pn -p 2525 -&#45;script +smtp-commands,+smtp-open-relay,+smtp-enum-users -oX smtp_2525.xml -oN smtp_2525.txt 127.0.0.1 -->
+<nmaprun scanner="nmap" args="nmap -sT -Pn -p 2525 -&#45;script +smtp-commands,+smtp-open-relay,+smtp-enum-users -oX smtp_2525.xml -oN smtp_2525.txt 127.0.0.1" start="1797623052" startstr="Fri Dec 18 19:44:12 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninf

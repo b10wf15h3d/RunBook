@@ -1,10 +1,10 @@
 # RunBook
 
-RunBook is a single-user web portal for the routine checks of a web application test. It runs on your Kali box, and you use it from your laptop's browser through an SSH tunnel.
+RunBook is a single-user web portal for the routine checks of a web application test or an external infrastructure test. It runs on your Kali box, and you use it from your laptop's browser through an SSH tunnel.
 
 You set up an engagement with its dates and in-scope targets. Then you run tools one at a time, check each command before it runs, and watch the output live. RunBook keeps the raw output of every job as evidence and parses it into findings you can triage. It handles the repeatable baseline, so you have more time for manual testing.
 
-**Modules:** Nmap, httpx, Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf. Web services that Nmap finds become targets for the web tools.
+**Modules:** Nmap, httpx, Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf, plus ssh-audit, SMTP (Nmap's SMTP scripts) and Mail DNS records (SPF, DKIM, DMARC) for infrastructure tests. Services that Nmap finds become targets for the tools that handle them.
 
 ## What it does
 
@@ -35,8 +35,8 @@ Run it as your normal user, not root. It uses `sudo` where needed and asks for y
 1. installs Python's venv support (`python3-venv`), which a fresh Kali doesn't include
 2. creates the `.venv` virtual environment and installs RunBook's Python packages. A broken `.venv` left by an earlier failed attempt is detected and rebuilt.
 3. creates `config.toml` from `config.example.toml`, if there isn't one
-4. checks for every testing tool and, after one confirmation, installs the missing ones with apt: `nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf seclists pipx`. It then installs shcheck with pipx and downloads Nuclei's templates.
-5. offers to add the optional sudo rule that lets the Tool check page install tools later (see below)
+4. checks for every testing tool and, after one confirmation, installs the missing ones with apt: `nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils seclists pipx`. It then installs shcheck with pipx and downloads Nuclei's templates.
+5. offers to add the optional sudo rule that lets the Tool check page install tools later (see below). If you added the rule with an older RunBook, it offers to update it so it covers the newer tools.
 6. runs the test suite, which uses stand-in tools and doesn't touch the network or any target
 
 It's safe to run again at any time: it only installs what's missing. If something can't be installed, for example a package your apt sources don't have, it carries on and lists it as a warning at the end.
@@ -86,7 +86,9 @@ There's also an **Environment** section: whether the results folder is writable,
 RunBook runs as your normal user, so it can't install packages by itself. When you run `setup.sh` in a terminal, it asks whether RunBook may install missing tools. If you answer yes, it adds `/etc/sudoers.d/runbook-installs`, a sudo rule that lets your user run only these commands without a password:
 
 - `apt-get update`
-- `apt-get install -y` followed by one of: `nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf seclists pipx`
+- `apt-get install -y` followed by one of: `nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils seclists pipx`
+
+A rule added by an older RunBook doesn't include the newer packages; run `bash setup.sh --sudo-rule` to update it.
 
 With the rule in place, each missing tool on the Tool check page has an **Install** button, and so does SecLists if its wordlists are missing. The install runs in the background, one at a time, with its output shown on the page. It's saved to `logs/installs/` (RunBook's own logs, kept apart from client evidence) and recorded on the App activity page. The page only ever installs those packages. shcheck is the exception: it isn't a Kali package, so its Install button runs `pipx install shcheck` as your user, which needs no sudo. If pipx itself is missing, the page offers to install it first.
 
@@ -105,6 +107,8 @@ sudo rm /etc/sudoers.d/runbook-installs
 5. Run **Katana**, **WhatWeb**, **shcheck**, **testssl.sh**, **Nikto**, **Nuclei**, **Feroxbuster** and **ffuf** against the web targets. Check each command preview first.
 6. Triage the findings, and use the evidence links to check them against the raw output.
 
+On an **External infrastructure** engagement, run Nmap with service detection on (and *All ports* if services may be on unusual ports). The Infrastructure tools are then offered the services Nmap identified, and the Web tools the web services it found. Use **Run on all** to cover every discovered service of a kind.
+
 ### Engagement types
 
 Choose the type when you create the engagement. Tools are grouped under headings on the engagement page:
@@ -114,11 +118,21 @@ Choose the type when you create the engagement. Tools are grouped under headings
 | Web application | Discovery, Web | URLs in scope, `http://` and `https://` on each in-scope hostname and IP, and in-scope web services Nmap or httpx find |
 | External infrastructure | Discovery, Infrastructure, Web | **Only** the in-scope web services Nmap or httpx find. Nothing is guessed from the scope, not even a URL entry |
 
-- **Discovery:** Nmap, httpx. **Web:** Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf. **Infrastructure:** tools for non-web services.
+- **Discovery:** Nmap, httpx. **Web:** Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf. **Infrastructure:** ssh-audit, SMTP, Mail DNS records, and on infrastructure engagements a second testssl.sh panel for non-web TLS services.
 - On an External infrastructure engagement, until Nmap finds an in-scope web service the Web group shows *Run Nmap first. Web tools appear here once web services are found.* The panels appear by themselves when the Nmap job finishes.
 - The server refuses a tool that isn't in the engagement's type, when the job is queued and again when it's due to start.
 - You can change the type later under **Edit engagement**. Jobs, findings and discovered services are kept; only the tools offered change. A queued job that no longer fits the new type (or whose target is no longer offered) is refused when it's due to start. The change is recorded in the activity log.
 - Engagements created before types existed are Web application engagements.
+
+### Service targets and "Run on all"
+
+Infrastructure tools work on the services Nmap has already found, so the scope is never rescanned:
+
+- Each tool declares the Nmap service names it handles: ssh-audit takes `ssh`, SMTP takes `smtp`, `smtps` and `submission`. Its target list holds `host:port` for every in-scope service where Nmap **identified** one of those names with service detection (`-sV`). A name Nmap only guessed from the port number (shown with a `?` under *Discovered services*) isn't used, so SSH on port 2222 is offered and an unidentified port 22 isn't. Run Nmap with service detection on, and with the ports you need (*All ports* finds services on unusual ports).
+- Until Nmap has found a matching service, the panel says to run Nmap first.
+- A `host:port` target is in scope when its host is: a hostname, IP or network entry. A URL entry doesn't cover other services on the same host.
+- On infrastructure engagements, testssl.sh gets a second panel under Infrastructure for non-web TLS services: ones Nmap saw TLS on (such as `imaps`, `smtps`), and plain-text protocols that can upgrade with STARTTLS (SMTP, submission, IMAP, POP3, FTP, LDAP, XMPP, NNTP, PostgreSQL, MySQL), run with `--starttls <protocol>`. Its Web panel keeps the `https://` services. Non-web traffic isn't sent through the engagement's proxy.
+- When a panel has two or more discovered services, **Run on all N discovered … services** queues one job per service, still run one at a time, with the options shown. On production targets, options with a gentler production default always use it. Every target is checked first, and nothing is queued unless all pass. If the list of services changed since the page loaded, nothing is queued and you're asked to reload. This is offered on service tools, and on the web tools on infrastructure engagements. The activity log records it as "run on all".
 
 ### How scope matching works
 
@@ -128,6 +142,8 @@ Choose the type when you create the engagement. Tools are grouped under headings
 | `app.example.com` | Port scanning the host, and any URL on it, on any port |
 | `203.0.113.10` | Port scanning that IP, and any URL on it |
 | `203.0.113.0/28` | IPs and smaller networks inside it, and URLs on those IPs |
+
+Job targets can also be a single service, `host:port` (for example `mail.example.com:25` or `[2001:db8::1]:22`), which is allowed by the same entries as its host. Scope entries themselves can't include a port: use a URL for a web service.
 
 No DNS lookups are made, so a hostname never matches an IP entry. If port scanning is allowed, add the hostname as well as the URL.
 
@@ -177,6 +193,22 @@ Re-running a test always creates a new folder. You can set a different results f
   - With a Burp proxy set, *All requests* (`-x`) sends every request through Burp. *Matches only* (`-replay-proxy`) sends just the paths ffuf found, which keeps Burp's history manageable.
   - ffuf writes `ffuf.json` when it finishes, so an empty result list means it completed and matched nothing. If there's no file at all (for example after Stop), the job says to check the raw output.
   - ffuf skips TLS certificate checks by default.
+- **ssh-audit** audits an SSH service's key exchange, host key, cipher and MAC algorithms.
+  - Runs with `-j` (JSON). It has no output-file option, so RunBook saves its raw output as `ssh-audit.out` and reads the JSON from there.
+  - Its connection rate test (which checks for DHEat exposure by opening many connections quickly) runs by default and is skipped (`--skip-rate-test`) by default on production targets.
+  - Exit codes 0 (no issues), 2 (warnings) and 3 (failures) all mean the audit completed. 1 is a connection error: the job fails and says why.
+  - Findings are grouped by ssh-audit's note, listing the algorithms each applies to, so "using broken SHA-1 hash algorithm" is one finding. ssh-audit's *fail* notes are *unrated* for you to rate; *warn* notes are *info*. A weak-throttling (DHEat) note is *unrated*. CVEs, which only older ssh-audit versions list, are rated from their CVSS v2 score (7.0 and above high, 4.0 to 6.9 medium, below 4.0 low). The server banner and host key fingerprints are listed too.
+  - ssh-audit has no `--version` option; RunBook records the version from its help text.
+- **SMTP** runs Nmap's `smtp-commands`, `smtp-open-relay` and `smtp-enum-users` scripts against one mail service, as `nmap -sT -Pn -p <port> --script +smtp-commands,...`. The `+` makes the scripts run on the identified port whatever its number. They negotiate TLS themselves, so ports using TLS from the start work too.
+  - *Open relay*: tries 16 combinations of MAIL FROM and RCPT TO with external addresses (at nmap.scanme.org) and stops before DATA, so no message is sent. An open relay is *unrated*.
+  - *User enumeration*: tries Nmap's list of common account names with RCPT, VRFY and EXPN. It's off by default on production targets. If the server turns out to be an open relay, accepted names are marked *not reliable*, because such a server accepts any recipient.
+  - *EHLO extensions*: lists them, flags *STARTTLS not advertised* (*unrated*; expected on a port that uses TLS from the start, usually 465) and lists AUTH mechanisms to check.
+  - A check that didn't run, errored or gave an answer RunBook doesn't recognise is reported as *inconclusive*, never as clean. If the port is closed, the job says nothing was tested.
+- **Mail DNS records** looks up a mail domain's MX, SPF (TXT), DMARC (`_dmarc` TXT) and DKIM (`<selector>._domainkey` TXT) records with one `dig` command. It's offered the hostnames in scope, so add the mail domain (such as `example.com`) as a hostname. It sends DNS queries to a resolver (this machine's, or Cloudflare, Google or Quad9), not traffic to the client's servers.
+  - SPF: missing, more than one record (permerror), `+all` or `?all`, or no `all` mechanism are *unrated*; `~all` and `-all` are *info*. DMARC: missing, more than one, `p=none` or no valid policy are *unrated*; `pct` below 100, a missing `rua` and `sp` are noted.
+  - DKIM selectors aren't published, so RunBook tries 22 common ones. Not finding a key doesn't show the domain has no DKIM: find the selector in a message's `DKIM-Signature` header (`s=`).
+  - A query that got no response or SERVFAIL makes that check *inconclusive*, never "no record". If the resolver can't be reached, the job says nothing was checked.
+  - dig has no output-file option; RunBook saves its raw output as `dig.txt`.
 - **WhatWeb** results are informational: detected technologies and disclosed versions.
 - **shcheck** checks HTTP security headers. It runs with `-i -x`, so information-disclosure headers (such as `Server` and `X-Powered-By`) and caching headers are reported too.
   - Findings: each missing security header, insecure values (HSTS `max-age=0`, `Referrer-Policy: unsafe-url`, `X-XSS-Protection: 0`, and CSP `'unsafe-inline'` or `'unsafe-eval'`), information-disclosure headers, and lists of the headers that are present and of caching headers. Missing and insecure headers are *unrated* so you can rate them yourself.
@@ -205,7 +237,7 @@ Each tool is one file in `modules/`. See [modules/README.md](modules/README.md) 
 .venv/bin/python -m pytest -q
 ```
 
-The tests cover scope matching, every parser (including malformed and empty output), option validation, and full runs through the web app. The full runs use stand-in tools from `tests/fakebin`, which print sample output and copy files from `tests/fixtures`. Real tools aren't needed.
+The tests cover scope matching, every parser (including malformed and empty output, with samples captured from the real tools where possible), option validation, and full runs through the web app. The full runs use stand-in tools from `tests/fakebin`, which print sample output and copy files from `tests/fixtures`. Real tools aren't needed.
 
 Before using a new or changed module on client work, try it against a practice target such as OWASP Juice Shop:
 
@@ -228,4 +260,4 @@ Stack: Python 3.11+, FastAPI, Uvicorn, SQLite (SQLModel), Jinja2 templates, plai
 
 ## Not built yet
 
-A built-in security headers and cookie check, per-target authentication (session cookies or headers), evidence export and deletion, a Docker image, reporting, retest comparison, notifications, and a "run baseline" sequence.
+UDP services, more infrastructure modules (such as FTP, RDP and SNMP), a built-in security headers and cookie check, per-target authentication (session cookies or headers), evidence export and deletion, a Docker image, reporting, retest comparison, notifications, and a "run baseline" sequence.

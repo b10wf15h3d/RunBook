@@ -80,7 +80,10 @@ def check_tool(module: Module) -> ToolStatus:
     if not path:
         return status
     cmd = module.version_command()
-    status.version = _version_line(_run(cmd), module.pipx_package) if cmd else ""
+    text = _run(cmd) if cmd else ""
+    if module.version_pattern:
+        text = "\n".join(l for l in text.splitlines() if re.search(module.version_pattern, l))
+    status.version = _version_line(text, module.pipx_package) if cmd else ""
     help_cmd = module.help_command()
     if help_cmd and module.expected_flags:
         text = _run(help_cmd)
@@ -164,10 +167,11 @@ def installable_packages() -> dict[str, tuple[str, str]]:
     Nothing else is ever installed."""
     packages: dict[str, tuple[str, str]] = {}
     for m in all_modules():
+        # Several modules can share a tool (Nmap and SMTP both use nmap): the first one names it.
         if m.apt_package:
-            packages[m.apt_package] = ("apt", m.name)
+            packages.setdefault(m.apt_package, ("apt", m.name))
         elif m.pipx_package:
-            packages[m.pipx_package] = ("pipx", m.name)
+            packages.setdefault(m.pipx_package, ("pipx", m.name))
     packages[SECLISTS] = ("apt", "SecLists wordlists")
     packages["pipx"] = ("apt", "pipx")
     return packages

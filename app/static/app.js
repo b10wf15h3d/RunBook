@@ -231,10 +231,38 @@
         notInstalled.hidden = data.installed;
         runBtn.disabled = !canRun();
         runBtn.title = !data.installed ? "Not installed" : (data.blocked.length ? data.blocked[0] : "");
+        const all = panel.querySelector(".run-all");
+        if (all) all.disabled = !canRun();
       } catch (e) {
         if (mine === seq) scopeState.textContent = "Couldn't reach RunBook: " + e.message;
       }
     }
+
+    // "Run on all N discovered ... services": delegated, because the button is replaced when the
+    // number of services changes.
+    panel.addEventListener("click", async (ev) => {
+      const btn = ev.target.closest(".run-all");
+      if (!btn || btn.disabled) return;
+      const count = btn.dataset.count;
+      const name = panel.querySelector(".panel-title").firstChild.textContent.trim();
+      if (!confirm("Queue " + count + " " + name + " jobs, one per service? They run one at a time.")) return;
+      runError.textContent = "";
+      btn.disabled = true;
+      const label = btn.textContent;
+      try {
+        const data = values();
+        delete data.target;
+        data.expected_count = count;
+        data.subset = panel.dataset.subset || "";
+        const res = await post("/engagements/" + engagement + "/modules/" + moduleId + "/run-all", data);
+        btn.textContent = "Queued " + res.count + " jobs (#" + res.job_ids[0] + " to #" + res.job_ids[res.job_ids.length - 1] + ")";
+        setTimeout(() => { btn.textContent = label; btn.disabled = !canRun(); }, 3000);
+        onQueued(res.job_ids[0]);
+      } catch (e) {
+        runError.textContent = e.message;
+        btn.disabled = !canRun();
+      }
+    });
 
     target.addEventListener("change", () => refresh(true));
     panel.querySelectorAll("select.opt").forEach((s) => s.addEventListener("change", () => refresh(false)));
@@ -297,7 +325,7 @@
         }
         // A group whose panels changed (for example the Web group on an infrastructure engagement,
         // which appears once Nmap finds web services) is replaced and its panels bound again.
-        const signature = (group) => [...group.querySelectorAll(".panel")].map((p) => p.dataset.module).join(",") +
+        const signature = (group) => [...group.querySelectorAll(".panel")].map((p) => p.dataset.panel).join(",") +
           "|" + ((group.querySelector(".group-empty") || {}).textContent || "");
         doc.querySelectorAll(".panel-group").forEach((freshGroup) => {
           const group = document.querySelector('.panel-group[data-group="' + freshGroup.dataset.group + '"]');
@@ -308,14 +336,27 @@
         });
         // Newly discovered services can add targets to the panels, so refresh the target lists too.
         doc.querySelectorAll(".panel").forEach((freshPanel) => {
-          const panel = document.querySelector('.panel[data-module="' + freshPanel.dataset.module + '"]');
+          const panel = document.querySelector('.panel[data-panel="' + freshPanel.dataset.panel + '"]');
           const freshSel = freshPanel.querySelector("select.target");
           const sel = panel && panel.querySelector("select.target");
+          if (panel && !!freshSel !== !!sel) {
+            // The panel gained its first targets (or lost its last): swap in the new panel.
+            const replacement = document.importNode(freshPanel, true);
+            panel.replaceWith(replacement);
+            bindPanel(replacement, onQueued);
+            return;
+          }
           if (freshSel && sel && freshSel.options.length !== sel.options.length) {
             const keep = sel.value;
             sel.innerHTML = freshSel.innerHTML;
             if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
           }
+          const freshAll = freshPanel.querySelector(".run-all-row");
+          const all = panel && panel.querySelector(".run-all-row");
+          // Replace the "Run on all" button only when the number of services changed, so its
+          // "Queued ..." confirmation isn't overwritten.
+          const count = (row) => ((row && row.querySelector(".run-all")) || { dataset: {} }).dataset.count || "";
+          if (freshAll && all && count(freshAll) !== count(all)) all.innerHTML = freshAll.innerHTML;
         });
       } catch (e) { /* try again on the next change */ }
     }

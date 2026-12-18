@@ -50,6 +50,9 @@ class Context:
     production: bool = False
     # For host modules: in-scope web services already discovered on the target (e.g. by Nmap)
     web_services: list[str] = field(default_factory=list)
+    # For a host:port service target: the service Nmap identified there, and whether it uses TLS
+    service_name: str = ""
+    service_tls: bool = False
 
 
 @dataclass
@@ -77,6 +80,7 @@ class ServiceData:
     version: str = ""
     tls: bool = False
     url: str = ""
+    method: str = ""     # how Nmap named the service: "probed" (identified by -sV) or "table" (from the port number)
 
 
 @dataclass
@@ -105,10 +109,19 @@ class Module:
     name: str = ""
     description: str = ""
     binary: str = ""
-    target_type: str = "url"         # "url" for web modules, "host" for host/network modules
+    # "url" for web modules, "host" for host/network modules, "service" for modules that run against
+    # one discovered service (host:port), chosen by the Nmap service names in service_names.
+    target_type: str = "url"
     # Which group of panels the module belongs to: "discovery", "web" or "infra". The engagement's
     # type decides which groups are offered (see GROUPS_FOR_TYPE in app/core.py).
     group: str = "web"
+    # For service modules: the Nmap service names this module handles (e.g. ("ssh",)), and a label
+    # for them in messages and the "Run on all" button (e.g. "SSH"). Only services Nmap identified
+    # with service detection count, never a name guessed from the port number.
+    service_names: tuple[str, ...] = ()
+    service_label: str = ""
+    # Shown in the panel when no in-scope target suits the module, instead of the generic message.
+    no_targets_text: str = ""
     supports_proxy: bool = False
     ok_exit_codes: tuple[int, ...] = (0,)
     order: int = 100
@@ -118,6 +131,8 @@ class Module:
     # How the tool check page installs the tool: a Kali package (apt), or a Python package via pipx.
     apt_package: str = ""
     pipx_package: str = ""
+    # For tools with no version flag: a regex picking the version line(s) out of version_command()'s output.
+    version_pattern: str = ""
     # For tools with no output-file option: save the tool's raw terminal output, untouched, under this name.
     stdout_file: str = ""
 
@@ -143,6 +158,11 @@ class Module:
     def accepts_target(self, target: str) -> bool:
         """Narrow the in-scope targets offered to this module (e.g. HTTPS only)."""
         return True
+
+    def accepts_service(self, name: str, tls: bool) -> bool:
+        """Should a discovered service, by its Nmap service name, be offered to this module?
+        Used by service modules, and by web modules on infrastructure engagements (testssl.sh)."""
+        return name.lower() in self.service_names
 
     def input_files(self, opts: dict[str, str]) -> list[str]:
         """Files the job reads (e.g. wordlists). Their SHA-256 is recorded in versions.txt."""

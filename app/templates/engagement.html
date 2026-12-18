@@ -31,8 +31,8 @@
   <div class="panels">
   {% for p in g.panels %}
   {% set m = p.module %}
-  <div class="card panel" data-module="{{ m.id }}" data-engagement="{{ engagement.id }}">
-    <div class="panel-title">{{ m.name }}</div>
+  <div class="card panel" data-module="{{ m.id }}" data-panel="{{ p.key }}" data-subset="{{ p.subset }}" data-engagement="{{ engagement.id }}">
+    <div class="panel-title">{{ m.name }}{% if p.subset == 'services' %} <span class="muted small">· non-web TLS services</span>{% endif %}</div>
     <div class="muted small">{{ m.description }}</div>
     {% set installed = m.installed() %}
     <div class="note note-danger not-installed" {% if installed %}hidden{% endif %}>{{ m.name }} isn't installed ({{ m.binary }} isn't on PATH), so it can't run yet. <a href="/tools">Install it from Tool check</a>, then reload this page.</div>
@@ -69,6 +69,11 @@
         <button class="button primary run" type="button"
           {% if not installed %}disabled title="{{ m.name }} isn't installed"{% elif p.prepared.blocked %}disabled title="{{ p.prepared.blocked[0] }}"{% endif %}>Run</button>
       </div>
+      <div class="run-all-row">{% if p.run_all %}
+        <button class="button run-all" type="button" data-count="{{ p.targets|length }}"
+          {% if not installed or p.prepared.blocked %}disabled{% endif %}>{{ p.run_all }}</button>
+        <div class="muted small">One job per service, queued and run one at a time with the options above. Production targets always use their gentler defaults.</div>
+      {% endif %}</div>
       <div class="run-error small"></div>
     {% endif %}
   </div>
@@ -114,13 +119,13 @@
 
 {% if services %}
 <section class="card table-card">
-  <div class="row card-head"><span class="panel-title">Discovered services</span><span class="muted small">From Nmap and httpx. In-scope web services are offered as targets in the web modules.</span></div>
+  <div class="row card-head"><span class="panel-title">Discovered services</span><span class="muted small">From Nmap and httpx. In-scope web services are offered to the web tools, and services Nmap identified to the tools that handle them. A ? means Nmap only guessed the name from the port number.</span></div>
   <table class="table">
     <thead><tr><th>Host</th><th>Port</th><th>Service</th><th>Product</th><th>Web URL</th><th>HTTP (httpx)</th><th>In scope</th></tr></thead>
     <tbody>
     {% for s in services %}
     <tr>
-      <td class="mono">{{ s.host }}</td><td>{{ s.port }}/{{ s.protocol }}</td><td>{{ s.name }}{{ ' (TLS)' if s.tls else '' }}</td>
+      <td class="mono">{{ s.host }}</td><td>{{ s.port }}/{{ s.protocol }}</td><td>{{ s.name }}{% if s.method == 'table' %}<span class="muted" title="Named from the port number only; service detection didn't identify it">?</span>{% endif %}{{ ' (TLS)' if s.tls else '' }}</td>
       <td>{{ s.product }} {{ s.version }}</td><td class="mono">{{ s.url }}</td>
       <td>{% if s.probe_live %}<span class="pill status-finished">{{ s.probe_status }}</span> {{ s.probe_title }}{% if s.probe_tech %}<br><span class="muted small">{{ s.probe_tech }}</span>{% endif %}
           {% elif s.probe_live == false %}<span class="pill status-stopped">No response</span>{% endif %}</td>

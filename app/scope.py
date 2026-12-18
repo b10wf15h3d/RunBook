@@ -7,6 +7,10 @@ Scope rules:
 - A network entry (CIDR) allows IPs and sub-networks inside it, and URLs whose host is such an IP.
 - No DNS lookups are made: a hostname never matches an IP or network entry.
 A URL entry does NOT allow scanning the whole host. Add the hostname to scope if port scanning is allowed.
+
+Jobs can also target a single service, written host:port (e.g. mail.example.com:25 or [2001:db8::1]:22).
+A service is in scope wherever its host would be: a hostname, IP or network entry, never a URL entry.
+Service targets are only accepted as job targets, not as scope entries.
 """
 from __future__ import annotations
 
@@ -29,7 +33,7 @@ class ScopeError(ValueError):
 
 @dataclass(frozen=True)
 class Target:
-    kind: str                 # url, host, ip, network
+    kind: str                 # url, host, ip, network, service (host:port)
     host: str                 # hostname, IP address or network
     scheme: str = ""
     port: int | None = None   # only stored when not the scheme's default
@@ -37,14 +41,18 @@ class Target:
 
     @property
     def effective_port(self) -> int | None:
+        if self.kind == "service":
+            return self.port
         if self.kind != "url":
             return None
         return self.port or _DEFAULT_PORTS[self.scheme]
 
     def __str__(self) -> str:
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        if self.kind == "service":
+            return f"{host}:{self.port}"
         if self.kind != "url":
             return self.host
-        host = f"[{self.host}]" if ":" in self.host else self.host
         port = f":{self.port}" if self.port else ""
         return f"{self.scheme}://{host}{port}{self.path}"
 
@@ -104,6 +112,27 @@ def normalise(value: str) -> Target:
 
     kind, host = _host_kind(text)
     return Target(kind, host)
+
+
+_SERVICE_RE = re.compile(r"^(?:\[(?P<v6>[0-9a-fA-F:.]+)\]|(?P<host>[^\s:/\[\]]+)):(?P<port>\d{1,5})$")
+
+
+def service_target(host: str, port: int) -> str:
+    """The canonical host:port form of a discovered service."""
+    return str(Target("service", host.lower(), port=int(port)))
+
+
+def parse_target(value: str) -> Target:
+    """Like normalise(), but also accepts a service written host:port. Used for job targets."""
+    text = (value or "").strip()
+    match = _SERVICE_RE.match(text)
+    if match and "://" not in text:
+        port = int(match["port"])
+        if not 1 <= port <= 65535:
+            raise ScopeError("port must be between 1 and 65535")
+        kind, host = _host_kind(match["v6"] or match["host"])
+        return Target("service", host, port=port)
+    return normalise(text)
 
 
 def _ip(value: str):
@@ -168,7 +197,7 @@ def check_target(engagement, entries: Iterable, target: str, today: date | None 
     """The server-side check run before every job: valid, in scope, and within the engagement dates."""
     today = today or date.today()
     try:
-        candidate = normalise(target)
+        candidate = parse_target(target)
     except ScopeError as exc:
         return ScopeResult(False, f"Invalid target: {exc}")
 

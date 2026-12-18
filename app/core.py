@@ -14,7 +14,7 @@ from sqlmodel import Session, col, select
 from app.config import settings
 from app.db import log_activity
 from app.models import Engagement, Job, ScopeEntry, Service
-from app.scope import ScopeError, check_target, in_scope, normalise
+from app.scope import ScopeError, check_target, in_scope, normalise, parse_target, service_target
 from modules.base import Context, Module
 
 
@@ -60,20 +60,43 @@ def scope_entries(session: Session, engagement_id: int) -> list[ScopeEntry]:
                              .order_by(ScopeEntry.id)))
 
 
+def identified(svc: Service) -> bool:
+    """Did Nmap identify this service with service detection (-sV), rather than name it from the port?"""
+    return svc.method == "probed"
+
+
+def matching_services(session: Session, engagement: Engagement, module: Module) -> list[Service]:
+    """Discovered services this module handles, by the name Nmap identified (never the port number).
+    Web services are left out: web modules get those as URLs. Scope isn't checked here."""
+    rows = session.exec(select(Service).where(Service.engagement_id == engagement.id, Service.protocol == "tcp")
+                        .order_by(Service.host, Service.port))
+    return [svc for svc in rows if identified(svc) and module.accepts_service(svc.name, svc.tls)
+            and not (module.target_type == "url" and svc.url)]
+
+
+def offers_services(engagement: Engagement, module: Module) -> bool:
+    """Is this module offered discovered services as host:port targets?"""
+    if module.target_type == "service":
+        return True
+    return module.target_type == "url" and engagement_type(engagement) == "infra" and module.service_names != ()
+
+
 def target_choices(session: Session, engagement: Engagement, module: Module) -> list[tuple[str, bool]]:
     """Targets offered in a module's dropdown, as (target, production). All are within scope.
 
     Web modules on a Web application engagement are offered the URLs in scope, http:// and https://
     on each in-scope hostname and IP, and the in-scope web services discovered by Nmap or httpx.
     On an External infrastructure engagement they're offered only the discovered in-scope web
-    services: nothing is guessed from the scope entries."""
+    services: nothing is guessed from the scope entries.
+    Service modules are offered host:port for each in-scope service where Nmap identified one of
+    the module's service names. The scope is never rescanned to find them."""
     entries = scope_entries(session, engagement.id)
-    from_scope = module.target_type == "host" or engagement_type(engagement) == "web"
+    from_scope = module.target_type == "host" or (module.target_type == "url" and engagement_type(engagement) == "web")
     seen: dict[str, bool] = {}
 
     def add(value: str) -> None:
         try:
-            target = normalise(value)
+            target = parse_target(value)
         except ScopeError:
             return
         matched, production = in_scope(entries, target)
@@ -98,7 +121,48 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
                                 .order_by(Service.host, Service.port))
         for svc in services:
             add(svc.url)
+    if offers_services(engagement, module):
+        for svc in matching_services(session, engagement, module):
+            add(service_target(svc.host, svc.port))
     return list(seen.items())
+
+
+def service_at(session: Session, engagement_id: int, target: str) -> Service | None:
+    """The discovered service behind a host:port target, if it is one."""
+    try:
+        t = parse_target(target)
+    except ScopeError:
+        return None
+    if t.kind != "service":
+        return None
+    return session.exec(select(Service).where(Service.engagement_id == engagement_id, Service.host == t.host,
+                                              Service.port == t.port, Service.protocol == "tcp")).first()
+
+
+def panel_subsets(engagement: Engagement, module: Module) -> dict[str, str]:
+    """Which panels a module gets, as {group: subset}. A web module that is also offered non-web
+    services (testssl.sh on infrastructure engagements) gets a second panel under Infrastructure for
+    them; its Web panel keeps the web targets. subset is "" (all), "web" or "services"."""
+    if offers_services(engagement, module) and module.target_type == "url":
+        return {"web": "web", "infra": "services"}
+    return {module.group: ""}
+
+
+def in_subset(targets: list[tuple[str, bool]], subset: str) -> list[tuple[str, bool]]:
+    if subset == "web":
+        return [t for t in targets if "://" in t[0]]
+    if subset == "services":
+        return [t for t in targets if "://" not in t[0]]
+    return targets
+
+
+def run_all_label(engagement: Engagement, module: Module, subset: str = "") -> str:
+    """What "Run on all N discovered ... services" calls this panel's targets, or "" if not offered."""
+    if module.target_type == "service" or subset == "services":
+        return module.service_label or "/".join(module.service_names)
+    if module.target_type == "url" and engagement_type(engagement) == "infra":
+        return "web"
+    return ""
 
 
 @dataclass
@@ -122,11 +186,11 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
     check_module_allowed(engagement, module)
     choices = dict(target_choices(session, engagement, module))
     if not choices:
-        raise ValueError(no_targets_message(engagement, module))
+        raise ValueError(no_targets_message(engagement, module, session))
     if not target:
         target = next(iter(choices))
     try:
-        target = str(normalise(target))
+        target = str(parse_target(target))
     except ScopeError as exc:
         raise ValueError(f"Invalid target: {exc}") from exc
     if target not in choices:
@@ -137,19 +201,23 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
     options = module.resolve_options(submitted, production, use_defaults, allow_missing=for_display)
     blocked = [opt.empty_message or f"No choices available for '{opt.label}'"
                for opt in module.options() if not opt.choices]
+    svc = service_at(session, engagement.id, target)
     ctx = Context(proxy=engagement.proxy if module.supports_proxy else "", production=production,
-                  web_services=web_services_on(session, engagement.id, target) if module.target_type == "host" else [])
+                  web_services=web_services_on(session, engagement.id, target) if module.target_type == "host" else [],
+                  service_name=svc.name if svc else "", service_tls=bool(svc and svc.tls))
     command = module.build_command(target, options, ctx)
 
     warnings = []
     installed = module.installed()
-    if module.target_type == "url" and module.id != "wafw00f":
+    if module.target_type == "url" and module.id != "wafw00f" and "://" in target:
         wafs = detected_wafs(session, engagement.id, target)
         if wafs:
             warnings.append(f"wafw00f detected a WAF in front of this target ({', '.join(wafs)}). Expect blocked "
                             "requests and misleading results; consider a lower request rate.")
     if engagement.proxy and not module.supports_proxy:
         warnings.append("This tool can't use the engagement's proxy, so its traffic won't appear in Burp")
+    elif engagement.proxy and "://" not in target and module.target_type != "host":
+        warnings.append("This is a non-web service, so its traffic isn't sent through the engagement's proxy")
     return Prepared(target, options, command, production, warnings, result.allowed, result.reason, blocked,
                     installed)
 
@@ -161,13 +229,32 @@ def has_web_services(session: Session, engagement_id: int) -> tuple[bool, bool]:
     return bool(found), any(found)
 
 
-def no_targets_message(engagement: Engagement, module: Module) -> str:
+def no_targets_message(engagement: Engagement, module: Module, session: Session | None = None,
+                       subset: str = "") -> str:
     """Shown in a panel that has no targets to offer."""
+    if subset == "services":
+        return (f"No TLS services discovered yet. Run Nmap first: {module.name} is offered the in-scope services "
+                "where Nmap identifies TLS, or a protocol that can upgrade to it with STARTTLS.")
+    if module.target_type == "service":
+        label = module.service_label or "matching"
+        names = ", ".join(module.service_names)
+        if session is not None:
+            services = list(session.exec(select(Service).where(Service.engagement_id == engagement.id)))
+            named = [s for s in services if module.accepts_service(s.name, s.tls)]
+            if named and not any(identified(s) for s in named):
+                return (f"Nmap named {len(named)} port(s) {names} from the port number only. Run Nmap with "
+                        f"service detection on to confirm them; {module.name} only uses identified services.")
+            if [s for s in services if s.method]:
+                return (f"Nmap hasn't identified an in-scope {label} service ({names}). Run Nmap on more "
+                        "hosts or ports if you expect one.")
+        return f"Run Nmap first. {module.name} is offered the in-scope services where Nmap identifies {names}."
+    if module.no_targets_text:
+        return module.no_targets_text
     if module.target_type == "host":
         return "No suitable targets in scope. Add a hostname or IP to scope."
     if engagement_type(engagement) == "infra":
         if module.id == "testssl":
-            return "No HTTPS web services discovered yet. Run Nmap, then httpx."
+            return "No HTTPS web services discovered yet. Run Nmap first."
         return "No in-scope web services discovered yet. Run Nmap first."
     if module.id == "testssl":
         return "No suitable targets in scope. Add an https:// URL, hostname or IP to scope."
@@ -226,6 +313,11 @@ def detected_wafs(session: Session, engagement_id: int, target: str) -> list[str
 def service_notes(session: Session, engagement_id: int) -> dict[str, str]:
     """Short httpx results for web service URLs, shown next to targets in the dropdowns."""
     notes = {}
+    for svc in session.exec(select(Service).where(Service.engagement_id == engagement_id, Service.url == "",
+                                                  Service.protocol == "tcp")):
+        label = " ".join(p for p in (svc.name + (" (TLS)" if svc.tls else ""), svc.product, svc.version) if p)
+        if label:
+            notes[service_target(svc.host, svc.port)] = label
     for svc in session.exec(select(Service).where(Service.engagement_id == engagement_id, Service.url != "")):
         if svc.probe_live is True:
             notes[svc.url] = f"HTTP {svc.probe_status}" + (f" · {svc.probe_title}" if svc.probe_title else "")

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Fri Dec 18 19:52:10 2026 as: nmap -sT -sV -Pn -T4 -p 2222,2223,2525,2526,2587,2465,2599 -&#45;open -oX nmap_infra.xml -oN nmap_infra.txt 127.0.0.1 -->
+<nmaprun scanner="nmap" args="nmap -sT -sV -Pn -T4 -p 2222,2223,2525,2526,2587,2465,2599 -&#45;open -oX nmap_infra.xml -oN nmap_infra.txt 127.0.0.1" start="1797623530" startstr="Fri Dec 18 19:52:10 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="7" services="2222-2223,2465,2525-2526,2587,2599"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1797623530" endtime="1797623561"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="127.0.0.1" addrtype="ipv4"/>
+<hostnames>
+<hostname name="localhost" type="PTR"/>
+</hostnames>
+<ports><extraports state="closed" count="1">
+<extrareasons reason="conn-refused" count="1" proto="tcp" ports="2599"/>
+</extraports>
+<port protocol="tcp" portid="2222"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="ssh" product="OpenSSH" version="9.6p1 Ubuntu 3ubuntu13.20" extrainfo="Ubuntu Linux; protocol 2.0" ostype="Linux" method="probed" conf="10"><cpe>cpe:/a:openbsd:openssh:9.6p1</cpe><cpe>cpe:/o:linux:linux_kernel</cpe></service></port>
+<port protocol="tcp" portid="2223"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="ssh" product="OpenSSH" version="9.6p1 Ubuntu 3ubuntu13.20" extrainfo="Ubuntu Linux; protocol 2.0" ostype="Linux" method="probed" conf="10"><cpe>cpe:/a:openbsd:openssh:9.6p1</cpe><cpe>cpe:/o:linux:linux_kernel</cpe></service></port>
+<port protocol="tcp" portid="2465"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="lbm" method="table" conf="3"/></port>
+<port protocol="tcp" portid="2525"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="smtp" servicefp="SF-Port2525-TCP:V=7.94SVN%I=7%D=12/18%Time=6B258EF0%P=x86_64-pc-linux-gnu%r(NULL,2A,&quot;220\x20relay\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n&quot;)%r(GetRequest,6A,&quot;220\x20relay\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n500\x20Error:\x20command\x20\&quot;GET\&quot;\x20not\x20recognized\r\n500\x20Error:\x20bad\x20syntax\r\n&quot;)%r(GenericLines,58,&quot;220\x20relay\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n500\x20Error:\x20bad\x20syntax\r\n500\x20Error:\x20bad\x20syntax\r\n&quot;)%r(Hello,45,&quot;220\x20relay\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n501\x20Syntax:\x20EHLO\x20hostname\r\n&quot;)%r(Help,7A,&quot;220\x20relay\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n250\x20Supported\x20commands:\x20AUTH\x20DATA\x20EHLO\x20HELO\x20HELP\x20MAIL\x20NOOP\x20QUIT\x20RCPT\x20RSET\x20VRFY\r\n&quot;);" method="probed" conf="10"/></port>
+<port protocol="tcp" portid="2526"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="smtp" servicefp="SF-Port2526-TCP:V=7.94SVN%I=7%D=12/18%Time=6B258EF0%P=x86_64-pc-linux-gnu%r(NULL,27,&quot;220\x20mx\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n&quot;)%r(GenericLines,55,&quot;220\x20mx\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n500\x20Error:\x20bad\x20syntax\r\n500\x20Error:\x20bad\x20syntax\r\n&quot;)%r(GetRequest,67,&quot;220\x20mx\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n500\x20Error:\x20command\x20\&quot;GET\&quot;\x20not\x20recognized\r\n500\x20Error:\x20bad\x20syntax\r\n&quot;)%r(Hello,42,&quot;220\x20mx\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n501\x20Syntax:\x20EHLO\x20hostname\r\n&quot;)%r(Help,77,&quot;220\x20mx\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n250\x20Supported\x20commands:\x20AUTH\x20DATA\x20EHLO\x20HELO\x20HELP\x20MAIL\x20NOOP\x20QUIT\x20RCPT\x20RSET\x20VRFY\r\n&quot;);" method="probed" conf="10"/></port>
+<port protocol="tcp" portid="2587"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="smtp" servicefp="SF-Port2587-TCP:V=7.94SVN%I=7%D=12/18%Time=6B258EF0%P=x86_64-pc-linux-gnu%r(NULL,29,&quot;220\x20mail\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n&quot;)%r(GenericLines,57,&quot;220\x20mail\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n500\x20Error:\x20bad\x20syntax\r\n500\x20Error:\x20bad\x20syntax\r\n&quot;)%r(GetRequest,69,&quot;220\x20mail\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n500\x20Error:\x20command\x20\&quot;GET\&quot;\x20not\x20recognized\r\n500\x20Error:\x20bad\x20syntax\r\n&quot;)%r(Hello,44,&quot;220\x20mail\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n501\x20Syntax:\x20EHLO\x20hostname\r\n&quot;)%r(Help,82,&quot;220\x20mail\.example\.test\x20Python\x20SMTP\x201\.4\.6\r\n250\x20Supported\x20commands:\x20AUTH\x20DATA\x20EHLO\x20HELO\x20HELP\x20MAIL\x20NOOP\x20QUIT\x20RCPT\x20RSET\x20STARTTLS\x20VRFY\r\n&quot;);" method="probed" conf="10"/></port>
+</ports>
+<times srtt="541" rttvar="1069" to="100000"/>
+</host>
+<runstats><finished time="1797623561" timestr="Fri Dec 18 19:52:41 2026" summary="Nmap done at Fri Dec 18 19:52:41 2026; 1 IP address (1 host up) scanned in 31.19 seconds" elapsed="31.19" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

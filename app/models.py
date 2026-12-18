@@ -32,7 +32,7 @@ class ScopeEntry(SQLModel, table=True):
 
 
 class Service(SQLModel, table=True):
-    """A service discovered by Nmap."""
+    """A service discovered by Nmap (or a web service found by httpx)."""
     id: int | None = Field(default=None, primary_key=True)
     engagement_id: int = Field(foreign_key="engagement.id", index=True)
     job_id: int
@@ -44,6 +44,7 @@ class Service(SQLModel, table=True):
     version: str = ""
     tls: bool = False
     url: str = ""            # set for web services
+    method: str = ""         # Nmap's naming method: "probed" (service detection) or "table" (port number guess)
     in_scope: bool = False
     discovered_at: NaiveDatetime = Field(default_factory=datetime.now)
     # Set by httpx: did the service answer HTTP, and what did it say? None = not probed yet.

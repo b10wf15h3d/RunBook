@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Fri Dec 18 19:49:20 2026 as: nmap -sT -Pn -T3 -p 2465 -&#45;script +smtp-commands,+smtp-open-relay,+smtp-enum-users -oX smtp_2465.xml -oN smtp_2465.txt 127.0.0.1 -->
+<nmaprun scanner="nmap" args="nmap -sT -Pn -T3 -p 2465 -&#45;script +smtp-commands,+smtp-open-relay,+smtp-enum-users -oX smtp_2465.xml -oN smtp_2465.txt 127.0.0.1" start="1797623360" startstr="Fri Dec 18 19:49:20 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1" services="2465"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1797623360" endtime="1797623380"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="127.0.0.1" addrtype="ipv4"/>
+<hostnames>
+<hostname name="localhost" type="PTR"/>
+</hostnames>
+<ports><port protocol="tcp" portid="2465"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="lbm" method="table" conf="3"/><script id="smtp-commands" output="smtps.example.test, SIZE 33554432, 8BITMIME, SMTPUTF8, HELP"/><script id="smtp-open-relay" output="Server doesn&apos;t seem to be an open relay, all tests failed"/><script id="smtp-enum-users" output="&#xa;  Method VRFY returned a unhandled status code.&#xa;"/></port>
+</ports>
+<times srtt="110" rttvar="5000" to="100000"/>
+</host>
+<runstats><finished time="1797623380" timestr="Fri Dec 18 19:49:40 2026" summary="Nmap done at Fri Dec 18 19:49:40 2026; 1 IP address (1 host up) scanned in 20.07 seconds" elapsed="20.07" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

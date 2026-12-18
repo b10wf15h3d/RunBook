@@ -87,6 +87,9 @@ button:disabled { opacity: .55; cursor: wait; }
 .field-label { font-size: 12px; color: var(--text-2); margin-top: 4px; }
 .panel-actions { margin-top: auto; padding-top: 4px; }
 .panel-actions .run { flex: 1; }
+.run-all-row { display: flex; flex-direction: column; gap: 4px; }
+.run-all-row:empty { display: none; }
+.run-all { width: 100%; }
 .run-error, .scope-state { color: var(--danger); }
 .note { font-size: 12px; color: var(--warning); background: var(--warning-bg); border-radius: var(--radius); padding: 6px 8px; margin: 4px 0 0; white-space: pre-wrap; }
 .note-danger { color: var(--danger); background: var(--danger-bg); }

@@ -116,6 +116,7 @@ step "Testing tools"
 TOOLS=(
   nmap:nmap httpx-toolkit:httpx-toolkit katana:katana whatweb:whatweb wafw00f:wafw00f
   testssl:testssl.sh nikto:nikto nuclei:nuclei feroxbuster:feroxbuster ffuf:ffuf
+  ssh-audit:ssh-audit dig:bind9-dnsutils
   dir:/usr/share/seclists:seclists pipx:pipx
 )
 missing=()
@@ -172,19 +173,36 @@ fi
 
 # --- 4. Optional sudo rule for the Tool check page ----------------------------------------------
 RULE=/etc/sudoers.d/runbook-installs
-PACKAGES="nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf seclists pipx"
-if [[ ! -f $RULE ]]; then
+PACKAGES="nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils seclists pipx"
+rule_state=missing
+if [[ -f $RULE ]]; then
+  rule_state=current
+  # A rule added by an older RunBook doesn't cover tools added since. The file is readable only by root.
+  for p in $PACKAGES; do
+    sudo grep -qE -- "install -y $p(,|\$)" "$RULE" 2>/dev/null || rule_state=outdated
+  done
+  [[ $rule_state == current ]] && ok "sudo rule for Tool check installs ($RULE)"
+fi
+if [[ $rule_state != current ]]; then
+  if [[ $rule_state == outdated ]]; then verb=Update; done_word=updated; else verb=Add; done_word=added; fi
   add_rule=0
   if [[ $SUDO_RULE == yes ]]; then
     add_rule=1
   elif [[ -t 0 ]] && (( ! ASSUME_YES )); then
     step "Installing tools from RunBook (optional)"
-    echo "  RunBook's Tool check page can install missing tools for you. That needs a sudo rule"
-    echo "  letting $(id -un) run only these commands without a password:"
+    if [[ $rule_state == outdated ]]; then
+      echo "  Your sudo rule for the Tool check page was added by an older RunBook and doesn't cover the"
+      echo "  newer tools. Updating it lets $(id -un) run only these commands without a password:"
+    else
+      echo "  RunBook's Tool check page can install missing tools for you. That needs a sudo rule"
+      echo "  letting $(id -un) run only these commands without a password:"
+    fi
     echo "    apt-get update"
     echo "    apt-get install -y <one of: $PACKAGES>"
-    read -r -p "  Add the rule? [y/N] " answer
+    read -r -p "  $verb the rule? [y/N] " answer
     [[ $answer =~ ^[Yy]$ ]] && add_rule=1
+  elif [[ $rule_state == outdated ]]; then
+    warn "$RULE doesn't cover the newer tools. Run: bash setup.sh --sudo-rule"
   fi
   if (( add_rule )); then
     apt=$(command -v apt-get)
@@ -194,9 +212,9 @@ if [[ ! -f $RULE ]]; then
     echo "$(id -un) ALL=(root) NOPASSWD: $cmds" > "$tmp"
     if sudo visudo -cf "$tmp" >/dev/null; then
       sudo install -m 0440 -o root -g root "$tmp" "$RULE"
-      ok "added $RULE (remove it any time with: sudo rm $RULE)"
+      ok "$done_word $RULE (remove it any time with: sudo rm $RULE)"
     else
-      warn "the sudo rule didn't validate, so it wasn't added"
+      warn "the sudo rule didn't validate, so it wasn't changed"
     fi
     rm -f "$tmp"
   fi

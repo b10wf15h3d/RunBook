@@ -26,7 +26,7 @@ TOOLS = {
 HELP = """stand-in help
 -sT -sS -sV -Pn --top-ports --open -oX -oN
 -a, --aggression=LEVEL  --log-json=FILE  --proxy <host:port>
---jsonfile <file> --warnings <batch|off> --ip <ip> -p, --protocols -U, --vulnerable -S, --server-defaults
+--jsonfile <file> --warnings <batch|off> --ip <ip> --starttls <protocol> -p, --protocols -U, --vulnerable -S, --server-defaults
 -h -Tuning -Pause -maxtime -Format -output -ask -nointeractive -useproxy
 -u -tags -as -s -etags -rl -ni -proxy -duc -jle
 -d -fs -cs -jc -kf -hl -ct -j -o
@@ -35,6 +35,8 @@ HELP = """stand-in help
 -j, --json-output -m, --use-method -i -x -k -d --colours --no-follow
 -a, --findall -r, --noredirect -f, --format -V, --version
 -sc -title -server -cl -location -ip -probe -td -fr -fhr -proxy, -http-proxy
+--script -j, --json -t, --timeout --skip-rate-test # ssh-audit v0.0-fake
++[no]cmd +[no]all +[no]comments +[no]question +[no]answer +timeout=### +tries=###
 """
 
 
@@ -54,6 +56,8 @@ def main(tool: str) -> int:
             out = arg[len(out_flag):]
         elif arg == out_flag and i + 1 < len(args):
             out = args[i + 1]
+    if tool == "nmap" and any("smtp-" in a for a in args):   # the SMTP module's script scan
+        fixture = os.environ.get("FAKE_SMTP_FIXTURE", "smtp_relay.xml")
     fixture = os.environ.get(f"FAKE_{tool.upper()}_FIXTURE", fixture)
     delay = float(os.environ.get("FAKE_DELAY", "0.05"))
     lines = int(os.environ.get("FAKE_LINES", "5"))

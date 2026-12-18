@@ -1,0 +1,45 @@
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 49105
+;; flags: qr aa rd ra ad; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 0
+
+;; QUESTION SECTION:
+;weak.test.			IN	MX
+
+;; ANSWER SECTION:
+weak.test.		300	IN	MX	10 mail.weak.test.
+
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 65175
+;; flags: qr aa rd ra ad; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 0
+
+;; QUESTION SECTION:
+;weak.test.			IN	TXT
+
+;; ANSWER SECTION:
+weak.test.		300	IN	TXT	"v=spf1 a mx +all"
+weak.test.		300	IN	TXT	"v=spf1 include:other.test ~all"
+
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 59375
+;; flags: qr aa rd ra ad; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 0
+
+;; QUESTION SECTION:
+;_dmarc.weak.test.		IN	TXT
+
+;; ANSWER SECTION:
+_dmarc.weak.test.	300	IN	TXT	"v=DMARC1; p=none; pct=50"
+
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 31355
+;; flags: qr aa rd ra ad; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 0
+
+;; QUESTION SECTION:
+;google._domainkey.weak.test.	IN	TXT
+
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 23459
+;; flags: qr aa rd ra ad; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 0
+
+;; QUESTION SECTION:
+;selector1._domainkey.weak.test.	IN	TXT
+

@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 from app.core import (ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, command_text, create_job,
                       delete_engagement, engagement_folder, engagement_type, has_web_services, no_targets_message,
-                      prepare, scope_entries, service_notes, target_choices)
+                      in_subset, panel_subsets, prepare, run_all_label, scope_entries, service_notes, target_choices)
 from app.db import get_session, init_db, log_activity, session_scope
 from app.jobs import ACTIVE, runner
 from app.models import Activity, Engagement, Finding, Job, ScopeEntry, Service
@@ -219,7 +219,8 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
     for group_id in GROUPS_FOR_TYPE[kind]:
         group = {"id": group_id, "label": GROUP_LABELS[group_id], "panels": [], "placeholder": ""}
         groups.append(group)
-        modules = [m for m in all_modules() if m.group == group_id]
+        modules = [(m, panel_subsets(engagement, m)[group_id]) for m in all_modules()
+                   if group_id in panel_subsets(engagement, m)]
         if not modules:
             group["placeholder"] = "No modules in this group yet."
             continue
@@ -228,8 +229,8 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
             group["placeholder"] = ("Nmap found web services, but none of them are in scope." if web_found else
                                     "Run Nmap first. Web tools appear here once web services are found.")
             continue
-        for module in modules:
-            group["panels"].append(_panel(session, engagement, module))
+        for module, subset in modules:
+            group["panels"].append(_panel(session, engagement, module, subset))
 
     jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement_id)
                              .order_by(col(Job.id).desc()).limit(25)))
@@ -247,9 +248,12 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
                 delete_error=request.query_params.get("delete_error", ""))
 
 
-def _panel(session: Session, engagement: Engagement, module) -> dict:
-    targets = target_choices(session, engagement, module)
-    panel = {"module": module, "targets": targets, "error": "", "prepared": None, "options": []}
+def _panel(session: Session, engagement: Engagement, module, subset: str = "") -> dict:
+    targets = in_subset(target_choices(session, engagement, module), subset)
+    label = run_all_label(engagement, module, subset)
+    panel = {"module": module, "targets": targets, "error": "", "prepared": None, "options": [], "subset": subset,
+             "key": module.id + (f":{subset}" if subset else ""),
+             "run_all": f"Run on all {len(targets)} discovered {label} services" if label and len(targets) > 1 else ""}
     try:
         if targets:
             prepared = prepare(session, engagement, module, targets[0][0], {}, use_defaults=True, for_display=True)
@@ -257,7 +261,7 @@ def _panel(session: Session, engagement: Engagement, module) -> dict:
             panel["command"] = command_text(prepared.command)
             panel["options"] = module.options()
         else:
-            panel["error"] = no_targets_message(engagement, module)
+            panel["error"] = no_targets_message(engagement, module, session, subset)
     except ValueError as exc:
         panel["error"] = str(exc)
     return panel
@@ -359,6 +363,59 @@ async def run_module(engagement_id: int, module_id: str, request: Request):
         job_id = job.id
     runner.enqueue(job_id)
     return {"job_id": job_id, "command": actual, "matches_preview": expected == actual}
+
+
+@app.post("/engagements/{engagement_id}/modules/{module_id}/run-all")
+async def run_module_on_all(engagement_id: int, module_id: str, request: Request):
+    """Queue one job per discovered service the module is offered. Every target is checked first, and
+    nothing is queued unless all of them pass. Jobs still run one at a time.
+    On production targets, options with a gentler production default always use it."""
+    form = await request.form()
+    with session_scope() as session:
+        engagement = get_engagement(session, engagement_id)
+        module = get_module(module_id)
+        if not module:
+            raise HTTPException(404, "Unknown module")
+        subset = str(form.get("subset", ""))
+        if subset not in panel_subsets(engagement, module).values() or not run_all_label(engagement, module, subset):
+            return JSONResponse({"error": f"{module.name} can't be run on all discovered services here"},
+                                status_code=400)
+        submitted = _option_values(form)
+        targets = in_subset(target_choices(session, engagement, module), subset)
+        if not targets:
+            return JSONResponse({"error": no_targets_message(engagement, module, session, subset)}, status_code=400)
+        expected = form.get("expected_count")
+        if expected is not None and str(expected) != str(len(targets)):
+            return JSONResponse({"error": f"The list of services changed (now {len(targets)}). Reload the page "
+                                          "and check it before running on all of them."}, status_code=409)
+        plans, errors = [], []
+        for target, production in targets:
+            options = dict(submitted)
+            if production:
+                for opt in module.options():
+                    if opt.production_default is not None:
+                        options[opt.name] = opt.production_default
+            try:
+                prepared = prepare(session, engagement, module, target, options)
+                if not prepared.allowed:
+                    errors.append(f"{target}: {prepared.reason}")
+                elif prepared.blocked:
+                    errors.append(f"{target}: {prepared.blocked[0]}")
+                elif not prepared.installed:
+                    errors.append(f"{module.binary} is not installed or not on PATH")
+                else:
+                    plans.append((target, options))
+            except ValueError as exc:
+                errors.append(f"{target}: {exc}")
+        if errors:
+            return JSONResponse({"error": "Nothing was queued. " + "; ".join(dict.fromkeys(errors))}, status_code=400)
+        job_ids = [create_job(session, engagement, module, target, options).id for target, options in plans]
+        log_activity(session, engagement_id, "run on all",
+                     f"{module.name}: {len(job_ids)} job(s) queued, one per discovered "
+                     f"{run_all_label(engagement, module, subset)} service (jobs #{job_ids[0]} to #{job_ids[-1]})")
+    for job_id in job_ids:
+        runner.enqueue(job_id)
+    return {"job_ids": job_ids, "count": len(job_ids)}
 
 
 @app.get("/engagements/{engagement_id}/status")

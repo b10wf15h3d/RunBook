@@ -117,13 +117,14 @@ class NmapModule(Module):
                 protocol = port.get("protocol", "tcp")
                 portid = int(port.get("portid", "0"))
                 svc = port.find("service")
-                name = product = version = extra = ""
+                name = product = version = extra = method = ""
                 tls = False
                 if svc is not None:
                     name = svc.get("name", "")
                     product = svc.get("product", "")
                     version = svc.get("version", "")
                     extra = svc.get("extrainfo", "")
+                    method = svc.get("method", "")
                     tls = svc.get("tunnel") == "ssl" or name in ("https", "ssl/http", "https-alt")
                 url = ""
                 if protocol == "tcp" and _is_web(name, tls):
@@ -131,7 +132,7 @@ class NmapModule(Module):
                     host_part = f"[{display}]" if ":" in display else display
                     default = (scheme == "http" and portid == 80) or (scheme == "https" and portid == 443)
                     url = f"{scheme}://{host_part}" + ("" if default else f":{portid}")
-                services.append(ServiceData(display, portid, protocol, name, product, version, tls, url))
+                services.append(ServiceData(display, portid, protocol, name, product, version, tls, url, method))
                 detail = " ".join(p for p in (product, version, f"({extra})" if extra else "") if p)
                 findings.append(FindingData(
                     title=f"Open port {portid}/{protocol}: {name or 'unknown'}" + (" (web)" if url else ""),

@@ -5,7 +5,7 @@ import json
 import shutil
 from pathlib import Path
 
-from app.scope import ScopeError, normalise
+from app.scope import ScopeError, parse_target
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
 
 # testssl.sh's own severity ratings, mapped onto RunBook's scale. OK, INFO and DEBUG aren't findings.
@@ -13,6 +13,13 @@ SEVERITY = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "
 # Exit codes of 241 and above are testssl.sh's own errors (bad arguments, can't connect, and so on).
 # Lower values are returned after a completed scan.
 COMPLETED = tuple(range(0, 241))
+# On External infrastructure engagements testssl.sh is also offered non-web TLS services Nmap identified.
+# Services that start in plain text and upgrade with STARTTLS: Nmap's service name -> testssl.sh's --starttls name.
+STARTTLS = {"smtp": "smtp", "submission": "smtp", "lmtp": "lmtp", "pop3": "pop3", "imap": "imap", "ftp": "ftp",
+            "ldap": "ldap", "nntp": "nntp", "xmpp-client": "xmpp", "xmpp-server": "xmpp-server",
+            "postgresql": "postgres", "mysql": "mysql", "sieve": "sieve"}
+# Services that use TLS from the start, by Nmap's name. Nmap also marks others it saw TLS on (tunnel="ssl").
+IMPLICIT_TLS = {"smtps", "imaps", "pop3s", "ldapssl", "ftps", "ftps-data", "snews", "ircs-u", "xmpps"}
 
 
 class TestsslModule(Module):
@@ -25,7 +32,9 @@ class TestsslModule(Module):
     ok_exit_codes = COMPLETED
     order = 25
     apt_package = "testssl.sh"
-    expected_flags = ("--jsonfile", "--warnings", "--ip", "--proxy", "-p", "-U", "-S")
+    expected_flags = ("--jsonfile", "--warnings", "--ip", "--proxy", "-p", "-U", "-S", "--starttls")
+    service_names = tuple(sorted(set(STARTTLS) | IMPLICIT_TLS))
+    service_label = "TLS"
 
     def help_command(self) -> list[str]:
         return [self.command_name(), "--help"]
@@ -42,7 +51,21 @@ class TestsslModule(Module):
         return "testssl"
 
     def accepts_target(self, target: str) -> bool:
-        return target.startswith("https://")
+        # https:// web targets, or a host:port service (only ever offered on infrastructure engagements)
+        return target.startswith("https://") or "://" not in target
+
+    def accepts_service(self, name: str, tls: bool) -> bool:
+        name = name.lower()
+        if tls or name in IMPLICIT_TLS:
+            return True
+        return name in STARTTLS
+
+    @staticmethod
+    def starttls_for(ctx: Context) -> str:
+        """--starttls protocol for a plain-text service that upgrades to TLS, or "" for TLS from the start."""
+        if ctx.service_tls or ctx.service_name.lower() in IMPLICIT_TLS:
+            return ""
+        return STARTTLS.get(ctx.service_name.lower(), "")
 
     def options(self) -> list[Option]:
         return [
@@ -61,7 +84,7 @@ class TestsslModule(Module):
     @staticmethod
     def host_port(target: str) -> str:
         try:
-            t = normalise(target)
+            t = parse_target(target)
         except ScopeError as exc:
             raise ValueError(str(exc)) from exc
         host = f"[{t.host}]" if ":" in t.host else t.host
@@ -72,7 +95,10 @@ class TestsslModule(Module):
         cmd += {"full": [], "protocols": ["-p"], "vulns": ["-U"], "cert": ["-S", "-h"]}[opts["profile"]]
         if opts["ips"] == "one":
             cmd += ["--ip", "one"]
-        if ctx.proxy:
+        starttls = self.starttls_for(ctx) if "://" not in target else ""
+        if starttls:
+            cmd += ["--starttls", starttls]
+        if ctx.proxy and "://" in target:   # Burp only makes sense for web traffic
             cmd += ["--proxy", self.proxy_hostport(ctx.proxy)]
         cmd.append(self.host_port(target))
         return cmd
