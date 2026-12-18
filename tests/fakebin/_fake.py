@@ -24,7 +24,7 @@ TOOLS = {
 
 # Help text listing every flag the modules use, so the tool check's flag test passes.
 HELP = """stand-in help
--sT -sS -sV -Pn --top-ports --open -oX -oN
+-sT -sS -sU -sV -Pn --top-ports --open -oX -oN --privileged --version-light
 -a, --aggression=LEVEL  --log-json=FILE  --proxy <host:port>
 --jsonfile <file> --warnings <batch|off> --ip <ip> --starttls <protocol> -p, --protocols -U, --vulnerable -S, --server-defaults
 -h -Tuning -Pause -maxtime -Format -output -ask -nointeractive -useproxy
@@ -58,6 +58,8 @@ def main(tool: str) -> int:
             out = args[i + 1]
     if tool == "nmap" and any("smtp-" in a for a in args):   # the SMTP module's script scan
         fixture = os.environ.get("FAKE_SMTP_FIXTURE", "smtp_relay.xml")
+    elif tool == "nmap" and "-sU" in args:                    # the Nmap UDP module
+        fixture = os.environ.get("FAKE_NMAP_UDP_FIXTURE", "nmap_udp.xml")
     fixture = os.environ.get(f"FAKE_{tool.upper()}_FIXTURE", fixture)
     delay = float(os.environ.get("FAKE_DELAY", "0.05"))
     lines = int(os.environ.get("FAKE_LINES", "5"))

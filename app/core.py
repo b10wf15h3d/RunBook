@@ -29,8 +29,10 @@ def engagement_type(engagement: Engagement) -> str:
 
 
 def module_allowed(engagement: Engagement, module: Module) -> bool:
-    """Does the module belong to one of the groups this engagement's type offers?"""
-    return module.group in GROUPS_FOR_TYPE[engagement_type(engagement)]
+    """Does the module belong to one of the groups this engagement's type offers (and, if it names
+    engagement types, is this one of them)?"""
+    kind = engagement_type(engagement)
+    return module.group in GROUPS_FOR_TYPE[kind] and (not module.engagement_types or kind in module.engagement_types)
 
 
 def check_module_allowed(engagement: Engagement, module: Module) -> None:
@@ -143,6 +145,8 @@ def panel_subsets(engagement: Engagement, module: Module) -> dict[str, str]:
     """Which panels a module gets, as {group: subset}. A web module that is also offered non-web
     services (testssl.sh on infrastructure engagements) gets a second panel under Infrastructure for
     them; its Web panel keeps the web targets. subset is "" (all), "web" or "services"."""
+    if not module_allowed(engagement, module):
+        return {}
     if offers_services(engagement, module) and module.target_type == "url":
         return {"web": "web", "infra": "services"}
     return {module.group: ""}
@@ -201,6 +205,7 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
     options = module.resolve_options(submitted, production, use_defaults, allow_missing=for_display)
     blocked = [opt.empty_message or f"No choices available for '{opt.label}'"
                for opt in module.options() if not opt.choices]
+    blocked += module.blocked(options)
     svc = service_at(session, engagement.id, target)
     ctx = Context(proxy=engagement.proxy if module.supports_proxy else "", production=production,
                   web_services=web_services_on(session, engagement.id, target) if module.target_type == "host" else [],
@@ -343,6 +348,8 @@ def create_job(session: Session, engagement: Engagement, module: Module, target:
         raise ValueError(prepared.reason)
     if not module.installed():
         raise ValueError(f"{module.binary} is not installed or not on PATH")
+    if prepared.blocked:
+        raise ValueError(prepared.blocked[0])
     job = Job(
         engagement_id=engagement.id, module=module.id, target=prepared.target,
         options=json.dumps(prepared.options), command=json.dumps(prepared.command),

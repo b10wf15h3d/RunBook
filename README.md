@@ -4,7 +4,7 @@ RunBook is a single-user web portal for the routine checks of a web application 
 
 You set up an engagement with its dates and in-scope targets. Then you run tools one at a time, check each command before it runs, and watch the output live. RunBook keeps the raw output of every job as evidence and parses it into findings you can triage. It handles the repeatable baseline, so you have more time for manual testing.
 
-**Modules:** Nmap, httpx, Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf, plus ssh-audit, SMTP (Nmap's SMTP scripts) and Mail DNS records (SPF, DKIM, DMARC) for infrastructure tests. Services that Nmap finds become targets for the tools that handle them.
+**Modules:** Nmap, Nmap UDP, httpx, Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf, plus ssh-audit, SMTP (Nmap's SMTP scripts) and Mail DNS records (SPF, DKIM, DMARC) for infrastructure tests. Services that Nmap finds become targets for the tools that handle them.
 
 ## What it does
 
@@ -36,8 +36,9 @@ Run it as your normal user, not root. It uses `sudo` where needed and asks for y
 2. creates the `.venv` virtual environment and installs RunBook's Python packages. A broken `.venv` left by an earlier failed attempt is detected and rebuilt.
 3. creates `config.toml` from `config.example.toml`, if there isn't one
 4. checks for every testing tool and, after one confirmation, installs the missing ones with apt: `nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils seclists pipx`. It then installs shcheck with pipx and downloads Nuclei's templates.
-5. offers to add the optional sudo rule that lets the Tool check page install tools later (see below). If you added the rule with an older RunBook, it offers to update it so it covers the newer tools.
-6. runs the test suite, which uses stand-in tools and doesn't touch the network or any target
+5. offers to give nmap raw socket capabilities, so Nmap UDP and SYN scans run without sudo (see [UDP and SYN scans](#udp-and-syn-scans))
+6. offers to add the optional sudo rule that lets the Tool check page install tools later (see below). If you added the rule with an older RunBook, it offers to update it so it covers the newer tools.
+7. runs the test suite, which uses stand-in tools and doesn't touch the network or any target
 
 It's safe to run again at any time: it only installs what's missing. If something can't be installed, for example a package your apt sources don't have, it carries on and lists it as a warning at the end.
 
@@ -49,6 +50,7 @@ Options:
 | `--no-tools` | Set up RunBook only, not the testing tools |
 | `--skip-tests` | Don't run the test suite at the end |
 | `--sudo-rule` | Add the Tool check install rule without asking |
+| `--nmap-caps` | Give nmap raw socket capabilities without asking |
 
 RunBook needs Python 3.11 or newer, and it's tested on Python 3.14, the current Kali version.
 
@@ -79,7 +81,7 @@ Open **Tool check** in the top bar before using RunBook on client work, and agai
 - **Flags RunBook uses:** RunBook runs the tool's help command and looks for every option its module passes. *Not found* usually means the option was renamed or removed in your version, so that module's command may fail until the module is updated.
 - **Install:** for a tool that's missing, an Install button (see below), or the command to run in a terminal.
 
-There's also an **Environment** section: whether the results folder is writable, how many wordlists each wordlist folder has, whether RunBook is running as root, and whether Nmap SYN scans are available.
+There's also an **Environment** section: whether the results folder is writable, how many wordlists each wordlist folder has, whether RunBook is running as root, and whether Nmap SYN and UDP scans are available. If they aren't, it has a **Set capabilities** button.
 
 ### Installing missing tools
 
@@ -87,8 +89,9 @@ RunBook runs as your normal user, so it can't install packages by itself. When y
 
 - `apt-get update`
 - `apt-get install -y` followed by one of: `nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils seclists pipx`
+- `setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap`, exactly, for the Set capabilities button
 
-A rule added by an older RunBook doesn't include the newer packages; run `bash setup.sh --sudo-rule` to update it.
+A rule added by an older RunBook doesn't include the newer packages or the `setcap` command; run `bash setup.sh --sudo-rule` to update it.
 
 With the rule in place, each missing tool on the Tool check page has an **Install** button, and so does SecLists if its wordlists are missing. The install runs in the background, one at a time, with its output shown on the page. It's saved to `logs/installs/` (RunBook's own logs, kept apart from client evidence) and recorded on the App activity page. The page only ever installs those packages. shcheck is the exception: it isn't a Kali package, so its Install button runs `pipx install shcheck` as your user, which needs no sudo. If pipx itself is missing, the page offers to install it first.
 
@@ -160,13 +163,29 @@ results/<engagement>-<id>/<module>/<YYYY-MM-DD_HHMMSS>_job<id>/
 
 Re-running a test always creates a new folder. You can set a different results folder per engagement, for example a folder where you already keep client evidence. Results, logs and the database are excluded from Git by `.gitignore`.
 
+## UDP and SYN scans
+
+UDP (`-sU`) and SYN (`-sS`) scans need raw sockets, which normally means root. RunBook doesn't run scans with sudo. Instead, the nmap program itself is given just the network capabilities it needs, once:
+
+```bash
+sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap
+```
+
+`setup.sh` offers to do this, and Tool check has a **Set capabilities** button. RunBook then adds `--privileged` to UDP and SYN scans, which tells Nmap to use the capabilities: without it, Nmap refuses these scans for a normal user even when it has them.
+
+- This gives nmap raw network access, not root: it can't read other users' files or change the system. Any user on the machine can then send raw packets with nmap, which is fine on a single-user Kali box.
+- **Updating nmap removes the capabilities**, because the update replaces the file. Tool check then shows *not available*; use **Set capabilities** again.
+- Until the capabilities are set, the Nmap UDP panel and a SYN scan in the Nmap panel say why and Run is disabled. TCP connect scans always work.
+- The Set capabilities button needs the sudo rule (see [Installing missing tools](#installing-missing-tools)), which allows only that exact `setcap` command. Without the rule, the page shows the command to run in a terminal.
+
 ## Notes on the tools
 
-- **Nmap** defaults to a TCP connect scan (`-sT`), so it doesn't need root. For SYN scans (`-sS`), give only the nmap binary the capabilities it needs, rather than running RunBook as root:
-  ```bash
-  sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip "$(command -v nmap)"
-  ```
-  Some Nmap features also need `--privileged`, which RunBook doesn't add. Use TCP connect scans if anything misbehaves.
+- **Nmap** defaults to a TCP connect scan (`-sT`), so it doesn't need root. SYN scans (`-sS`) need raw socket access: see [UDP and SYN scans](#udp-and-syn-scans).
+- **Nmap UDP** finds UDP services (DNS, SNMP, NTP, IKE, IPMI, SIP and others). It's offered on External infrastructure engagements, in the Discovery group.
+  - UDP is slow, because hosts rate-limit the replies that show a port is closed. The choices are the top 20, top 100 or top 1000 UDP ports, or a list of common UDP services; there's no "all ports". Production targets default to the top 20 and polite timing (`-T2`).
+  - Light service detection (`-sV --version-light`) is on by default. It identifies services, and a silent port that answers a service probe counts as open.
+  - A port that never replies is *open|filtered*: it may be open, or a firewall may drop the probe. These are listed in one finding but aren't recorded as services, so no other tool is offered them. Ports that replied are recorded as UDP services under *Discovered services*.
+  - Results are saved as `nmap-udp.xml` and `nmap-udp.txt`.
 - **Nikto** sometimes exits with code 1 after a completed scan, so RunBook accepts exit codes 0 and 1 for Nikto. The output is parsed either way. Its findings are marked *unrated*, because Nikto doesn't rate severity.
 - **httpx** (ProjectDiscovery) runs against a host, IP or network. It probes the web services already discovered there (for example by Nmap), or common web ports if none have been found or you choose *Common web ports*.
   - Results are stored on the discovered services: status, title, server and technologies, or *No response*. They're shown in the Discovered services table and next to each target in the web modules' dropdowns.
@@ -260,4 +279,4 @@ Stack: Python 3.11+, FastAPI, Uvicorn, SQLite (SQLModel), Jinja2 templates, plai
 
 ## Not built yet
 
-UDP services, more infrastructure modules (such as FTP, RDP and SNMP), a built-in security headers and cookie check, per-target authentication (session cookies or headers), evidence export and deletion, a Docker image, reporting, retest comparison, notifications, and a "run baseline" sequence.
+tools for UDP services (such as SNMP and IKE), more infrastructure modules (such as FTP and RDP), a built-in security headers and cookie check, per-target authentication (session cookies or headers), evidence export and deletion, a Docker image, reporting, retest comparison, notifications, and a "run baseline" sequence.

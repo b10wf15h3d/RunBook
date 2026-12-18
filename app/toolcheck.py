@@ -28,9 +28,12 @@ from app.db import log_activity, session_scope
 from app.jobs import strip_ansi
 from app.registry import all_modules
 from modules.base import Module
+from modules.nmap import CAPABILITIES, clear_raw_cache, nmap_path, raw_sockets_available
 
 CACHE_SECONDS = 600
 SECLISTS = "seclists"
+# Not a package: giving nmap raw socket capabilities, offered on the page like an install.
+NMAP_CAPS = "nmap-capabilities"
 MAX_INSTALL_LINES = 3000
 _VERSION_RE = re.compile(r"v?\d+\.\d+")
 
@@ -150,13 +153,19 @@ def environment_checks() -> list[EnvCheck]:
     else:
         checks.append(EnvCheck("Running as", "ok", "a normal user"))
 
-    nmap = shutil.which("nmap")
-    if nmap:
-        caps = _run(["getcap", nmap]) if shutil.which("getcap") else ""
-        syn = os.geteuid() == 0 or "cap_net_raw" in caps
-        checks.append(EnvCheck("Nmap SYN scans (-sS)", "ok" if syn else "warn",
-                               "available" if syn else "not available: nmap has no raw socket capability. "
-                               "TCP connect scans (-sT) still work. See the README to enable -sS."))
+    if shutil.which("nmap"):
+        clear_raw_cache()
+        if os.geteuid() == 0:
+            checks.append(EnvCheck("Nmap SYN and UDP scans", "ok", "available (running as root)"))
+        elif raw_sockets_available():
+            checks.append(EnvCheck("Nmap SYN and UDP scans", "ok",
+                                   f"available: {nmap_path()} has raw socket capabilities"))
+        else:
+            checks.append(EnvCheck(
+                "Nmap SYN and UDP scans", "warn",
+                f"not available: {nmap_path()} has no raw socket capabilities, so Nmap UDP and SYN scans can't "
+                "run. TCP connect scans (-sT) still work. Updating nmap removes the capabilities, so set them "
+                "again afterwards.", install=NMAP_CAPS))
     return checks
 
 
@@ -173,6 +182,8 @@ def installable_packages() -> dict[str, tuple[str, str]]:
         elif m.pipx_package:
             packages.setdefault(m.pipx_package, ("pipx", m.name))
     packages[SECLISTS] = ("apt", "SecLists wordlists")
+    if shutil.which("nmap"):
+        packages[NMAP_CAPS] = ("setcap", "Nmap raw socket capabilities")
     packages["pipx"] = ("apt", "pipx")
     return packages
 
@@ -191,12 +202,24 @@ def install_commands(package: str) -> list[list[str]]:
     if method == "pipx":
         return [[shutil.which("pipx") or "pipx", "install", package]]
     prefix = [] if os.geteuid() == 0 else ["sudo", "-n"]
+    if method == "setcap":
+        return [prefix + setcap_command()]
     return [prefix + [apt_get(), "update"], prefix + [apt_get(), "install", "-y", package]]
 
 
+def setcap_command() -> list[str]:
+    """The one command that gives nmap its capabilities. The sudo rule allows exactly this."""
+    # The same path setup.sh writes into the sudo rule, or sudo won't match it.
+    setcap = "/usr/sbin/setcap" if os.path.exists("/usr/sbin/setcap") else (shutil.which("setcap") or "/usr/sbin/setcap")
+    return [setcap, CAPABILITIES, nmap_path()]
+
+
 def manual_command(package: str) -> str:
-    if installable_packages().get(package, ("apt",))[0] == "pipx":
+    method = installable_packages().get(package, ("apt",))[0]
+    if method == "pipx":
         return f"pipx install {package}"
+    if method == "setcap":
+        return f"sudo setcap {CAPABILITIES} {nmap_path()}"
     return f"sudo apt update && sudo apt install -y {package}"
 
 
@@ -205,12 +228,13 @@ def can_install(package: str) -> bool:
     method = installable_packages().get(package, ("apt",))[0]
     if method == "pipx":
         return shutil.which("pipx") is not None
+    command = setcap_command() if method == "setcap" else [apt_get(), "install", "-y", package]
     if os.geteuid() == 0:
-        return shutil.which("apt-get") is not None
+        return shutil.which(command[0]) is not None
     if not shutil.which("sudo"):
         return False
     try:
-        result = subprocess.run(["sudo", "-n", "-l", apt_get(), "install", "-y", package],
+        result = subprocess.run(["sudo", "-n", "-l"] + command,
                                 capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -242,6 +266,9 @@ class Installer:
             if not can_install(package):
                 if installable_packages()[package][0] == "pipx":
                     raise ValueError("pipx isn't installed. Install pipx first, then try again.")
+                if installable_packages()[package][0] == "setcap":
+                    raise ValueError("RunBook isn't allowed to set nmap's capabilities. Run bash setup.sh --sudo-rule "
+                                     f"to allow it, or run this in a terminal: {manual_command(package)}")
                 raise ValueError(f"RunBook isn't allowed to install packages. Run this in a terminal instead: "
                                  f"{manual_command(package)}")
             self.package, self.status, self.lines = package, "running", []
@@ -274,9 +301,14 @@ class Installer:
                 self.status = "done" if ok else "failed"
                 self.finished = datetime.now()
             clear_cache()
+            clear_raw_cache()
             with session_scope() as session:
-                log_activity(session, None, "tool installed" if ok else "tool install failed",
-                             f"{package}. Log: {self.log_path}")
+                if package == NMAP_CAPS:
+                    log_activity(session, None, "nmap capabilities set" if ok else "setting nmap capabilities failed",
+                                 f"{' '.join(setcap_command())}. Log: {self.log_path}")
+                else:
+                    log_activity(session, None, "tool installed" if ok else "tool install failed",
+                                 f"{package}. Log: {self.log_path}")
 
     def _install(self, package: str) -> bool:
         ok = True

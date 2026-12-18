@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Fri Dec 18 21:05:10 2026 as: /usr/local/bin/nmap-capt -sU -&#45;privileged -Pn -sV -&#45;version-light -T4 -p 5353,9161,9999 -&#45;open -oX nmap-udp.xml -oN nmap-udp.txt 127.0.0.1 -->
+<nmaprun scanner="nmap" args="/usr/local/bin/nmap-capt -sU -&#45;privileged -Pn -sV -&#45;version-light -T4 -p 5353,9161,9999 -&#45;open -oX nmap-udp.xml -oN nmap-udp.txt 127.0.0.1" start="1797627910" startstr="Fri Dec 18 21:05:10 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="udp" protocol="udp" numservices="3" services="5353,9161,9999"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1797627911" endtime="1797627942"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="127.0.0.1" addrtype="ipv4"/>
+<hostnames>
+<hostname name="localhost" type="PTR"/>
+</hostnames>
+<ports><extraports state="closed" count="1">
+<extrareasons reason="port-unreach" count="1" proto="udp" ports="9999"/>
+</extraports>
+<port protocol="udp" portid="5353"><state state="open" reason="udp-response" reason_ttl="64"/><service name="zeroconf" servicefp="SF-Port5353-UDP:V=7.94SVN%I=2%D=12/18%Time=6B25A012%P=x86_64-pc-linux-gnu%r(DNS-SD,2E,&quot;\0\0\x84\x83\0\x01\0\0\0\0\0\0\t_services\x07_dns-sd\x04_udp\x05local\0\0\x0c\0\x01&quot;)%r(DNS_SD_QU,2E,&quot;\0\0\x84\x83\0\x01\0\0\0\0\0\0\t_services\x07_dns-sd\x04_udp\x05local\0\0\x0c\x80\x01&quot;)%r(DNSVersionBindReq,1E,&quot;\0\x06\x85\x83\0\x01\0\0\0\0\0\0\x07version\x04bind\0\0\x10\0\x03&quot;)%r(DTLSSessionReq,11,&quot;\x16\xfe\xff\x83\0\x01\0\0\0\0\0\0\0\0\x01\0\x01&quot;);" method="table" conf="3"/></port>
+<port protocol="udp" portid="9161"><state state="open|filtered" reason="no-response" reason_ttl="0"/><service name="apani2" method="table" conf="3"/></port>
+</ports>
+<times srtt="189" rttvar="4005" to="100000"/>
+</host>
+<runstats><finished time="1797627942" timestr="Fri Dec 18 21:05:42 2026" summary="Nmap done at Fri Dec 18 21:05:42 2026; 1 IP address (1 host up) scanned in 31.65 seconds" elapsed="31.65" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

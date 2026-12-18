@@ -3,10 +3,10 @@
 {% macro install_button(package) %}
   {% if allowed.get(package) %}
   <form class="inline-form" method="post" action="/tools/install/{{ package }}">
-    <button class="button primary" type="submit" {% if installer.running %}disabled title="Another install is running"{% endif %}>Install</button>
+    <button class="button primary" type="submit" {% if installer.running %}disabled title="Another install is running"{% endif %}>{{ 'Set capabilities' if package == 'nmap-capabilities' else 'Install' }}</button>
   </form>
   {% else %}
-  <div class="small muted">Install it in a terminal:</div>
+  <div class="small muted">{{ 'Run this in a terminal:' if package == 'nmap-capabilities' else 'Install it in a terminal:' }}</div>
   <div class="row"><code class="mono copy-text">{{ manual(package) }}</code>
     <button class="button copy-command" type="button" data-command="{{ manual(package) }}">Copy</button></div>
   {% endif %}
@@ -17,8 +17,9 @@
 {% if installer.status != 'idle' %}
 <section class="card" id="install">
   <div class="row">
-    <span class="panel-title">Installing {{ installer.package }}</span>
-    <span class="pill verdict-{{ {'running': 'active', 'done': 'ok', 'failed': 'fail'}[installer.status] }}">{{ {'running': 'Running', 'done': 'Installed', 'failed': 'Failed'}[installer.status] }}</span>
+    {% set caps = installer.package == 'nmap-capabilities' %}
+    <span class="panel-title">{{ "Setting nmap's capabilities" if caps else 'Installing ' + installer.package }}</span>
+    <span class="pill verdict-{{ {'running': 'active', 'done': 'ok', 'failed': 'fail'}[installer.status] }}">{{ {'running': 'Running', 'done': 'Done' if caps else 'Installed', 'failed': 'Failed'}[installer.status] }}</span>
     <span class="muted small">Started {{ installer.started.strftime('%H:%M:%S') }}{% if installer.finished %}, finished {{ installer.finished.strftime('%H:%M:%S') }}{% endif %}. Log saved to <span class="mono">{{ installer.log_path }}</span></span>
   </div>
   <pre class="console" id="install-output">{{ installer.lines|join('\n') }}</pre>
@@ -70,7 +71,7 @@
 {% if need_sudo_rule %}
 <section class="card">
   <div class="panel-title">Installing from RunBook</div>
-  <p class="muted small">RunBook runs as your normal user, so it needs permission to install packages. Run <span class="mono">bash setup.sh</span> again in a terminal and answer yes when it asks whether RunBook may install missing tools. That adds a sudo rule allowing only <span class="mono">apt-get update</span> and <span class="mono">apt-get install -y</span> for RunBook's tools and SecLists. Until then, use the commands above.</p>
+  <p class="muted small">RunBook runs as your normal user, so it needs permission to install packages. Run <span class="mono">bash setup.sh</span> again in a terminal and answer yes when it asks whether RunBook may install missing tools. That adds a sudo rule allowing only <span class="mono">apt-get update</span>, <span class="mono">apt-get install -y</span> for RunBook's tools and SecLists, and the one <span class="mono">setcap</span> command that gives nmap its capabilities. Until then, use the commands above.</p>
 </section>
 {% endif %}
 {% endblock %}

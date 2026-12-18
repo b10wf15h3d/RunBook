@@ -6,25 +6,28 @@
 #   bash setup.sh --no-tools      only set up RunBook itself, not the testing tools
 #   bash setup.sh --skip-tests    don't run the test suite at the end
 #   bash setup.sh --sudo-rule     add the Tool check install rule without asking (see below)
+#   bash setup.sh --nmap-caps     give nmap raw socket capabilities without asking (for UDP and SYN scans)
 #
 # What it does, on a fresh Kali build:
 #   1. Installs what RunBook needs from apt: Python 3 with venv support.
 #   2. Creates (or repairs) the .venv virtual environment and installs RunBook's Python packages.
 #   3. Creates config.toml from config.example.toml if there isn't one.
 #   4. Installs any missing testing tools from apt, shcheck with pipx, and Nuclei's templates.
-#   5. Optionally adds a sudo rule so the Tool check page can install tools later.
-#   6. Runs the test suite.
+#   5. Optionally gives nmap raw socket capabilities, so UDP and SYN scans run without sudo.
+#   6. Optionally adds a sudo rule so the Tool check page can install tools later.
+#   7. Runs the test suite.
 set -uo pipefail
 cd "$(dirname "$0")"
 
-ASSUME_YES=0; INSTALL_TOOLS=1; RUN_TESTS=1; SUDO_RULE=ask
+ASSUME_YES=0; INSTALL_TOOLS=1; RUN_TESTS=1; SUDO_RULE=ask; NMAP_CAPS=ask
 for arg in "$@"; do
   case $arg in
     -y|--yes) ASSUME_YES=1 ;;
     --no-tools) INSTALL_TOOLS=0 ;;
     --skip-tests) RUN_TESTS=0 ;;
     --sudo-rule) SUDO_RULE=yes ;;
-    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --nmap-caps) NMAP_CAPS=yes ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (see bash setup.sh --help)"; exit 2 ;;
   esac
 done
@@ -176,7 +179,39 @@ if command -v nuclei >/dev/null; then
   fi
 fi
 
-# --- 4. Optional sudo rule for the Tool check page ----------------------------------------------
+# --- 4. Optional: nmap capabilities for UDP and SYN scans -----------------------------------------
+# UDP (-sU) and SYN (-sS) scans need raw sockets. Instead of running scans with sudo, nmap itself is
+# given only the network capabilities it needs; RunBook then adds --privileged to those scans.
+# Updating nmap replaces the file and removes them: run this again, or use Set capabilities in Tool check.
+CAPS="cap_net_raw,cap_net_admin,cap_net_bind_service+eip"
+SETCAP=/usr/sbin/setcap; [[ -x $SETCAP ]] || SETCAP=$(command -v setcap || echo /usr/sbin/setcap)
+NMAP_BIN=$(command -v nmap >/dev/null && readlink -f "$(command -v nmap)" || true)
+if [[ -n $NMAP_BIN ]] && (( EUID != 0 )); then
+  step "Nmap UDP and SYN scans"
+  if getcap "$NMAP_BIN" 2>/dev/null | grep -q cap_net_raw; then
+    ok "nmap has raw socket capabilities ($NMAP_BIN)"
+  else
+    set_caps=0
+    if [[ $NMAP_CAPS == yes ]]; then
+      set_caps=1
+    elif [[ -t 0 ]] && (( ! ASSUME_YES )); then
+      echo "  RunBook's Nmap UDP panel and SYN scans need raw socket access. Rather than running scans with"
+      echo "  sudo, nmap can be given just the network capabilities it needs:"
+      echo "    sudo setcap $CAPS $NMAP_BIN"
+      echo "  Any user on this machine could then send raw packets with nmap. It doesn't give root."
+      read -r -p "  Set nmap's capabilities? [y/N] " answer
+      [[ $answer =~ ^[Yy]$ ]] && set_caps=1
+    fi
+    if (( set_caps )); then
+      if sudo "$SETCAP" "$CAPS" "$NMAP_BIN"; then ok "nmap capabilities set ($NMAP_BIN)"
+      else warn "couldn't set nmap's capabilities. Try: sudo setcap $CAPS $NMAP_BIN"; fi
+    else
+      warn "nmap has no raw socket capabilities: Nmap UDP and SYN scans won't run. Set them later from Tool check or with: bash setup.sh --nmap-caps"
+    fi
+  fi
+fi
+
+# --- 5. Optional sudo rule for the Tool check page ----------------------------------------------
 RULE=/etc/sudoers.d/runbook-installs
 PACKAGES="nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils seclists pipx"
 rule_state=missing
@@ -186,6 +221,9 @@ if [[ -f $RULE ]]; then
   for p in $PACKAGES; do
     sudo grep -qE -- "install -y $p(,|\$)" "$RULE" 2>/dev/null || rule_state=outdated
   done
+  if [[ -n $NMAP_BIN ]]; then
+    sudo grep -qF -- "setcap cap_net_raw" "$RULE" 2>/dev/null || rule_state=outdated
+  fi
   [[ $rule_state == current ]] && ok "sudo rule for Tool check installs ($RULE)"
 fi
 if [[ $rule_state != current ]]; then
@@ -204,6 +242,7 @@ if [[ $rule_state != current ]]; then
     fi
     echo "    apt-get update"
     echo "    apt-get install -y <one of: $PACKAGES>"
+    [[ -n $NMAP_BIN ]] && echo "    setcap $CAPS $NMAP_BIN   (to restore nmap's capabilities after an update)"
     read -r -p "  $verb the rule? [y/N] " answer
     [[ $answer =~ ^[Yy]$ ]] && add_rule=1
   elif [[ $rule_state == outdated ]]; then
@@ -213,6 +252,8 @@ if [[ $rule_state != current ]]; then
     apt=$(command -v apt-get)
     cmds="$apt update"
     for p in $PACKAGES; do cmds+=", $apt install -y $p"; done
+    # Commas inside a command's arguments must be escaped in sudoers.
+    [[ -n $NMAP_BIN ]] && cmds+=", $SETCAP ${CAPS//,/\\,} $NMAP_BIN"
     tmp=$(mktemp)
     echo "$(id -un) ALL=(root) NOPASSWD: $cmds" > "$tmp"
     if sudo visudo -cf "$tmp" >/dev/null; then
@@ -225,7 +266,7 @@ if [[ $rule_state != current ]]; then
   fi
 fi
 
-# --- 5. Tests --------------------------------------------------------------------------------
+# --- 6. Tests --------------------------------------------------------------------------------
 if (( RUN_TESTS )); then
   step "Running RunBook's tests"
   echo "  (these use stand-in tools, so they don't touch the network or any target)"

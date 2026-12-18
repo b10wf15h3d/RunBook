@@ -523,7 +523,7 @@ def tools_page(request: Request):
     allowed = {pkg: toolcheck.can_install(pkg) for pkg in missing}
     from datetime import datetime
     packages = toolcheck.installable_packages()
-    need_sudo_rule = any(not ok and packages.get(pkg, ("apt",))[0] == "apt" for pkg, ok in allowed.items())
+    need_sudo_rule = any(not ok and packages.get(pkg, ("apt",))[0] != "pipx" for pkg, ok in allowed.items())
     return page(request, "tools.html", tools=tools, env=env, checked_at=datetime.fromtimestamp(checked_at),
                 allowed=allowed, manual=toolcheck.manual_command, installer=toolcheck.installer,
                 need_sudo_rule=need_sudo_rule,

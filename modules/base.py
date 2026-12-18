@@ -120,6 +120,8 @@ class Module:
     # with service detection count, never a name guessed from the port number.
     service_names: tuple[str, ...] = ()
     service_label: str = ""
+    # Engagement types the module is offered on ("web", "infra"). Empty: every type its group is offered on.
+    engagement_types: tuple[str, ...] = ()
     # Shown in the panel when no in-scope target suits the module, instead of the generic message.
     no_targets_text: str = ""
     supports_proxy: bool = False
@@ -163,6 +165,11 @@ class Module:
         """Should a discovered service, by its Nmap service name, be offered to this module?
         Used by service modules, and by web modules on infrastructure engagements (testssl.sh)."""
         return name.lower() in self.service_names
+
+    def blocked(self, opts: dict[str, str]) -> list[str]:
+        """Reasons the job can't run yet with these options (e.g. missing privileges). Run is disabled
+        and the server refuses the job while there are any."""
+        return []
 
     def input_files(self, opts: dict[str, str]) -> list[str]:
         """Files the job reads (e.g. wordlists). Their SHA-256 is recorded in versions.txt."""
