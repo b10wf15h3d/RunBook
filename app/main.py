@@ -26,7 +26,7 @@ from app.models import Activity, Engagement, Finding, Job, ScopeEntry, Service
 from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
 from app import toolcheck
-from app.views import findings_view, services_view, tab_counts
+from app.views import findings_view, map_view, services_view, tab_counts
 
 APP_DIR = Path(__file__).resolve().parent
 TRIAGE = {"new": "New", "confirmed": "Confirmed", "false_positive": "False positive",
@@ -258,6 +258,19 @@ def services_page(engagement_id: int, request: Request, session: Session = Depen
     return page(request, "services.html", engagement=engagement, engagements=all_engagements(session), tab="services",
                 counts=tab_counts(session, engagement_id), target_notes=service_notes(session, engagement_id),
                 **services_view(session, engagement, dict(request.query_params)))
+
+
+@app.get("/engagements/{engagement_id}/map")
+def map_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    return page(request, "map.html", engagement=engagement, engagements=all_engagements(session), tab="map",
+                counts=tab_counts(session, engagement_id), map_data=map_view(session, engagement))
+
+
+@app.get("/engagements/{engagement_id}/map.json")
+def map_data(engagement_id: int, session: Session = Depends(get_session)):
+    """What the Map tab draws; fetched again when a job finishes."""
+    return map_view(session, get_engagement(session, engagement_id))
 
 
 @app.get("/engagements/{engagement_id}/findings")

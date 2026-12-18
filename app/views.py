@@ -1,6 +1,8 @@
 """Data for the engagement's tabs: the tab bar's counts, the Services tab and the Findings tab."""
 from __future__ import annotations
 
+import ipaddress
+import re
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
@@ -175,3 +177,100 @@ def findings_view(session: Session, engagement: Engagement, args: dict) -> dict:
             "show_info": link(sev=",".join(selected + ["info"])), "grouped": group,
             "filters": {"sev": ",".join(selected), "triage": triage, "module": module, "host": target_host,
                         "q": args.get("q", "")}}
+
+
+# --- Map tab ---------------------------------------------------------------------------
+
+_PORT_IN_TITLE = re.compile(r"\((\d+)/(tcp|udp)\)")
+_OPEN_PORT = re.compile(r"^Open port (\d+)/(tcp|udp)\b")
+
+
+def finding_port(finding: Finding) -> tuple[str, int | None, str]:
+    """(host, port, protocol) a finding is about. port is None for a finding about the host as a whole.
+    Targets can be host:port, a URL, or a host; Nmap's script issues name the port in the title."""
+    try:
+        t = parse_target(finding.target)
+    except ScopeError:
+        t = None
+    if t is not None and t.kind in ("service", "url"):
+        return t.host, t.effective_port, "tcp"
+    host = t.host if t is not None else host_of(finding.target)
+    match = _PORT_IN_TITLE.search(finding.title)
+    if match:
+        return host, int(match[1]), match[2]
+    return host, None, ""
+
+
+def subnet_of(host: str) -> str:
+    """The group a host is drawn in with the "grouped by subnet" layout."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        labels = host.split(".")
+        return ".".join(labels[-2:]) if len(labels) > 2 else host   # hostnames by their domain
+    return str(ipaddress.ip_network(f"{ip}/{24 if ip.version == 4 else 64}", strict=False))
+
+
+def script_names(detail: str) -> list[str]:
+    """Script names from an Nmap "Open port" finding's detail (the lines after "Scripts:")."""
+    if "\nScripts:\n" not in detail:
+        return []
+    block = detail.split("\nScripts:\n", 1)[1]
+    return [line[:-1] for line in block.splitlines() if line.endswith(":") and not line.startswith(" ")]
+
+
+def map_view(session: Session, engagement: Engagement) -> dict:
+    """Hosts in scope and their open ports, with what the map draws for each. Out-of-scope services (only
+    possible if the scope was edited after scanning) are left out."""
+    entries = scope_entries(session, engagement.id)
+    services = list(session.exec(select(Service).where(Service.engagement_id == engagement.id)
+                                 .order_by(Service.host, Service.protocol, Service.port)))
+    findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement.id)))
+    tools = tool_targets(session, engagement)
+    issues: dict[tuple[str, int | None, str], int] = {}
+    scripts: dict[tuple[str, int, str], list[str]] = {}
+    for f in findings:
+        host, port, proto = finding_port(f)
+        opened = _OPEN_PORT.match(f.title) if f.module in ("nmap", "nmap-udp") else None
+        if opened:   # Nmap's "Open port 2121/tcp: ftp" findings carry the port's script output
+            scripts[(host, int(opened[1]), opened[2])] = script_names(f.detail)
+        if f.severity == "info" or f.triage == "false_positive":
+            continue
+        key = (host, port, proto if port is not None else "")
+        issues[key] = issues.get(key, 0) + 1
+    hosts: dict[str, dict] = {}
+    base = f"/engagements/{engagement.id}"
+    for svc in services:
+        scoped, production = service_scope(entries, svc)
+        if not scoped:
+            continue
+        actions = []
+        if svc.protocol == "tcp":
+            target = svc.url or service_target(svc.host, svc.port)
+            actions = [[name, f"{base}?" + urlencode({"tool": key, "target": target}) + f"#panel-{key}"]
+                       for key, name, targets in tools if target in targets]
+        guess = svc.method == "table"
+        kind = "guess" if guess else "web" if svc.url else "tool" if actions else "other"
+        # Findings on a web service are keyed by its URL's port, always TCP
+        count = issues.get((svc.host, svc.port, svc.protocol), 0)
+        host = hosts.setdefault(svc.host, {
+            "host": svc.host, "subnet": subnet_of(svc.host), "production": False, "ports": [],
+            "issues": issues.get((svc.host, None, ""), 0),
+            "services_link": f"{base}/services?" + urlencode({"q": svc.host, "scope": "0"}),
+            "findings_link": f"{base}/findings?" + urlencode({"host": svc.host}),
+        })
+        host["production"] = host["production"] or production
+        host["ports"].append({
+            "id": svc.id, "port": svc.port, "proto": svc.protocol, "name": svc.name or "unknown",
+            "product": " ".join(p for p in (svc.product, svc.version) if p), "tls": svc.tls, "url": svc.url,
+            "kind": kind, "guess": guess, "issues": count, "actions": actions, "job": svc.job_id,
+            "scripts": scripts.get((svc.host, svc.port, svc.protocol), []),
+            "http": (f"HTTP {svc.probe_status}" + (f" · {svc.probe_title}" if svc.probe_title else "")
+                     if svc.probe_live else "No HTTP response" if svc.probe_live is False else ""),
+            "screenshot": svc.probe_screenshot,
+            "services_link": f"{base}/services?" + urlencode({"q": svc.host, "scope": "0"}) + f"#svc-{svc.id}",
+            "findings_link": f"{base}/findings?" + urlencode({"host": svc.host, "q": f"{svc.port}"}),
+        })
+    for host in hosts.values():
+        host["issues"] += sum(p["issues"] for p in host["ports"])
+    return {"hosts": list(hosts.values())}

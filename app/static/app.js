@@ -626,9 +626,11 @@
   }
 
   // Services and Findings tabs: live counts, and fresh content when a job finishes.
-  function initTabPage(engagementId) {
+  function initTabPage(engagementId, onFinished) {
     autoSubmit(document.getElementById("service-filters"));
-    initTab(engagementId, (data) => { if (data.latest && !["queued", "running"].includes(data.latest.status)) refreshContent(); });
+    initTab(engagementId, (data) => {
+      if (data.latest && !["queued", "running"].includes(data.latest.status)) (onFinished || refreshContent)();
+    });
   }
 
   window.RunBook = { initEngagement, initJob, initTab: initTabPage, initFindings, ansiToHtml };

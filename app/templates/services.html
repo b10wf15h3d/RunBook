@@ -25,7 +25,7 @@
       <thead><tr><th>Port</th><th>Service</th><th>Product</th><th>HTTP (httpx)</th><th>Run a tool on it</th><th>Screenshot</th></tr></thead>
       <tbody>
       {% for r in b.rows %}{% set s = r.service %}
-      <tr>
+      <tr id="svc-{{ s.id }}">
         <td class="nowrap">{{ s.port }}/{{ s.protocol }}</td>
         <td>{{ s.name }}{% if s.method == 'table' %}<span class="muted" title="Named from the port number only; service detection didn't identify it">?</span>{% endif %}{{ ' (TLS)' if s.tls else '' }}
           {% if not r.in_scope %}<br><span class="pill pill-neutral">out of scope</span>{% endif %}</td>

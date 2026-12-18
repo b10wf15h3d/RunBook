@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Map · {{ engagement.name }} · RunBook{% endblock %}
+{% block content %}
+{% include "_tabs.html" %}
+<section class="card table-card">
+  <div class="filters" id="map-filters">
+    <button class="chip on" type="button" data-proto="tcp" aria-pressed="true">TCP</button>
+    <button class="chip on" type="button" data-proto="udp" aria-pressed="true">UDP</button>
+    <label class="toggle" title="Hide ports Nmap only named from the port number"><input type="checkbox" id="hide-guesses"> Hide ? guesses</label>
+    <label class="toggle"><input type="checkbox" id="issues-only"> Only hosts with issues</label>
+    <select id="map-layout" aria-label="Layout">
+      <option value="spider">Layout: spider</option>
+      <option value="subnet">Layout: grouped by subnet</option>
+    </select>
+    <span class="spacer"></span>
+    <button class="button small-button" type="button" id="map-svg">Download SVG</button>
+    <button class="button small-button" type="button" id="map-png">Download PNG</button>
+  </div>
+</section>
+<div class="mapwrap">
+  <section class="card map-canvas" id="map-canvas">
+    <svg id="map-svg-el" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Map of hosts and their open ports"></svg>
+    <div class="map-zoom">
+      <button class="button" type="button" data-zoom="in" title="Zoom in" aria-label="Zoom in">+</button>
+      <button class="button" type="button" data-zoom="out" title="Zoom out" aria-label="Zoom out">−</button>
+      <button class="button" type="button" data-zoom="fit" title="Fit the whole map, and clear the focus" aria-label="Fit">⤢</button>
+    </div>
+    <p class="map-empty muted" id="map-empty" hidden></p>
+  </section>
+  <aside class="map-side">
+    <section class="card" id="map-details">
+      <p class="muted small">Click a port for its details, or a host to focus on it. A host with many ports is shown collapsed: click it to open it.</p>
+    </section>
+    <section class="card map-key">
+      <div class="panel-title">Key</div>
+      <div class="lg"><span class="sw sw-scope"></span>Scope</div>
+      <div class="lg"><span class="sw sw-host"></span>Host (red outline: production)</div>
+      <div class="lg"><span class="sw sw-web"></span>Web service</div>
+      <div class="lg"><span class="sw sw-tool"></span>Service a RunBook tool handles</div>
+      <div class="lg"><span class="sw sw-other"></span>Other identified service</div>
+      <div class="lg"><span class="sw sw-guess"></span>Named from the port number only (?)</div>
+      <div class="lg"><span class="ln"></span>TCP <span class="ln ln-dash"></span>UDP</div>
+      <div class="lg"><span class="badge">2</span>Findings on that port (not info, not false positives)</div>
+      <p class="muted small">Drag to pan, scroll to zoom.</p>
+    </section>
+  </aside>
+</div>
+<script type="application/json" id="map-data">{{ map_data|tojson }}</script>
+{% endblock %}
+{% block scripts %}
+<script src="/static/map.js"></script>
+<script>RunBook.initTab({{ engagement.id }}, () => RunBookMap.reload()); RunBookMap.init({{ engagement.id }}, {{ engagement.name|tojson }});</script>
+{% endblock %}
