@@ -14,7 +14,7 @@ from sqlmodel import Session, col, select
 from app.config import settings
 from app.db import log_activity
 from app.models import Engagement, Job, ScopeEntry, Service
-from app.scope import ScopeError, check_target, in_scope, normalise, parse_target, service_target
+from app.scope import ScopeError, ScopeResult, check_target, in_scope, normalise, parse_target, service_target
 from modules.base import Context, Module
 
 
@@ -67,13 +67,17 @@ def identified(svc: Service) -> bool:
     return svc.method == "probed"
 
 
+# The target a sweep module (Module.sweep) is offered for every one of its services at once.
+SWEEP_TARGET = "all-services"
+
+
 def matching_services(session: Session, engagement: Engagement, module: Module) -> list[Service]:
     """Discovered services this module handles, by the name Nmap identified (never the port number).
     Web services are left out: web modules get those as URLs. Scope isn't checked here."""
     rows = session.exec(select(Service).where(Service.engagement_id == engagement.id, Service.protocol == "tcp")
                         .order_by(Service.host, Service.port))
     return [svc for svc in rows if identified(svc) and module.accepts_service(svc.name, svc.tls)
-            and not (module.target_type == "url" and svc.url)]
+            and not ((module.target_type == "url" or module.skip_web_services) and svc.url)]
 
 
 def offers_services(engagement: Engagement, module: Module) -> bool:
@@ -133,7 +137,23 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
         for url in found:
             add(url)
         seen = {t: p for t, p in seen.items() if cms_for_target(t, found)}
+    if module.sweep and seen:
+        # One target for all of them first; it's production if any of them is.
+        return [(SWEEP_TARGET, any(seen.values()))] + list(seen.items())
     return list(seen.items())
+
+
+def sweep_members(session: Session, engagement: Engagement, module: Module) -> list[str]:
+    """The services a sweep module's "all services" target covers now."""
+    return [t for t, _ in target_choices(session, engagement, module) if t != SWEEP_TARGET]
+
+
+def sweep_command_members(command: list[str]) -> list[str]:
+    """The services a queued sweep job will scan: the comma-separated list after -u in its command."""
+    for i, part in enumerate(command[:-1]):
+        if part == "-u":
+            return [t for t in command[i + 1].split(",") if t]
+    return []
 
 
 # --- CMS detection (for the CMS scanner modules) ---------------------------------------
@@ -259,6 +279,8 @@ def in_subset(targets: list[tuple[str, bool]], subset: str) -> list[tuple[str, b
 
 def run_all_label(engagement: Engagement, module: Module, subset: str = "") -> str:
     """What "Run on all N discovered ... services" calls this panel's targets, or "" if not offered."""
+    if module.sweep:
+        return ""   # the sweep target already covers every service
     if module.target_type == "service" or subset == "services":
         return module.service_label or "/".join(module.service_names)
     if module.target_type == "url" and engagement_type(engagement) == "infra":
@@ -290,14 +312,24 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
         raise ValueError(no_targets_message(engagement, module, session))
     if not target:
         target = next(iter(choices))
-    try:
-        target = str(parse_target(target))
-    except ScopeError as exc:
-        raise ValueError(f"Invalid target: {exc}") from exc
-    if target not in choices:
-        raise ValueError(f"{target} isn't one of this module's in-scope targets")
-
-    result = check_target(engagement, scope_entries(session, engagement.id), target)
+    members: list[str] = []
+    if module.sweep and target == SWEEP_TARGET:
+        # Every service in the sweep is checked, as if each were run on its own.
+        members = sweep_members(session, engagement, module)
+        entries = scope_entries(session, engagement.id)
+        checks = [check_target(engagement, entries, m) for m in members]
+        refused = next((c for c in checks if not c.allowed), None)
+        production = any(c.production for c in checks)
+        label = "includes production targets" if production else "non-production targets"
+        result = refused or ScopeResult(True, f"Allowed: {len(members)} services ({label})", production, target)
+    else:
+        try:
+            target = str(parse_target(target))
+        except ScopeError as exc:
+            raise ValueError(f"Invalid target: {exc}") from exc
+        if target not in choices:
+            raise ValueError(f"{target} isn't one of this module's in-scope targets")
+        result = check_target(engagement, scope_entries(session, engagement.id), target)
     production = result.production
     options = module.resolve_options(submitted, production, use_defaults, allow_missing=for_display)
     blocked = [opt.empty_message or f"No choices available for '{opt.label}'"
@@ -307,7 +339,8 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
     detected = sorted(cms_for_target(target, cms_found(session, engagement.id, module.cms))) if module.cms else []
     ctx = Context(proxy=engagement.proxy if module.supports_proxy else "", production=production,
                   web_services=web_services_on(session, engagement.id, target) if module.target_type == "host" else [],
-                  service_name=svc.name if svc else "", service_tls=bool(svc and svc.tls), detected_cms=detected)
+                  service_name=svc.name if svc else "", service_tls=bool(svc and svc.tls), detected_cms=detected,
+                  sweep_targets=members)
     command = module.build_command(target, options, ctx)
 
     warnings = []
@@ -343,6 +376,8 @@ def no_targets_message(engagement: Engagement, module: Module, session: Session 
     if subset == "services":
         return (f"No TLS services discovered yet. Run Nmap first: {module.name} is offered the in-scope services "
                 "where Nmap identifies TLS, or a protocol that can upgrade to it with STARTTLS.")
+    if module.target_type == "service" and module.no_targets_text:
+        return module.no_targets_text
     if module.target_type == "service":
         label = module.service_label or "matching"
         names = ", ".join(module.service_names)
@@ -378,6 +413,32 @@ def start_check(session: Session, engagement: Engagement, module: Module, target
     if target not in dict(target_choices(session, engagement, module)):
         return f"{target} is no longer one of {module.name}'s targets on this engagement"
     return ""
+
+
+def queued_job_check(session: Session, engagement: Engagement, module: Module, target: str,
+                     command: list[str]) -> str:
+    """Everything checked again when a queued job is due to start: scope, dates and start_check.
+    A sweep job is checked for each service in its command, so nothing outside scope is ever scanned,
+    even if the scope changed while it waited. Returns a reason, or ""."""
+    entries = scope_entries(session, engagement.id)
+    if module.sweep and target == SWEEP_TARGET:
+        if not module_allowed(engagement, module):
+            return start_check(session, engagement, module, target)
+        current = set(sweep_members(session, engagement, module))
+        members = sweep_command_members(command)
+        if not members:
+            return "the job's command lists no services"
+        for member in members:
+            result = check_target(engagement, entries, member)
+            if not result.allowed:
+                return f"{member}: {result.reason}"
+            if member not in current:
+                return f"{member} is no longer one of {module.name}'s targets on this engagement"
+        return ""
+    result = check_target(engagement, entries, target)
+    if not result.allowed:
+        return result.reason
+    return start_check(session, engagement, module, target)
 
 
 def web_services_on(session: Session, engagement_id: int, target: str) -> list[str]:

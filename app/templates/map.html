@@ -48,6 +48,6 @@
 <script type="application/json" id="map-data">{{ map_data|tojson }}</script>
 {% endblock %}
 {% block scripts %}
-<script src="/static/map.js"></script>
+<script src="{{ asset('map.js') }}"></script>
 <script>RunBook.initTab({{ engagement.id }}, () => RunBookMap.reload()); RunBookMap.init({{ engagement.id }}, {{ engagement.name|tojson }});</script>
 {% endblock %}

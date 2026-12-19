@@ -40,6 +40,7 @@ HELP = """stand-in help
 +[no]cmd +[no]all +[no]comments +[no]question +[no]answer +timeout=### +tries=###
 --url --format --output --enumerate --detection-mode --plugins-detection --throttle --disable-tls-checks --proxy
 --number --threads --hide-progressbar --no-report --enumerate-components --random-agent
+-type, -pt
 """
 
 

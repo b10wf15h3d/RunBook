@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import mimetypes
 import re
@@ -19,7 +20,7 @@ from sqlmodel import Session, col, select
 from app.config import settings
 from urllib.parse import quote
 
-from app.core import (ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, cms_notes, command_text, create_job,
+from app.core import (ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, SWEEP_TARGET, cms_notes, command_text, create_job,
                       delete_engagement, engagement_folder, engagement_type, has_url_entries, has_web_services, no_targets_message,
                       in_subset, panel_subsets, prepare, run_all_label, scope_entries, service_notes, target_choices)
 from app.db import get_session, init_db, log_activity, session_scope
@@ -49,8 +50,26 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="RunBook", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=APP_DIR / "templates")
+_asset_versions: dict[str, tuple[float, str]] = {}
+
+
+def asset(name: str) -> str:
+    """A static file's address with a version from its content, e.g. /static/style.css?v=3f2a9c1b.
+    When RunBook is updated the address changes, so browsers load the new file instead of a cached one."""
+    path = APP_DIR / "static" / name
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return f"/static/{name}"
+    cached = _asset_versions.get(name)
+    if not cached or cached[0] != mtime:
+        cached = (mtime, hashlib.sha256(path.read_bytes()).hexdigest()[:10])
+        _asset_versions[name] = cached
+    return f"/static/{name}?v={cached[1]}"
+
+
 templates.env.globals.update(TRIAGE=TRIAGE, engagement_status=engagement_status, ENGAGEMENT_TYPES=ENGAGEMENT_TYPES,
-                             engagement_type=engagement_type)
+                             engagement_type=engagement_type, asset=asset)
 
 
 def page(request: Request, name: str, **context):
@@ -289,7 +308,7 @@ def findings_page(engagement_id: int, request: Request, session: Session = Depen
 
 def _target_summary(engagement, panel: dict) -> str:
     """For a collapsed group: what each tool is offered, e.g. "2 SSH services"."""
-    module, n = panel["module"], len(panel["targets"])
+    module, n = panel["module"], len([t for t, _ in panel["targets"] if t != SWEEP_TARGET])
     if not n:
         return "none yet"
     if module.target_type == "service" or panel["subset"] == "services":
@@ -306,6 +325,8 @@ def _panel(session: Session, engagement: Engagement, module, subset: str = "") -
     label = run_all_label(engagement, module, subset)
     panel = {"module": module, "targets": targets, "error": "", "prepared": None, "options": [], "subset": subset,
              "key": module.id + (f":{subset}" if subset else ""), "cms_notes": cms_notes(session, engagement, module),
+             "labels": ({SWEEP_TARGET: f"All {len(targets) - 1} discovered {module.service_label} services"}
+                        if module.sweep and targets else {}),
              "run_all": "" if not label or len(targets) < 2 else
                         f"Run on all {len(targets)} web targets" if label == "web" else
                         f"Run on all {len(targets)} discovered {label} services"}

@@ -4,7 +4,7 @@
 {% macro render_panel(p, sectioned=False) %}
   {% set m = p.module %}
   <div class="card panel" id="panel-{{ p.key }}" data-module="{{ m.id }}" data-panel="{{ p.key }}" data-subset="{{ p.subset }}" data-engagement="{{ engagement.id }}">
-    <div class="panel-title-row"><div class="panel-title">{{ m.name }}{% if p.subset == 'services' and not sectioned %} <span class="muted small">· non-web TLS services</span>{% endif %}</div>
+    <div class="panel-title-row"><div class="panel-title">{% if p.icon %}<svg class="svc-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ p.icon|safe }}</svg> {% endif %}{{ m.name }}{% if p.subset == 'services' and not sectioned %} <span class="muted small">· non-web TLS services</span>{% endif %}</div>
       {% if sectioned and p.status %}<span class="pill {{ 'pill-ok' if p.runs else 'pill-neutral' }} panel-status" data-live="status-{{ p.key }}">{{ p.status }}</span>{% endif %}</div>
     <div class="muted small">{{ m.description }}</div>
     {% set installed = m.installed() %}
@@ -15,7 +15,7 @@
       <label class="field">Target
         <select name="target" class="target">
           {% for value, prod in p.targets %}
-          <option value="{{ value }}">{{ value }}{{ ' (prod)' if prod else '' }}{{ ' · ' + target_notes[value] if value in target_notes else '' }}{{ ' · ' + p.cms_notes[value] if p.cms_notes.get(value) else '' }}</option>
+          <option value="{{ value }}">{{ p.labels.get(value, value) }}{{ ' (prod)' if prod else '' }}{{ ' · ' + target_notes[value] if value in target_notes else '' }}{{ ' · ' + p.cms_notes[value] if p.cms_notes.get(value) else '' }}</option>
           {% endfor %}
         </select>
       </label>
@@ -90,23 +90,30 @@
       <span class="spacer"></span>
       {% if sx.anything_found %}<label class="toggle small"><input type="checkbox" class="svc-hide-missing" checked> Hide what Nmap didn't find</label>{% endif %}
     </div>
+    {% for p in sx.sweep %}<div class="svc-sweep">{{ render_panel(p, True) }}</div>{% endfor %}
     <div class="svc-grid">
     {% for sec in sx.sections %}
     {% set fam = sec.family %}
     <div class="card svc-section{{ ' svc-missing' if not sec.found and fam.id != 'other' }}" data-section="{{ fam.id }}" data-found="{{ '1' if sec.found else '0' }}">
       <div class="svc-head">
         <button class="svc-toggle" type="button" aria-expanded="true">
-          <svg class="svc-icon" viewBox="0 0 24 24" aria-hidden="true">{{ fam.icon|safe }}</svg>
+          <svg class="svc-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ fam.icon|safe }}</svg>
           <span class="svc-title">{{ fam.label }}</span>
           <span class="chev" aria-hidden="true">▾</span>
         </button>
         <span class="spacer"></span>
-        <span data-live="badge-{{ fam.id }}">{% if fam.exposed and sec.found %}<span class="pill pill-danger" title="Nmap reached this from your scan position">Open to the internet</span> {% endif %}{% set b = sec.badge %}<span class="pill pill-{{ b[1] }}">{{ b[0] }}</span></span>
+        <span data-live="badge-{{ fam.id }}">{% if sec.swept %}<span class="pill pill-accent" title="The Nuclei (network) sweep covered these services">Nuclei ✓</span> {% endif %}{% if fam.exposed and sec.found %}<span class="pill pill-danger" title="Nmap reached this from your scan position">Open to the internet</span> {% endif %}{% set b = sec.badge %}{% if b[0] %}<span class="pill pill-{{ b[1] }}">{{ b[0] }}</span>{% endif %}</span>
       </div>
       <div class="svc-meta">{% if sec.found %}<span class="muted small">{{ sec.count_text }}</span>{% for port in sec.ports %}<span class="pill pill-neutral mono">{{ port }}</span>{% endfor %}{% elif fam.id == 'other' %}<span class="muted small">Tools that don't belong to one kind of service</span>{% else %}<span class="muted small">Nmap hasn't found any{% if fam.udp %}. Run Nmap UDP to look for them{% endif %}.</span>{% endif %}</div>
       <div class="svc-body">
         {% for p in sec.panels %}{{ render_panel(p, True) }}{% endfor %}
-        {% if not sec.panels %}<div class="note">RunBook has no tool for these yet. What Nmap's default scripts found is on the <a href="/engagements/{{ engagement.id }}/services">Services</a> tab.</div>{% endif %}
+        {% if not sec.panels and sec.swept %}
+        <div class="card svc-swept" data-live="swept-{{ fam.id }}">
+          <span class="muted small">No dedicated RunBook tool yet. The Nuclei (network) sweep covered these services{% if not sec.sweep_findings_total %} and found nothing at low severity or above{% endif %}.</span>
+          {% for f in sec.sweep_findings %}<span class="small"><span class="pill sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.title }} · <span class="mono">{{ f.target }}</span></span>{% endfor %}
+          {% if sec.sweep_findings_total %}<a class="small" href="/engagements/{{ engagement.id }}/findings?module=nuclei-network&amp;sev=critical,high,medium,low,unrated,info">See {{ 'all ' + sec.sweep_findings_total|string + ' ' if sec.sweep_findings_total > sec.sweep_findings|length else 'these ' }}findings</a>{% endif %}
+        </div>
+        {% elif not sec.panels %}<div class="note">RunBook has no tool for these yet.{% if sx.sweep %} Run the Nuclei (network) sweep above to check them.{% endif %} What Nmap's default scripts found is on the <a href="/engagements/{{ engagement.id }}/services">Services</a> tab.</div>{% endif %}
       </div>
     </div>
     {% endfor %}
