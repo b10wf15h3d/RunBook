@@ -10,9 +10,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sqlmodel import Session, select
+import json
 
-from app.models import Engagement, Job, Service
+from sqlmodel import Session, col, select
+
+from app.merge import location
+from app.models import Engagement, Finding, Job, Service
 from app.scope import ScopeError, in_scope, parse_target, service_target
 
 
@@ -68,6 +71,9 @@ class Section:
     family: Family
     panels: list[dict] = field(default_factory=list)
     services: list[Service] = field(default_factory=list)
+    swept: bool = False                                          # a sweep (Nuclei network) covered its services
+    sweep_findings: list = field(default_factory=list)          # what the sweep found on them, most severe first
+    sweep_findings_total: int = 0
 
     @property
     def found(self) -> bool:
@@ -101,7 +107,7 @@ class Section:
         """(text, style) of the section's progress badge: done, partly done or not run."""
         total, done = len(self.panels), self.tools_run
         if not total:
-            return ("No RunBook tool yet", "neutral")
+            return ("", "") if self.swept else ("No RunBook tool yet", "neutral")
         if done == total:
             return (f"✓ {done} of {total} tool{'' if total == 1 else 's'} run", "ok")
         if done == 0:
@@ -127,21 +133,30 @@ def _service_rows(session: Session, engagement: Engagement) -> list[Service]:
 
 
 def _finished_runs(session: Session, engagement: Engagement) -> set[tuple[str, str]]:
-    return {(j.module, j.target) for j in session.exec(select(Job).where(Job.engagement_id == engagement.id,
-                                                                         Job.status == "finished"))}
+    """(module, target) for every finished job. A sweep job counts for each service in its command."""
+    from app.core import SWEEP_TARGET, sweep_command_members
+    runs = set()
+    for j in session.exec(select(Job).where(Job.engagement_id == engagement.id, Job.status == "finished")):
+        if j.target == SWEEP_TARGET:
+            runs.update((j.module, m) for m in sweep_command_members(json.loads(j.command or "[]")))
+        else:
+            runs.add((j.module, j.target))
+    return runs
 
 
 def infra_sections(session: Session, engagement: Engagement, panels: list[dict]) -> dict:
     """The Infrastructure group as sections. Adds "runs" (targets with a finished job) and "status"
     (text for the panel's badge) to each panel."""
+    from app.core import SWEEP_TARGET
     services = _service_rows(session, engagement)
     finished = _finished_runs(session, engagement)
     sections = {f.id: Section(f) for f in FAMILIES}
     other = Section(OTHER)
+    sweep_panels = []
 
     for panel in panels:
         module = panel["module"]
-        targets = [t for t, _ in panel["targets"]]
+        targets = [t for t, _ in panel["targets"] if t != SWEEP_TARGET]
         panel["runs"] = sum(1 for t in targets if (module.id, t) in finished)
         if not targets:
             panel["status"] = ""
@@ -151,7 +166,10 @@ def infra_sections(session: Session, engagement: Engagement, panels: list[dict])
             panel["status"] = "✓ run"
         else:
             panel["status"] = f"✓ run on {panel['runs']} of {len(targets)}"
-        sections.get(family_of(module).id, other).panels.append(panel)
+        if getattr(module, "family", "") == "sweep":
+            sweep_panels.append(panel)
+        else:
+            sections.get(family_of(module).id, other).panels.append(panel)
 
     tls_modules = [p["module"] for p in panels if family_of(p["module"]).id == "tls"]
     for svc in services:
@@ -162,16 +180,39 @@ def infra_sections(session: Session, engagement: Engagement, panels: list[dict])
         if svc.protocol == "tcp" and svc.method == "probed" and any(m.accepts_service(name, svc.tls) for m in tls_modules):
             sections["tls"].services.append(svc)
 
+    # What the sweep covered and found, per section
+    sweep_ids = {p["module"].id for p in sweep_panels}
+    if sweep_ids:
+        covered = {t for m, t in finished if m in sweep_ids}
+        found = _sweep_findings(session, engagement, sweep_ids)
+        for sec in sections.values():
+            places = {(s.host.lower(), s.port) for s in sec.services}
+            sec.swept = any(service_target(s.host, s.port) in covered for s in sec.services)
+            hits = [f for f in found if location(f) in places]
+            sec.sweep_findings, sec.sweep_findings_total = hits[:5], len(hits)
+
     ordered = [s for s in sections.values() if s.found] + [s for s in sections.values() if not s.found and s.panels]
     if other.panels:
         ordered.append(other)
     not_found = [s for s in sections.values() if not s.found]
     with_tools = [s for s in ordered if s.panels and (s.found or s.family.id == "other")]
     return {
+        "sweep": sweep_panels,
         "sections": ordered,
         "not_found": not_found,
         "kinds_found": sum(1 for s in sections.values() if s.found),
-        "tools_run": sum(s.tools_run for s in with_tools),
-        "tools_total": sum(len(s.panels) for s in with_tools),
+        "tools_run": sum(s.tools_run for s in with_tools) + sum(1 for p in sweep_panels if p.get("runs")),
+        "tools_total": sum(len(s.panels) for s in with_tools) + (len(sweep_panels) if services else 0),
         "anything_found": bool(services),
     }
+
+
+SEVERITY_RANK = {s: i for i, s in enumerate(("critical", "high", "medium", "low", "unrated", "info"))}
+
+
+def _sweep_findings(session: Session, engagement: Engagement, module_ids: set[str]) -> list[Finding]:
+    """The sweep modules' findings, most severe first, leaving out false positives."""
+    rows = session.exec(select(Finding).where(Finding.engagement_id == engagement.id,
+                                              col(Finding.module).in_(module_ids)))
+    kept = [f for f in rows if f.triage != "false_positive"]
+    return sorted(kept, key=lambda f: (SEVERITY_RANK.get(f.severity, 9), f.id))

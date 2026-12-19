@@ -55,6 +55,8 @@ class Context:
     service_tls: bool = False
     # For CMS modules (see Module.cms): the CMSs WhatWeb or httpx detected on the target, lower case
     detected_cms: list[str] = field(default_factory=list)
+    # For a sweep module's "all services" target: every service in the sweep, as host:port
+    sweep_targets: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -129,6 +131,11 @@ class Module:
     # (see app/sections.py): "remote", "mail", "tls", "databases", "management", "names", "vpn", "files"
     # or "directory". Empty: an "Other tools" section.
     family: str = ""
+    # A service module that also offers one "all services" target (core.SWEEP_TARGET): one job over every
+    # service it's offered, with them all in the command. Its Run on all button isn't offered.
+    sweep: bool = False
+    # For service modules: leave out the web services (web tools get those as URLs).
+    skip_web_services: bool = False
     # For CMS scanners: the CMSs the module handles, as WhatWeb or httpx name them, lower case
     # (e.g. ("wordpress",)). The module is then only offered web targets where one was detected.
     cms: tuple[str, ...] = ()

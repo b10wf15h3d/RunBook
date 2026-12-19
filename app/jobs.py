@@ -25,7 +25,7 @@ from pathlib import Path
 
 from sqlmodel import select, update
 
-from app.core import engagement_folder, scope_entries, start_check
+from app.core import engagement_folder, queued_job_check, scope_entries
 from app.db import log_activity, session_scope
 from app.models import Engagement, Finding, Job, Service
 from app.registry import get_module
@@ -229,8 +229,7 @@ class JobRunner:
 
             # Scope and dates are checked again now, not just when Run was pressed: the scope may
             # have been edited, or the engagement may have ended, while the job waited in the queue.
-            result = check_target(engagement, scope_entries(session, engagement.id), job.target)
-            reason = result.reason if not result.allowed else start_check(session, engagement, module, job.target)
+            reason = queued_job_check(session, engagement, module, job.target, command)
             if reason:
                 job.status = "failed"
                 job.finished_at = datetime.now()
