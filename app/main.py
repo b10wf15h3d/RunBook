@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import mimetypes
 import re
@@ -49,8 +50,26 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="RunBook", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=APP_DIR / "templates")
+_asset_versions: dict[str, tuple[float, str]] = {}
+
+
+def asset(name: str) -> str:
+    """A static file's address with a version from its content, e.g. /static/style.css?v=3f2a9c1b.
+    When RunBook is updated the address changes, so browsers load the new file instead of a cached one."""
+    path = APP_DIR / "static" / name
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return f"/static/{name}"
+    cached = _asset_versions.get(name)
+    if not cached or cached[0] != mtime:
+        cached = (mtime, hashlib.sha256(path.read_bytes()).hexdigest()[:10])
+        _asset_versions[name] = cached
+    return f"/static/{name}?v={cached[1]}"
+
+
 templates.env.globals.update(TRIAGE=TRIAGE, engagement_status=engagement_status, ENGAGEMENT_TYPES=ENGAGEMENT_TYPES,
-                             engagement_type=engagement_type)
+                             engagement_type=engagement_type, asset=asset)
 
 
 def page(request: Request, name: str, **context):

@@ -58,6 +58,7 @@ FAMILIES = (
                                                "globalcatldapssl"}),
            '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/>'),
 )
+SWEEP_ICON = '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'
 OTHER = Family("other", "Other tools", frozenset(), '<circle cx="12" cy="12" r="9"/>')
 BY_ID = {f.id: f for f in FAMILIES}
 
@@ -167,6 +168,7 @@ def infra_sections(session: Session, engagement: Engagement, panels: list[dict])
         else:
             panel["status"] = f"✓ run on {panel['runs']} of {len(targets)}"
         if getattr(module, "family", "") == "sweep":
+            panel["icon"] = SWEEP_ICON
             sweep_panels.append(panel)
         else:
             sections.get(family_of(module).id, other).panels.append(panel)

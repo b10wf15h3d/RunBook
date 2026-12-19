@@ -181,5 +181,18 @@ def test_notifications_include_refused_jobs(client, engagement):
 def test_notification_menu_on_every_page(client, engagement):
     for path in ("/", f"/engagements/{engagement}", "/tools"):
         page = client.get(path).text
-        assert 'id="notify-menu"' in page and '<script src="/static/notify.js"></script>' in page
+        assert 'id="notify-menu"' in page and '<script src="/static/notify.js?v=' in page
     assert client.get("/static/notify.js").status_code == 200
+
+
+def test_static_files_are_versioned_so_updates_load(client):
+    """Each CSS and JavaScript link carries a version from the file's content, so a browser never keeps
+    using an old stylesheet after RunBook is updated (which leaves new pages unstyled)."""
+    import hashlib
+    import re
+    from pathlib import Path
+    page = client.get("/").text
+    version = re.search(r'href="/static/style.css\?v=([0-9a-f]{10})"', page)[1]
+    css = (Path(__file__).resolve().parents[1] / "app" / "static" / "style.css").read_bytes()
+    assert version == hashlib.sha256(css).hexdigest()[:10]
+    assert client.get(f"/static/style.css?v={version}").status_code == 200
