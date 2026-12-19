@@ -35,6 +35,7 @@ class TestsslModule(Module):
     expected_flags = ("--jsonfile", "--warnings", "--ip", "--proxy", "-p", "-U", "-S", "--starttls")
     service_names = tuple(sorted(set(STARTTLS) | IMPLICIT_TLS))
     service_label = "TLS"
+    family = "tls"
 
     def help_command(self) -> list[str]:
         return [self.command_name(), "--help"]

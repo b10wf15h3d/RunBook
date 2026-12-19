@@ -501,6 +501,47 @@
     });
   }
 
+  // Infrastructure engagements: the Infrastructure group's sections by kind of service.
+  // "Hide what Nmap didn't find" and each section's open or closed state are kept in the browser.
+  function initSections() {
+    document.querySelectorAll(".svc-sections").forEach((box) => {
+      const anything = box.dataset.anythingFound === "1";
+      const hide = box.querySelector(".svc-hide-missing");
+      const apply = (on) => {
+        box.classList.toggle("hide-missing", anything && on);
+        if (hide) hide.checked = on;
+      };
+      apply(store.get("runbook-hide-missing") !== "0");
+      if (hide && !hide.dataset.bound) {
+        hide.dataset.bound = "1";
+        hide.addEventListener("change", () => { store.set("runbook-hide-missing", hide.checked ? "1" : "0"); apply(hide.checked); });
+      }
+      const show = box.querySelector(".svc-show-missing");
+      if (show && !show.dataset.bound) {
+        show.dataset.bound = "1";
+        show.addEventListener("click", () => { store.set("runbook-hide-missing", "0"); apply(false); });
+      }
+      box.querySelectorAll(".svc-section").forEach((section) => {
+        const toggle = section.querySelector(".svc-toggle");
+        const key = "runbook-svc-" + section.dataset.section;
+        const set = (open) => {
+          section.classList.toggle("svc-closed", !open);
+          toggle.setAttribute("aria-expanded", open ? "true" : "false");
+          toggle.querySelector(".chev").textContent = open ? "▾" : "▸";
+        };
+        set(store.get(key) !== "closed");
+        if (!toggle.dataset.bound) {
+          toggle.dataset.bound = "1";
+          toggle.addEventListener("click", () => {
+            const open = toggle.getAttribute("aria-expanded") !== "true";
+            store.set(key, open ? "open" : "closed");
+            set(open);
+          });
+        }
+      });
+    });
+  }
+
   function openFromLink() {
     const params = new URLSearchParams(location.search);
     const key = params.get("tool"), target = params.get("target");
@@ -510,6 +551,14 @@
     const group = panel.closest(".panel-group");
     const toggle = group && group.querySelector(".group-toggle");
     if (toggle && toggle.getAttribute("aria-expanded") !== "true") toggle.click();
+    // A panel in a hidden or closed section is shown first.
+    const box = panel.closest(".svc-sections");
+    if (box && box.classList.contains("hide-missing") && panel.closest(".svc-missing")) {
+      const show = box.querySelector(".svc-show-missing");
+      if (show) show.click();
+    }
+    const sectionToggle = panel.closest(".svc-section") && panel.closest(".svc-section").querySelector(".svc-toggle");
+    if (sectionToggle && sectionToggle.getAttribute("aria-expanded") !== "true") sectionToggle.click();
     const select = panel.querySelector("select.target");
     if (select && target && [...select.options].some((o) => o.value === target)) {
       select.value = target;
@@ -545,15 +594,24 @@
         }
         // A group whose panels changed (for example the Web group on an infrastructure engagement,
         // which appears once Nmap finds web services) is replaced and its panels bound again.
+        // Sections count too: a section moves when Nmap first finds its kind of service.
         const signature = (group) => [...group.querySelectorAll(".panel")].map((p) => p.dataset.panel).join(",") +
-          "|" + ((group.querySelector(".group-empty") || {}).textContent || "");
+          "|" + ((group.querySelector(".group-empty") || {}).textContent || "") + "|" +
+          [...group.querySelectorAll(".svc-section")].map((x) => x.dataset.section + x.dataset.found).join(",");
         doc.querySelectorAll(".panel-group").forEach((freshGroup) => {
           const group = document.querySelector('.panel-group[data-group="' + freshGroup.dataset.group + '"]');
           if (group && signature(group) !== signature(freshGroup)) {
             group.innerHTML = freshGroup.innerHTML;
             group.querySelectorAll(".panel").forEach((p) => bindPanel(p, onQueued));
             initGroups();
+            initSections();
           }
+        });
+        // Progress badges and counts in the sections change as jobs finish: update them in place,
+        // without touching the panels (so options you've chosen are kept).
+        doc.querySelectorAll("[data-live]").forEach((fresh) => {
+          const el = document.querySelector('[data-live="' + fresh.dataset.live + '"]');
+          if (el && el.innerHTML !== fresh.innerHTML) el.innerHTML = fresh.innerHTML;
         });
         // Newly discovered services can add targets to the panels, so refresh the target lists too.
         doc.querySelectorAll(".panel").forEach((freshPanel) => {
@@ -627,6 +685,7 @@
     function onQueued() { setTimeout(poll, 300); }
     document.querySelectorAll(".panel").forEach((p) => bindPanel(p, onQueued));
     initGroups();
+    initSections();
     openFromLink();
     initTab(engagementId);
     bindTriage(document);

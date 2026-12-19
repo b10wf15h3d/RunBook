@@ -38,6 +38,7 @@ class SmtpModule(Module):
     group = "infra"
     service_names = ("smtp", "smtps", "submission")
     service_label = "SMTP"
+    family = "mail"
     order = 45
     expected_flags = ("-sT", "-Pn", "-p", "--script", "-oX", "-oN")
 

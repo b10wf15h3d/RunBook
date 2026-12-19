@@ -10,6 +10,7 @@ A module file defines a subclass of `Module` (from `base.py`) and ends with `mod
 | `binary` | The command it runs; the panel warns if it isn't installed |
 | `group` | The heading its panel appears under: `"discovery"`, `"web"` (the default) or `"infra"`. The engagement type decides which groups are offered |
 | `service_names`, `service_label` | For service modules (`target_type = "service"`): the Nmap service names the module handles, and a label such as "SSH" for messages and the "Run on all" button. The module is offered `host:port` for each in-scope service Nmap identified with one of these names |
+| `family` | Which section of the Infrastructure group the panel goes in on infrastructure engagements: `remote`, `mail`, `tls`, `databases`, `management`, `names`, `vpn`, `files` or `directory` (see `app/sections.py`). Empty puts it in an "Other tools" section |
 | `cms` | For CMS scanners: the CMSs the module handles, as WhatWeb or httpx name them, in lower case, e.g. `("wordpress",)`. The module is then offered only the in-scope web targets where one of them was detected, and `ctx.detected_cms` tells `build_command()` which one was |
 | `engagement_types` | Limit the module to some engagement types, e.g. `("infra",)`. Empty means every type its group is shown on |
 | `blocked()` | Reasons the job can't run yet with the chosen options, such as missing privileges. The panel shows them, Run is disabled and the server refuses the job |
