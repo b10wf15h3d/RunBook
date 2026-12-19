@@ -126,7 +126,104 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
     if offers_services(engagement, module):
         for svc in matching_services(session, engagement, module):
             add(service_target(svc.host, svc.port))
+    if module.cms:
+        # CMS scanners are only offered web targets where WhatWeb or httpx detected their CMS. A page
+        # they detected it on (e.g. after a redirect to /blog/) is offered too, if it's in scope.
+        found = cms_found(session, engagement.id, module.cms)
+        for url in found:
+            add(url)
+        seen = {t: p for t, p in seen.items() if cms_for_target(t, found)}
     return list(seen.items())
+
+
+# --- CMS detection (for the CMS scanner modules) ---------------------------------------
+
+def _tech_names(text: str, separator: str) -> set[str]:
+    """Technology names, lower case: "WordPress:6.4.2, PHP" -> {"wordpress", "php"} with ", " and ":"."""
+    return {item.split(":", 1)[0].strip().lower() for item in text.split(separator) if item.strip()}
+
+
+def detected_tech(session: Session, engagement_id: int) -> dict[str, dict[str, set[str]]]:
+    """Technologies WhatWeb and httpx detected, as {url: {technology: {"WhatWeb", "httpx"}}}.
+
+    WhatWeb's are recorded on the URL it was run against and on the URL it reported (which differs
+    after a redirect). httpx's are recorded on the discovered web service it probed."""
+    from app.models import Finding
+    found: dict[str, dict[str, set[str]]] = {}
+
+    def record(url: str, names: set[str], source: str) -> None:
+        try:
+            target = parse_target(url)
+        except ScopeError:
+            return
+        if target.kind != "url":
+            return
+        for name in names:
+            found.setdefault(str(target), {}).setdefault(name, set()).add(source)
+
+    rows = session.exec(select(Finding, Job.target).join(Job, Job.id == Finding.job_id)
+                        .where(Finding.engagement_id == engagement_id, Finding.module == "whatweb"))
+    for finding, job_target in rows:
+        if not finding.title.startswith("Technologies detected"):
+            continue
+        names = {line.split(" · ", 1)[0].strip().lower() for line in finding.detail.splitlines() if line.strip()}
+        record(finding.target, names, "WhatWeb")
+        record(job_target, names, "WhatWeb")
+    for svc in session.exec(select(Service).where(Service.engagement_id == engagement_id, Service.url != "",
+                                                  Service.probe_tech != "")):
+        record(svc.url, _tech_names(svc.probe_tech, ","), "httpx")
+    return found
+
+
+def cms_found(session: Session, engagement_id: int, cms: tuple[str, ...]) -> dict[str, dict[str, set[str]]]:
+    """The URLs where one of these CMSs was detected, as {url: {cms: sources}}."""
+    result = {}
+    for url, tech in detected_tech(session, engagement_id).items():
+        hits = {name: sources for name, sources in tech.items() if name in cms}
+        if hits:
+            result[url] = hits
+    return result
+
+
+def cms_for_target(target: str, found: dict[str, dict[str, set[str]]]) -> dict[str, set[str]]:
+    """The CMSs detected on a web target, as {cms: sources}. A detection on a URL covers that URL and
+    the paths beneath it, on the same scheme, host and port: a CMS found at https://host also covers
+    https://host/blog, but one found at https://host/blog doesn't cover https://host."""
+    try:
+        t = parse_target(target)
+    except ScopeError:
+        return {}
+    if t.kind != "url":
+        return {}
+    hits: dict[str, set[str]] = {}
+    for url, names in found.items():
+        d = parse_target(url)
+        base = d.path.rstrip("/")
+        if (d.scheme, d.host, d.effective_port) != (t.scheme, t.host, t.effective_port):
+            continue
+        if base and t.path.rstrip("/") != base and not t.path.startswith(base + "/"):
+            continue
+        for name, sources in names.items():
+            hits.setdefault(name, set()).update(sources)
+    return hits
+
+
+def cms_notes(session: Session, engagement: Engagement, module: Module) -> dict[str, str]:
+    """For a CMS module's dropdown: what was detected on each target and by which tool,
+    e.g. {"https://blog.example.com": "WordPress (WhatWeb, httpx)"}."""
+    if not module.cms:
+        return {}
+    found = cms_found(session, engagement.id, module.cms)
+    notes = {}
+    for target, _ in target_choices(session, engagement, module):
+        hits = cms_for_target(target, found)
+        notes[target] = "; ".join(f"{CMS_LABELS.get(name, name)} ({', '.join(sorted(src))})"
+                                  for name, src in sorted(hits.items()))
+    return notes
+
+
+CMS_LABELS = {"wordpress": "WordPress", "drupal": "Drupal", "joomla": "Joomla", "silverstripe": "SilverStripe",
+              "moodle": "Moodle"}
 
 
 def service_at(session: Session, engagement_id: int, target: str) -> Service | None:
@@ -207,9 +304,10 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
                for opt in module.options() if not opt.choices]
     blocked += module.blocked(options)
     svc = service_at(session, engagement.id, target)
+    detected = sorted(cms_for_target(target, cms_found(session, engagement.id, module.cms))) if module.cms else []
     ctx = Context(proxy=engagement.proxy if module.supports_proxy else "", production=production,
                   web_services=web_services_on(session, engagement.id, target) if module.target_type == "host" else [],
-                  service_name=svc.name if svc else "", service_tls=bool(svc and svc.tls))
+                  service_name=svc.name if svc else "", service_tls=bool(svc and svc.tls), detected_cms=detected)
     command = module.build_command(target, options, ctx)
 
     warnings = []

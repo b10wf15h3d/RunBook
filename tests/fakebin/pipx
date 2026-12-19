@@ -6,8 +6,11 @@ import sys
 BINARIES = {"shcheck": "shcheck.py"}
 args = sys.argv[1:]
 if args == ["list", "--short"]:
-    print("shcheck 1.7")
+    print("shcheck 1.7\ndroopescan 1.45.1")
     sys.exit(0)
+if len(args) >= 3 and args[0] == "inject":
+    print(f"  injected package {' '.join(args[2:])} into venv {args[1]}")
+    sys.exit(int(os.environ.get("FAKE_INJECT_EXIT", "0")))
 if len(args) == 2 and args[0] == "install":
     package = args[1]
     folder = os.environ.get("FAKE_INSTALL_DIR")

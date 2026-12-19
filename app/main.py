@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import mimetypes
+import re
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
@@ -12,12 +13,13 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, Response, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.background import BackgroundTask
 from sqlmodel import Session, col, select
 
 from app.config import settings
 from urllib.parse import quote
 
-from app.core import (ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, command_text, create_job,
+from app.core import (ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, cms_notes, command_text, create_job,
                       delete_engagement, engagement_folder, engagement_type, has_url_entries, has_web_services, no_targets_message,
                       in_subset, panel_subsets, prepare, run_all_label, scope_entries, service_notes, target_choices)
 from app.db import get_session, init_db, log_activity, session_scope
@@ -25,7 +27,7 @@ from app.jobs import ACTIVE, runner
 from app.models import Activity, Engagement, Finding, Job, ScopeEntry, Service
 from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
-from app import toolcheck
+from app import export, toolcheck
 from app.views import findings_view, map_view, services_view, tab_counts
 
 APP_DIR = Path(__file__).resolve().parent
@@ -299,7 +301,7 @@ def _panel(session: Session, engagement: Engagement, module, subset: str = "") -
     targets = in_subset(target_choices(session, engagement, module), subset)
     label = run_all_label(engagement, module, subset)
     panel = {"module": module, "targets": targets, "error": "", "prepared": None, "options": [], "subset": subset,
-             "key": module.id + (f":{subset}" if subset else ""),
+             "key": module.id + (f":{subset}" if subset else ""), "cms_notes": cms_notes(session, engagement, module),
              "run_all": "" if not label or len(targets) < 2 else
                         f"Run on all {len(targets)} web targets" if label == "web" else
                         f"Run on all {len(targets)} discovered {label} services"}
@@ -563,6 +565,105 @@ def job_file(job_id: int, name: str, session: Session = Depends(get_session)):
     return FileResponse(path)
 
 
+# --- exports -------------------------------------------------------------------
+
+def _download(content: str, filename: str, media_type: str) -> Response:
+    return Response(content, media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+def _export_name(engagement: Engagement, suffix: str) -> str:
+    from app.core import slugify
+    return f"{slugify(engagement.name)}-{engagement.id}-{suffix}"
+
+
+@app.get("/engagements/{engagement_id}/export.zip")
+def export_zip(engagement_id: int, request: Request, session: Session = Depends(get_session)):
+    """Everything about the engagement in one zip, with a SHA-256 manifest. ?evidence=0 leaves out raw evidence."""
+    engagement = get_engagement(session, engagement_id)
+    include = request.query_params.get("evidence", "1") != "0"
+    result = export.build_zip(session, engagement, include_evidence=include)
+    log_activity(session, engagement_id, "evidence exported",
+                 f"{result.filename}: {result.files} file(s){'' if include else ', raw evidence left out'}. "
+                 f"SHA256SUMS sha256 {result.manifest_sha256}")
+    return FileResponse(result.path, media_type="application/zip", filename=result.filename,
+                        headers={"X-RunBook-Manifest-SHA256": result.manifest_sha256},
+                        background=BackgroundTask(result.path.unlink, missing_ok=True))
+
+
+@app.get("/engagements/{engagement_id}/findings.csv")
+def export_findings_csv(engagement_id: int, session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    return _download(export.findings_csv(session, engagement), _export_name(engagement, "findings.csv"), "text/csv")
+
+
+@app.get("/engagements/{engagement_id}/issues.csv")
+def export_issues_csv(engagement_id: int, session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    return _download(export.issues_csv(session, engagement), _export_name(engagement, "issues.csv"), "text/csv")
+
+
+@app.get("/engagements/{engagement_id}/findings.json")
+def export_findings_json(engagement_id: int, session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    return _download(json.dumps(export.findings_json(session, engagement), indent=2),
+                     _export_name(engagement, "findings.json"), "application/json")
+
+
+@app.get("/engagements/{engagement_id}/findings.md")
+def export_findings_markdown(engagement_id: int, request: Request, session: Session = Depends(get_session)):
+    """Issues as Markdown: ?ids=1,2 for the issue(s) containing those findings (Copy as Markdown),
+    otherwise all of them except false positives and info (?info=1 keeps info)."""
+    engagement = get_engagement(session, engagement_id)
+    raw = request.query_params.get("ids")
+    ids = {int(i) for i in raw.split(",") if i.strip().isdigit()} if raw is not None else None
+    if ids is not None:
+        owned = set(session.exec(select(Finding.id).where(Finding.engagement_id == engagement_id,
+                                                          col(Finding.id).in_(ids)))) if ids else set()
+        if not ids or owned != ids:
+            raise HTTPException(404, "Finding not found in this engagement")
+    text = export.findings_markdown(session, engagement, ids, include_info=request.query_params.get("info") == "1")
+    return PlainTextResponse(text, media_type="text/markdown; charset=utf-8")
+
+
+# --- notifications ---------------------------------------------------------------
+
+NOTIFY_ACTIONS = ("job finished", "job failed", "job stopped", "job refused")
+
+
+@app.get("/notifications")
+def notifications(after: int | None = None, session: Session = Depends(get_session)):
+    """Jobs that ended since the cursor, for browser notifications. The cursor is the activity log's
+    id: the runner logs a job's end only after its results are saved, so nothing is missed or early.
+    Without a cursor, returns only the current one, so turning notifications on doesn't replay history."""
+    from sqlmodel import func
+    latest = session.exec(select(func.max(Activity.id))).one() or 0
+    events = []
+    if after is not None:
+        rows = list(session.exec(select(Activity).where(Activity.id > after, col(Activity.action).in_(NOTIFY_ACTIONS))
+                                 .order_by(col(Activity.id)).limit(50)))
+        if len(rows) == 50:
+            latest = rows[-1].id   # more to come: the next poll picks up from here
+        for row in rows:
+            match = re.match(r"Job #(\d+)", row.detail)
+            job = session.get(Job, int(match[1])) if match else None
+            if not job:
+                continue
+            engagement = session.get(Engagement, job.engagement_id)
+            severe = list(session.exec(select(Finding.severity).where(
+                Finding.job_id == job.id, col(Finding.severity).in_(("critical", "high")))))
+            module = get_module(job.module)
+            events.append({
+                "id": row.id, "job_id": job.id, "status": job.status, "tool": module.name if module else job.module,
+                "target": job.target, "engagement": engagement.name if engagement else "",
+                "engagement_id": job.engagement_id, "summary": job.summary or job.error,
+                "parse_status": job.parse_status,
+                "critical": severe.count("critical"), "high": severe.count("high"),
+            })
+    queue_empty = session.exec(select(Job.id).where(col(Job.status).in_(ACTIVE))).first() is None
+    return {"cursor": latest, "events": events, "queue_empty": queue_empty}
+
+
 # --- tool check ----------------------------------------------------------------
 
 @app.get("/tools")
@@ -593,28 +694,37 @@ def install_tool(package: str):
 # --- findings ------------------------------------------------------------------
 
 @app.post("/engagements/{engagement_id}/findings/bulk")
-def bulk_triage(engagement_id: int, ids: str = Form(""), triage: str = Form(""),
+def bulk_triage(engagement_id: int, ids: str = Form(""), triage: str = Form(""), notes: str | None = Form(None),
                 session: Session = Depends(get_session)):
-    """Set the triage state of several findings of one engagement at once."""
+    """Set the triage state, the notes, or both, of several findings of one engagement at once: the
+    findings ticked on the Findings tab, or every source of a merged issue."""
     get_engagement(session, engagement_id)
-    if triage not in TRIAGE:
+    if triage and triage not in TRIAGE:
         raise HTTPException(400, "Unknown triage state")
+    if not triage and notes is None:
+        raise HTTPException(400, "Nothing to change")
     wanted = {int(i) for i in ids.split(",") if i.strip().isdigit()}
     findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement_id,
                                                        col(Finding.id).in_(wanted)))) if wanted else []
     if len(findings) != len(wanted):
         raise HTTPException(400, "Some of those findings don't belong to this engagement")
-    changed = []
+    changed, noted = [], []
     for finding in findings:
-        if finding.triage != triage:
+        if triage and finding.triage != triage:
             changed.append(f"#{finding.id} {finding.triage} -> {triage}")
             finding.triage = triage
-            session.add(finding)
+        if notes is not None and finding.notes != notes:
+            noted.append(f"#{finding.id}")
+            finding.notes = notes
+        session.add(finding)
     session.commit()
     if changed:
         log_activity(session, engagement_id, "findings updated",
                      f"Bulk triage of {len(changed)} finding(s) to {TRIAGE[triage]}: {', '.join(changed)}")
-    return {"ok": True, "changed": len(changed)}
+    if noted:
+        log_activity(session, engagement_id, "findings updated",
+                     f"Notes set on {len(noted)} finding(s): {', '.join(noted)}")
+    return {"ok": True, "changed": len(changed), "noted": len(noted)}
 
 
 @app.post("/findings/{finding_id}")

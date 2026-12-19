@@ -12,7 +12,7 @@
 #   1. Installs what RunBook needs from apt: Python 3 with venv support.
 #   2. Creates (or repairs) the .venv virtual environment and installs RunBook's Python packages.
 #   3. Creates config.toml from config.example.toml if there isn't one.
-#   4. Installs any missing testing tools from apt, shcheck with pipx, and Nuclei's templates.
+#   4. Installs any missing testing tools from apt, shcheck and droopescan with pipx, and Nuclei's templates.
 #   5. Optionally gives nmap raw socket capabilities, so UDP and SYN scans run without sudo.
 #   6. Optionally adds a sudo rule so the Tool check page can install tools later.
 #   7. Runs the test suite.
@@ -124,7 +124,7 @@ step "Testing tools"
 TOOLS=(
   nmap:nmap httpx-toolkit:httpx-toolkit katana:katana whatweb:whatweb wafw00f:wafw00f
   testssl:testssl.sh nikto:nikto nuclei:nuclei feroxbuster:feroxbuster ffuf:ffuf
-  ssh-audit:ssh-audit dig:bind9-dnsutils chromium:chromium
+  ssh-audit:ssh-audit dig:bind9-dnsutils chromium:chromium wpscan:wpscan joomscan:joomscan
   dir:/usr/share/seclists:seclists pipx:pipx
 )
 missing=()
@@ -166,6 +166,18 @@ elif (( INSTALL_TOOLS )) && command -v pipx >/dev/null; then
   else echo "$out" | tail -5; warn "pipx couldn't install shcheck. Try: pipx install shcheck"; TOOLS_MISSING=1; fi
 else
   warn "shcheck not installed. Install pipx, then run: pipx install shcheck"; TOOLS_MISSING=1
+fi
+
+# droopescan isn't packaged for Kali either. Its last release needs two packages Python 3.12 dropped
+# (imp and distutils), which pipx adds to its own environment.
+DROOPE_FIX="zombie-imp setuptools"
+if command -v droopescan >/dev/null || [[ -x "$HOME/.local/bin/droopescan" ]]; then
+  ok "droopescan"
+elif (( INSTALL_TOOLS )) && command -v pipx >/dev/null; then
+  if out=$(pipx install droopescan 2>&1 && pipx inject droopescan $DROOPE_FIX 2>&1); then ok "installed droopescan with pipx"
+  else echo "$out" | tail -5; warn "pipx couldn't install droopescan. Try: pipx install droopescan && pipx inject droopescan $DROOPE_FIX"; TOOLS_MISSING=1; fi
+else
+  warn "droopescan not installed. Install pipx, then run: pipx install droopescan && pipx inject droopescan $DROOPE_FIX"; TOOLS_MISSING=1
 fi
 
 # Nuclei needs its templates before its first scan. RunBook runs Nuclei with update checks off.
@@ -213,7 +225,7 @@ fi
 
 # --- 5. Optional sudo rule for the Tool check page ----------------------------------------------
 RULE=/etc/sudoers.d/runbook-installs
-PACKAGES="nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx"
+PACKAGES="nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan"
 rule_state=missing
 if [[ -f $RULE ]]; then
   rule_state=current

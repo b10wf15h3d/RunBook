@@ -275,11 +275,12 @@ def test_theme_toggle_present(client):
 def test_tool_check_page(client):
     page = client.get("/tools?refresh=1").text
     for name in ("Nmap", "httpx", "Katana", "wafw00f", "WhatWeb", "shcheck", "testssl.sh", "Nikto", "Nuclei",
-                 "Feroxbuster", "ffuf", "ssh-audit", "SMTP", "Mail DNS records", "Nmap UDP"):
+                 "Feroxbuster", "ffuf", "ssh-audit", "SMTP", "Mail DNS records", "Nmap UDP", "WPScan", "droopescan",
+                 "JoomScan"):
         assert f"<strong>{name}</strong>" in page
-    # 10 tools plus ssh-audit, dig, and nmap again for the SMTP and Nmap UDP modules
-    assert page.count("0.0-fake") == 14 and "shcheck 1.7" in page
-    assert "Not found:" not in page and page.count(" found</span>") == 15
+    # 11 tools (WPScan included) plus ssh-audit, dig, and nmap again for the SMTP and Nmap UDP modules
+    assert page.count("0.0-fake") == 15 and "shcheck 1.7" in page
+    assert "Not found:" not in page and page.count(" found</span>") == 18
     assert "Results folder" in page and "Wordlist folder" in page
 
 

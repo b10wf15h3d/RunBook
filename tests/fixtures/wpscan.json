@@ -1,0 +1,248 @@
+{
+  "banner": {
+    "description": "WordPress Security Scanner by the WPScan Team",
+    "version": "3.8.28"
+  },
+  "start_time": 1766140000,
+  "start_memory": 50000000,
+  "target_url": "https://blog.example.test/",
+  "target_ip": "192.0.2.20",
+  "effective_url": "https://blog.example.test/",
+  "interesting_findings": [
+    {
+      "url": "https://blog.example.test/",
+      "to_s": "Headers",
+      "type": "headers",
+      "found_by": "Headers (Passive Detection)",
+      "confidence": 100,
+      "confirmed_by": {},
+      "references": {},
+      "interesting_entries": [
+        "Server: Apache/2.4.58 (Ubuntu)"
+      ]
+    },
+    {
+      "url": "https://blog.example.test/xmlrpc.php",
+      "to_s": "XML-RPC seems to be enabled: https://blog.example.test/xmlrpc.php",
+      "type": "xmlrpc",
+      "found_by": "Direct Access (Aggressive Detection)",
+      "confidence": 100,
+      "confirmed_by": {},
+      "references": {
+        "url": [
+          "http://codex.wordpress.org/XML-RPC_Pingback_API"
+        ],
+        "metasploit": [
+          "auxiliary/scanner/http/wordpress_xmlrpc_login"
+        ]
+      },
+      "interesting_entries": []
+    },
+    {
+      "url": "https://blog.example.test/wp-content/uploads/",
+      "to_s": "Upload directory has listing enabled: https://blog.example.test/wp-content/uploads/",
+      "type": "upload_directory_listing",
+      "found_by": "Direct Access (Aggressive Detection)",
+      "confidence": 100,
+      "confirmed_by": {},
+      "references": {},
+      "interesting_entries": []
+    },
+    {
+      "url": "https://blog.example.test/wp-cron.php",
+      "to_s": "The external WP-Cron seems to be enabled: https://blog.example.test/wp-cron.php",
+      "type": "wp_cron",
+      "found_by": "Direct Access (Aggressive Detection)",
+      "confidence": 60,
+      "confirmed_by": {},
+      "references": {
+        "url": [
+          "https://www.iplocation.net/defend-wordpress-from-ddos"
+        ]
+      },
+      "interesting_entries": []
+    }
+  ],
+  "version": {
+    "number": "6.2.1",
+    "release_date": "2023-05-16",
+    "status": "insecure",
+    "found_by": "Rss Generator (Passive Detection)",
+    "confidence": 100,
+    "interesting_entries": [
+      "https://blog.example.test/feed/, <generator>https://wordpress.org/?v=6.2.1</generator>"
+    ],
+    "confirmed_by": {},
+    "vulnerabilities": [
+      {
+        "title": "WordPress < 6.2.2 - Shortcode Execution in User Generated Data",
+        "uuid": "ef289d46-ea83-4fa5-b003-0352c690fd89",
+        "cvss": {
+          "score": "6.4",
+          "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        },
+        "fixed_in": "6.2.2",
+        "references": {
+          "cve": [
+            "2023-2745"
+          ],
+          "url": [
+            "https://wordpress.org/news/2023/05/wordpress-6-2-2-security-release/"
+          ]
+        }
+      }
+    ]
+  },
+  "main_theme": {
+    "slug": "twentytwentythree",
+    "location": "https://blog.example.test/wp-content/themes/twentytwentythree/",
+    "latest_version": "1.6",
+    "last_updated": "2026-10-01T00:00:00.000Z",
+    "last_updated_relative": "2 months ago",
+    "last_updated_source": "wordpress.org",
+    "active_installs": 5000000,
+    "outdated": true,
+    "readme_url": "https://blog.example.test/wp-content/themes/twentytwentythree/readme.txt",
+    "directory_listing": false,
+    "error_log_url": null,
+    "found_by": "Urls In Homepage (Passive Detection)",
+    "confidence": 80,
+    "interesting_entries": [],
+    "confirmed_by": {},
+    "vulnerabilities": [],
+    "version": {
+      "number": "1.1",
+      "confidence": 80,
+      "found_by": "Readme - Stable Tag (Aggressive Detection)",
+      "interesting_entries": [
+        "https://blog.example.test/wp-content/themes/twentytwentythree/readme.txt"
+      ],
+      "confirmed_by": {}
+    },
+    "style_url": "https://blog.example.test/wp-content/themes/twentytwentythree/style.css",
+    "style_name": "Twenty Twenty-Three",
+    "style_uri": "https://wordpress.org/themes/twentytwentythree",
+    "description": "",
+    "author": "the WordPress team",
+    "author_uri": "https://wordpress.org",
+    "template": null,
+    "license": "GPLv2 or later",
+    "license_uri": "",
+    "tags": "",
+    "text_domain": "twentytwentythree",
+    "parents": []
+  },
+  "plugins": {
+    "contact-form-7": {
+      "slug": "contact-form-7",
+      "location": "https://blog.example.test/wp-content/plugins/contact-form-7/",
+      "latest_version": "6.0.1",
+      "last_updated": "2026-10-01T00:00:00.000Z",
+      "last_updated_relative": "2 months ago",
+      "last_updated_source": "wordpress.org",
+      "active_installs": 5000000,
+      "outdated": true,
+      "readme_url": "https://blog.example.test/wp-content/plugins/contact-form-7/readme.txt",
+      "directory_listing": false,
+      "error_log_url": null,
+      "found_by": "Urls In Homepage (Passive Detection)",
+      "confidence": 80,
+      "interesting_entries": [],
+      "confirmed_by": {},
+      "vulnerabilities": [
+        {
+          "title": "Contact Form 7 < 5.3.2 - Unrestricted File Upload",
+          "uuid": "7391118e-eef5-4ff8-a8ea-f6b65f442c63",
+          "cvss": {
+            "score": "9.8",
+            "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          },
+          "fixed_in": "5.3.2",
+          "references": {
+            "cve": [
+              "2020-35489"
+            ],
+            "url": [
+              "https://www.getastra.com/blog/911/plugin-exploit/contact-form-7-unrestricted-file-upload-vulnerability/"
+            ]
+          }
+        }
+      ],
+      "version": {
+        "number": "5.3.1",
+        "confidence": 80,
+        "found_by": "Readme - Stable Tag (Aggressive Detection)",
+        "interesting_entries": [
+          "https://blog.example.test/wp-content/plugins/contact-form-7/readme.txt"
+        ],
+        "confirmed_by": {}
+      }
+    },
+    "akismet": {
+      "slug": "akismet",
+      "location": "https://blog.example.test/wp-content/plugins/akismet/",
+      "latest_version": "5.3.5",
+      "last_updated": "2026-10-01T00:00:00.000Z",
+      "last_updated_relative": "2 months ago",
+      "last_updated_source": "wordpress.org",
+      "active_installs": 5000000,
+      "outdated": false,
+      "readme_url": "https://blog.example.test/wp-content/plugins/akismet/readme.txt",
+      "directory_listing": false,
+      "error_log_url": null,
+      "found_by": "Urls In Homepage (Passive Detection)",
+      "confidence": 80,
+      "interesting_entries": [],
+      "confirmed_by": {},
+      "vulnerabilities": [],
+      "version": {
+        "number": "5.3.5",
+        "confidence": 80,
+        "found_by": "Readme - Stable Tag (Aggressive Detection)",
+        "interesting_entries": [
+          "https://blog.example.test/wp-content/plugins/akismet/readme.txt"
+        ],
+        "confirmed_by": {}
+      }
+    }
+  },
+  "config_backups": {
+    "https://blog.example.test/wp-config.php.bak": {
+      "found_by": "Direct Access (Aggressive Detection)",
+      "confidence": 100,
+      "interesting_entries": [],
+      "confirmed_by": {}
+    }
+  },
+  "users": {
+    "admin": {
+      "id": 1,
+      "found_by": "Author Posts - Author Pattern (Passive Detection)",
+      "confidence": 100,
+      "interesting_entries": [],
+      "confirmed_by": {}
+    },
+    "editor": {
+      "id": 2,
+      "found_by": "Wp Json Api (Aggressive Detection)",
+      "confidence": 100,
+      "interesting_entries": [],
+      "confirmed_by": {}
+    }
+  },
+  "vuln_api": {
+    "plan": "free",
+    "requests_done_during_scan": 4,
+    "requests_remaining": 21
+  },
+  "stop_time": 1766140090,
+  "elapsed": 90,
+  "requests_done": 213,
+  "cached_requests": 7,
+  "data_sent": 50000,
+  "data_sent_humanised": "48.828 KB",
+  "data_received": 1500000,
+  "data_received_humanised": "1.431 MB",
+  "used_memory": 260000000,
+  "used_memory_humanised": "247.955 MB"
+}
