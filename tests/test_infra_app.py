@@ -70,7 +70,8 @@ def test_services_offered_by_identified_name_only(client):
     # testssl.sh gets the STARTTLS-capable SMTP services in a panel under Infrastructure. No web
     # services were found, so the Web group (with testssl.sh's web panel) still says to run Nmap.
     infra_group = page.split('data-group="infra"', 1)[1].split('class="panel-group"', 1)[0]
-    assert 'data-panel="testssl:services"' in infra_group and "non-web TLS services" in infra_group
+    tls_section = infra_group.split('data-section="tls"', 1)[1].split('data-section="', 1)[0]
+    assert 'data-panel="testssl:services"' in tls_section     # in the TLS services section
     assert offered(page, "testssl:services") == ["127.0.0.1:2525", "127.0.0.1:2526", "127.0.0.1:2587"]
     assert "Run on all 3 discovered TLS services" in panel(page, "testssl:services")
     assert 'data-panel="testssl:web"' not in page

@@ -1,41 +1,11 @@
 {% extends "base.html" %}
 {% block title %}{{ engagement.name }} · RunBook{% endblock %}
 {% block content %}
-<div id="engagement" data-id="{{ engagement.id }}"></div>
-{% include "_tabs.html" %}
-
-{% if load_errors %}
-<div class="alert alert-danger"><strong>Some modules failed to load.</strong>{% for e in load_errors %}<pre>{{ e }}</pre>{% endfor %}</div>
-{% endif %}
-
-<section class="card row scope-bar">
-  <span class="muted">Scope</span>
-  {% for entry in entries %}
-  <span class="pill {{ 'pill-danger' if entry.production else 'pill-neutral' }}">{{ entry.value }} · {{ 'prod' if entry.production else 'non-prod' }}</span>
-  {% else %}
-  <span class="muted">No targets yet. <a href="/engagements/{{ engagement.id }}/edit">Add scope</a></span>
-  {% endfor %}
-  <span class="spacer"></span>
-  <form class="row check-form" id="check-form">
-    <input name="target" placeholder="Check a target against scope" aria-label="Target to check">
-    <button class="button" type="submit">Check</button>
-  </form>
-  <span id="check-result" class="small"></span>
-</section>
-
-{% for g in groups %}
-<section class="panel-group" data-group="{{ g.id }}">
-  <h2 class="group-heading"><button class="group-toggle" type="button" aria-expanded="true"><span class="chev" aria-hidden="true">▾</span>{{ g.label }}</button>
-    <span class="muted small group-count">{% if g.panels %}{{ g.panels|length }} tool{{ '' if g.panels|length == 1 else 's' }}{% endif %}</span></h2>
-  {% if g.summary %}<div class="card group-summary" hidden>{% for name, what in g.summary %}<span class="summary-item">{{ name }} <span class="count">{{ what }}</span></span>{% endfor %}<span class="spacer"></span><span class="muted small">Click the heading to open</span></div>{% endif %}
-  {% if g.placeholder %}
-  <div class="card group-empty muted">{{ g.placeholder }}</div>
-  {% else %}
-  <div class="panels">
-  {% for p in g.panels %}
+{% macro render_panel(p, sectioned=False) %}
   {% set m = p.module %}
   <div class="card panel" id="panel-{{ p.key }}" data-module="{{ m.id }}" data-panel="{{ p.key }}" data-subset="{{ p.subset }}" data-engagement="{{ engagement.id }}">
-    <div class="panel-title">{{ m.name }}{% if p.subset == 'services' %} <span class="muted small">· non-web TLS services</span>{% endif %}</div>
+    <div class="panel-title-row"><div class="panel-title">{{ m.name }}{% if p.subset == 'services' and not sectioned %} <span class="muted small">· non-web TLS services</span>{% endif %}</div>
+      {% if sectioned and p.status %}<span class="pill {{ 'pill-ok' if p.runs else 'pill-neutral' }} panel-status" data-live="status-{{ p.key }}">{{ p.status }}</span>{% endif %}</div>
     <div class="muted small">{{ m.description }}</div>
     {% set installed = m.installed() %}
     <div class="note note-danger not-installed" {% if installed %}hidden{% endif %}>{{ m.name }} isn't installed ({{ m.binary }} isn't on PATH), so it can't run yet. <a href="/tools">Install it from Tool check</a>, then reload this page.</div>
@@ -80,8 +50,80 @@
       <div class="run-error small"></div>
     {% endif %}
   </div>
+{% endmacro %}
+
+<div id="engagement" data-id="{{ engagement.id }}"></div>
+{% include "_tabs.html" %}
+
+{% if load_errors %}
+<div class="alert alert-danger"><strong>Some modules failed to load.</strong>{% for e in load_errors %}<pre>{{ e }}</pre>{% endfor %}</div>
+{% endif %}
+
+<section class="card row scope-bar">
+  <span class="muted">Scope</span>
+  {% for entry in entries %}
+  <span class="pill {{ 'pill-danger' if entry.production else 'pill-neutral' }}">{{ entry.value }} · {{ 'prod' if entry.production else 'non-prod' }}</span>
+  {% else %}
+  <span class="muted">No targets yet. <a href="/engagements/{{ engagement.id }}/edit">Add scope</a></span>
   {% endfor %}
+  <span class="spacer"></span>
+  <form class="row check-form" id="check-form">
+    <input name="target" placeholder="Check a target against scope" aria-label="Target to check">
+    <button class="button" type="submit">Check</button>
+  </form>
+  <span id="check-result" class="small"></span>
+</section>
+
+{% for g in groups %}
+<section class="panel-group" data-group="{{ g.id }}">
+  <h2 class="group-heading"><button class="group-toggle" type="button" aria-expanded="true"><span class="chev" aria-hidden="true">▾</span>{{ g.label }}</button>
+    <span class="muted small group-count">{% if g.panels %}{{ g.panels|length }} tool{{ '' if g.panels|length == 1 else 's' }}{% endif %}</span></h2>
+  {% if g.summary %}<div class="card group-summary" hidden>{% for name, what in g.summary %}<span class="summary-item">{{ name }} <span class="count">{{ what }}</span></span>{% endfor %}<span class="spacer"></span><span class="muted small">Click the heading to open</span></div>{% endif %}
+  {% if g.placeholder %}
+  <div class="card group-empty muted">{{ g.placeholder }}</div>
+  {% else %}
+  {% if g.sections %}
+  {% set sx = g.sections %}
+  <div class="svc-sections" data-anything-found="{{ '1' if sx.anything_found else '0' }}">
+    <div class="svc-overview">
+      <span class="muted small" data-live="svc-overview">{% if sx.anything_found %}Nmap found {{ sx.kinds_found }} kind{{ '' if sx.kinds_found == 1 else 's' }} of service. <strong>{{ sx.tools_run }} of {{ sx.tools_total }}</strong> tool{{ '' if sx.tools_total == 1 else 's' }} run.{% else %}Run Nmap with service detection on. Each section then shows what it found.{% endif %}</span>
+      <span class="spacer"></span>
+      {% if sx.anything_found %}<label class="toggle small"><input type="checkbox" class="svc-hide-missing" checked> Hide what Nmap didn't find</label>{% endif %}
+    </div>
+    <div class="svc-grid">
+    {% for sec in sx.sections %}
+    {% set fam = sec.family %}
+    <div class="card svc-section{{ ' svc-missing' if not sec.found and fam.id != 'other' }}" data-section="{{ fam.id }}" data-found="{{ '1' if sec.found else '0' }}">
+      <div class="svc-head">
+        <button class="svc-toggle" type="button" aria-expanded="true">
+          <svg class="svc-icon" viewBox="0 0 24 24" aria-hidden="true">{{ fam.icon|safe }}</svg>
+          <span class="svc-title">{{ fam.label }}</span>
+          <span class="chev" aria-hidden="true">▾</span>
+        </button>
+        <span class="spacer"></span>
+        <span data-live="badge-{{ fam.id }}">{% if fam.exposed and sec.found %}<span class="pill pill-danger" title="Nmap reached this from your scan position">Open to the internet</span> {% endif %}{% set b = sec.badge %}<span class="pill pill-{{ b[1] }}">{{ b[0] }}</span></span>
+      </div>
+      <div class="svc-meta">{% if sec.found %}<span class="muted small">{{ sec.count_text }}</span>{% for port in sec.ports %}<span class="pill pill-neutral mono">{{ port }}</span>{% endfor %}{% elif fam.id == 'other' %}<span class="muted small">Tools that don't belong to one kind of service</span>{% else %}<span class="muted small">Nmap hasn't found any{% if fam.udp %}. Run Nmap UDP to look for them{% endif %}.</span>{% endif %}</div>
+      <div class="svc-body">
+        {% for p in sec.panels %}{{ render_panel(p, True) }}{% endfor %}
+        {% if not sec.panels %}<div class="note">RunBook has no tool for these yet. What Nmap's default scripts found is on the <a href="/engagements/{{ engagement.id }}/services">Services</a> tab.</div>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+    {% if sx.anything_found and sx.not_found %}
+    <div class="svc-missing-box" data-live="svc-missing">
+      <strong class="small">Not found by Nmap ({{ sx.not_found|length }})</strong>
+      {% for sec in sx.not_found %}<span class="muted small">▸ {{ sec.family.label }}{% if sec.panels %} ({% for p in sec.panels %}{{ p.module.name }}{{ ', ' if not loop.last }}{% endfor %}){% endif %}{% if sec.family.udp %}: run Nmap UDP to look for them{% endif %}</span>{% endfor %}
+      <button class="button small-button svc-show-missing" type="button">Show them</button>
+    </div>
+    {% endif %}
+    </div>
   </div>
+  {% else %}
+  <div class="panels">
+  {% for p in g.panels %}{{ render_panel(p) }}{% endfor %}
+  </div>
+  {% endif %}
   {% endif %}
 </section>
 {% endfor %}

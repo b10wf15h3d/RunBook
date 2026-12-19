@@ -125,6 +125,10 @@ class Module:
     service_label: str = ""
     # Engagement types the module is offered on ("web", "infra"). Empty: every type its group is offered on.
     engagement_types: tuple[str, ...] = ()
+    # Which section of the Infrastructure group the module's panel goes in on infrastructure engagements
+    # (see app/sections.py): "remote", "mail", "tls", "databases", "management", "names", "vpn", "files"
+    # or "directory". Empty: an "Other tools" section.
+    family: str = ""
     # For CMS scanners: the CMSs the module handles, as WhatWeb or httpx name them, lower case
     # (e.g. ("wordpress",)). The module is then only offered web targets where one was detected.
     cms: tuple[str, ...] = ()

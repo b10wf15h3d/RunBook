@@ -1,0 +1,177 @@
+"""The Infrastructure group of the Run tab on infrastructure engagements, split into sections by the
+kind of service each tool tests (remote access, mail, TLS, databases, ...).
+
+Each section says what Nmap found for it (services, hosts, ports) and how much of it has been
+tested; tools go in the section named by their Module.family. Sections are ordered with the ones
+where Nmap found something first. Nothing here changes what a tool is offered: a panel's targets
+still come from core.target_choices.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from sqlmodel import Session, select
+
+from app.models import Engagement, Job, Service
+from app.scope import ScopeError, in_scope, parse_target, service_target
+
+
+@dataclass(frozen=True)
+class Family:
+    id: str
+    label: str
+    services: frozenset[str]      # Nmap service names (lower case) that belong here
+    icon: str                     # SVG path data, drawn as a 24x24 stroke icon
+    udp: bool = False             # mostly found by a UDP scan
+    exposed: bool = False         # worth flagging when reachable at all ("Open to the internet")
+
+
+FAMILIES = (
+    Family("remote", "Remote access", frozenset({"ssh", "ms-wbt-server", "rdp", "vnc", "telnet", "x11", "rlogin",
+                                                 "rsh", "rexec"}),
+           '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
+    Family("mail", "Mail", frozenset({"smtp", "smtps", "submission", "pop3", "pop3s", "imap", "imaps", "lmtp"}),
+           '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
+    # TLS services are found by testssl.sh's own rule (Module.accepts_service), not by a fixed list.
+    Family("tls", "TLS services", frozenset(),
+           '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
+    Family("databases", "Databases", frozenset({"mysql", "ms-sql-s", "ms-sql-m", "postgresql", "oracle-tns",
+                                                "mongodb", "mongod", "redis", "couchdb", "cassandra",
+                                                "elasticsearch", "memcache", "memcached"}),
+           '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 '
+           '8 3s8-1.3 8-3"/>', exposed=True),
+    Family("management", "Management", frozenset({"snmp", "ipmi", "asf-rmcp", "smux", "winrm", "wsman",
+                                                  "wsmans"}),
+           '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>', udp=True,
+           exposed=True),
+    Family("names", "Name and time", frozenset({"domain", "ntp", "mdns", "netbios-ns"}),
+           '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', udp=True),
+    Family("vpn", "VPN", frozenset({"isakmp", "ipsec-nat-t", "openvpn", "pptp", "l2tp"}),
+           '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/>', udp=True),
+    Family("files", "File sharing", frozenset({"ftp", "ftps", "microsoft-ds", "netbios-ssn", "nfs", "rpcbind",
+                                              "smb", "afp", "tftp", "rsync"}),
+           '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+    Family("directory", "Directory", frozenset({"ldap", "ldapssl", "kerberos-sec", "kpasswd5", "globalcatldap",
+                                               "globalcatldapssl"}),
+           '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/>'),
+)
+OTHER = Family("other", "Other tools", frozenset(), '<circle cx="12" cy="12" r="9"/>')
+BY_ID = {f.id: f for f in FAMILIES}
+
+
+def family_of(module) -> Family:
+    return BY_ID.get(getattr(module, "family", ""), OTHER)
+
+
+@dataclass
+class Section:
+    family: Family
+    panels: list[dict] = field(default_factory=list)
+    services: list[Service] = field(default_factory=list)
+
+    @property
+    def found(self) -> bool:
+        return bool(self.services)
+
+    @property
+    def hosts(self) -> int:
+        return len({s.host for s in self.services})
+
+    @property
+    def ports(self) -> list[str]:
+        """"22/tcp ssh ×2"-style labels, one per port, protocol and service name."""
+        counts: dict[tuple, int] = {}
+        for s in self.services:
+            key = (s.port, s.protocol, s.name or "?")
+            counts[key] = counts.get(key, 0) + 1
+        return [f"{port}/{proto} {name}" + (f" ×{n}" if n > 1 else "")
+                for (port, proto, name), n in sorted(counts.items())]
+
+    @property
+    def tools_run(self) -> int:
+        return sum(1 for p in self.panels if p.get("runs"))
+
+    @property
+    def count_text(self) -> str:
+        n, h = len(self.services), self.hosts
+        return f"{n} service{'' if n == 1 else 's'} on {h} host{'' if h == 1 else 's'}"
+
+    @property
+    def badge(self) -> tuple[str, str]:
+        """(text, style) of the section's progress badge: done, partly done or not run."""
+        total, done = len(self.panels), self.tools_run
+        if not total:
+            return ("No RunBook tool yet", "neutral")
+        if done == total:
+            return (f"✓ {done} of {total} tool{'' if total == 1 else 's'} run", "ok")
+        if done == 0:
+            return ("Not run yet", "pending")
+        return (f"{done} of {total} tools run", "pending")
+
+
+def _service_rows(session: Session, engagement: Engagement) -> list[Service]:
+    """In-scope services Nmap found that aren't web services (web tools get those as URLs).
+    Scope is checked here, as for the target dropdowns: a service's stored in_scope is for web URLs."""
+    from app.core import scope_entries
+    entries = scope_entries(session, engagement.id)
+    rows = session.exec(select(Service).where(Service.engagement_id == engagement.id, Service.url == "")
+                        .order_by(Service.host, Service.port))
+    kept = []
+    for svc in rows:
+        try:
+            if in_scope(entries, parse_target(service_target(svc.host, svc.port)))[0]:
+                kept.append(svc)
+        except ScopeError:
+            continue
+    return kept
+
+
+def _finished_runs(session: Session, engagement: Engagement) -> set[tuple[str, str]]:
+    return {(j.module, j.target) for j in session.exec(select(Job).where(Job.engagement_id == engagement.id,
+                                                                         Job.status == "finished"))}
+
+
+def infra_sections(session: Session, engagement: Engagement, panels: list[dict]) -> dict:
+    """The Infrastructure group as sections. Adds "runs" (targets with a finished job) and "status"
+    (text for the panel's badge) to each panel."""
+    services = _service_rows(session, engagement)
+    finished = _finished_runs(session, engagement)
+    sections = {f.id: Section(f) for f in FAMILIES}
+    other = Section(OTHER)
+
+    for panel in panels:
+        module = panel["module"]
+        targets = [t for t, _ in panel["targets"]]
+        panel["runs"] = sum(1 for t in targets if (module.id, t) in finished)
+        if not targets:
+            panel["status"] = ""
+        elif not panel["runs"]:
+            panel["status"] = "not run"
+        elif len(targets) == 1:
+            panel["status"] = "✓ run"
+        else:
+            panel["status"] = f"✓ run on {panel['runs']} of {len(targets)}"
+        sections.get(family_of(module).id, other).panels.append(panel)
+
+    tls_modules = [p["module"] for p in panels if family_of(p["module"]).id == "tls"]
+    for svc in services:
+        name = (svc.name or "").lower()
+        for family in FAMILIES:
+            if name in family.services:
+                sections[family.id].services.append(svc)
+        if svc.protocol == "tcp" and svc.method == "probed" and any(m.accepts_service(name, svc.tls) for m in tls_modules):
+            sections["tls"].services.append(svc)
+
+    ordered = [s for s in sections.values() if s.found] + [s for s in sections.values() if not s.found and s.panels]
+    if other.panels:
+        ordered.append(other)
+    not_found = [s for s in sections.values() if not s.found]
+    with_tools = [s for s in ordered if s.panels and (s.found or s.family.id == "other")]
+    return {
+        "sections": ordered,
+        "not_found": not_found,
+        "kinds_found": sum(1 for s in sections.values() if s.found),
+        "tools_run": sum(s.tools_run for s in with_tools),
+        "tools_total": sum(len(s.panels) for s in with_tools),
+        "anything_found": bool(services),
+    }

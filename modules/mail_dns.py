@@ -57,6 +57,7 @@ class MailDnsModule(Module):
     apt_package = "bind9-dnsutils"
     target_type = "host"
     group = "infra"
+    family = "mail"
     order = 50
     stdout_file = "dig.txt"
     # As dig's help lists them: +[no]cmd covers +nocmd, and so on.

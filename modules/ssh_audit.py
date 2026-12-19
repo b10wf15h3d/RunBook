@@ -46,6 +46,7 @@ class SshAuditModule(Module):
     group = "infra"
     service_names = ("ssh",)
     service_label = "SSH"
+    family = "remote"
     ok_exit_codes = (0, 2, 3)
     order = 40
     stdout_file = "ssh-audit.out"
