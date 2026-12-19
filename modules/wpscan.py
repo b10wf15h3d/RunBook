@@ -9,6 +9,10 @@ from modules.base import Choice, Context, FindingData, Module, Option, ParseErro
 
 # Interesting findings that are usually worth reporting. The rest (headers, readme, XML-RPC, WP-Cron, ...)
 # are listed as info.
+# The most WPScan returns without an API token, and the same with every known plugin and theme.
+MOST = "p,t,tt,cb,dbe,bf,u1-50,m1-100"
+ALL = "ap,at,tt,cb,dbe,bf,u1-50,m1-100"
+
 NOTABLE_TYPES = {
     "debug_log", "full_path_disclosure", "backup_db", "upload_directory_listing", "upload_sql_dump",
     "emergency_pwd_reset_script", "duplicator_installer_log", "tmm_db_migrate", "registration",
@@ -61,6 +65,7 @@ class WpscanModule(Module):
     order = 50
     apt_package = "wpscan"
     expected_flags = ("--url", "--format", "--output", "--enumerate", "--detection-mode", "--plugins-detection",
+                      "--themes-detection",
                       "--throttle", "--disable-tls-checks", "--proxy")
     version_pattern = r"\d+\.\d+"
     no_targets_text = ("Run WhatWeb or httpx on your web targets first. WPScan is offered the in-scope web targets "
@@ -74,33 +79,42 @@ class WpscanModule(Module):
 
     def options(self) -> list[Option]:
         return [
+            # Defaults return as much as possible WITHOUT an API token: the plugin and theme lists come from
+            # WPScan's free database; only the vulnerability details for what's found need a token.
             Option("enumerate", "Enumerate", [
-                Choice("vp,vt,tt,cb,dbe,u,m", "Vulnerable plugins and themes, timthumbs, config backups, DB exports, "
-                                              "users, media"),
-                Choice("vp,vt,u", "Vulnerable plugins and themes, users"),
-                Choice("ap,at,cb,dbe,u", "All plugins and themes, config backups, DB exports, users (slow)"),
-            ], default="vp,vt,tt,cb,dbe,u,m", production_default="vp,vt,u"),
+                Choice(MOST, "Everything: popular plugins and themes, timthumbs, config and DB backups, backup "
+                             "folders, users 1-50, media 1-100 (most without an API token)"),
+                Choice(ALL, "Everything, with every known plugin and theme (very slow: tens of thousands of requests)"),
+                Choice("vp,vt,tt,cb,dbe,bf,u,m", "WPScan's -e default: vulnerable plugins and themes and the rest "
+                                                 "(needs an API token: without one, vp and vt show nothing)"),
+                Choice("p,t,u", "Popular plugins and themes, users 1-10 (lighter)"),
+                Choice("vp,vt,u", "Vulnerable plugins and themes, users (needs an API token to show anything)"),
+                Choice("off", "Off: core checks only (version, active theme, interesting findings)"),
+            ], default=MOST, production_default="p,t,u",
+                help="Plugins and themes are only found when they're enumerated. Without an API token WPScan still "
+                     "lists them with versions; only their known vulnerabilities need the token."),
             Option("detection", "Detection mode", [
-                Choice("mixed", "Mixed (WPScan default)"),
+                Choice("mixed", "Mixed: passive and aggressive checks (most information, WPScan default)"),
                 Choice("passive", "Passive: only what the pages show"),
-                Choice("aggressive", "Aggressive"),
+                Choice("aggressive", "Aggressive only"),
             ], default="mixed", production_default="passive"),
-            Option("plugins", "Plugin detection", [
-                Choice("passive", "Passive (WPScan default)"),
-                Choice("mixed", "Mixed"),
-                Choice("aggressive", "Aggressive: request each known plugin's path"),
-            ], default="passive"),
+            Option("plugins", "Plugin and theme detection", [
+                Choice("mixed", "Mixed: what the pages show, plus a request for each listed plugin (most information)"),
+                Choice("passive", "Passive: only what the pages show (WPScan default)"),
+                Choice("aggressive", "Aggressive only"),
+            ], default="mixed", production_default="passive"),
             Option("throttle", "Pause between requests", [
                 Choice("0", "None"),
                 Choice("500", "500 ms (one request at a time)"),
                 Choice("1000", "1 second (one request at a time)"),
             ], default="0", production_default="500"),
             Option("update", "WPScan database", [
+                Choice("yes", "Update first (--update): free, no token; keeps the plugin and theme lists current"),
                 Choice("no", "Don't update (--no-update)"),
-                Choice("yes", "Update first (--update): downloads from wpscan.com"),
-            ], default="no",
-                help="WPScan needs its database before its first scan. Vulnerability data also needs an API "
-                     "token, read from WPSCAN_API_TOKEN or ~/.wpscan/scan.yml, never the command line."),
+            ], default="yes",
+                help="The database (plugin and theme lists, versions) is free and needs no token. Vulnerability "
+                     "details need an API token, read from WPSCAN_API_TOKEN or ~/.wpscan/scan.yml, never the "
+                     "command line."),
             Option("tls", "TLS certificate checks", [
                 Choice("ignore", "Ignore (--disable-tls-checks)"),
                 Choice("verify", "Verify"),
@@ -116,8 +130,11 @@ class WpscanModule(Module):
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
         cmd = ["wpscan", "--url", target, "--format", "json", "--output", "wpscan.json", "--no-banner",
                "--update" if opts["update"] == "yes" else "--no-update",
-               "--enumerate", opts["enumerate"], "--detection-mode", opts["detection"],
-               "--plugins-detection", opts["plugins"]]
+               "--detection-mode", opts["detection"]]
+        if opts["enumerate"] != "off":
+            cmd += ["--enumerate", opts["enumerate"], "--plugins-detection", opts["plugins"]]
+            if any(part in ("t", "at", "vt") for part in opts["enumerate"].split(",")):
+                cmd += ["--themes-detection", opts["plugins"]]
         if opts["throttle"] != "0":
             cmd += ["--throttle", opts["throttle"]]
         if opts["tls"] == "ignore":
