@@ -140,7 +140,7 @@ def test_bulk_triage(client, infra):
         ids = list(session.exec(select(Finding.id).where(Finding.engagement_id == infra,
                                                          Finding.severity == "unrated").limit(2)))
     res = client.post(f"/engagements/{infra}/findings/bulk", data={"ids": ",".join(map(str, ids)), "triage": "confirmed"})
-    assert res.json() == {"ok": True, "changed": 2}
+    assert res.json() == {"ok": True, "changed": 2, "noted": 0}
     page = client.get(f"/engagements/{infra}/findings", params={"triage": "confirmed"}).text
     assert len(re.findall(r'class="pick" value="(\d+)"', page)) == 2
     log = client.get(f"/engagements/{infra}/activity").text

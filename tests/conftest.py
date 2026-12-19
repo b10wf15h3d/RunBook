@@ -27,5 +27,10 @@ for _tool in (ROOT / "tests" / "fakebin").iterdir():
 os.environ["FAKE_INSTALL_DIR"] = str(_tmp / "bin")   # where the stand-in apt-get "installs" packages
 os.environ["PATH"] = os.pathsep.join([str(ROOT / "tests" / "fakebin"), str(_tmp / "bin"), os.environ.get("PATH", "")])
 
+# WPScan refuses to scan without its database (or --update). Give the tests one, where newer WPScans keep it.
+os.environ["XDG_CACHE_HOME"] = str(_tmp / "cache")
+(_tmp / "cache" / "wpscan" / "db").mkdir(parents=True)
+(_tmp / "cache" / "wpscan" / "db" / "metadata.json").write_text("{}")
+
 FIXTURES = ROOT / "tests" / "fixtures"
 TMP = _tmp

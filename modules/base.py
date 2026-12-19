@@ -53,6 +53,8 @@ class Context:
     # For a host:port service target: the service Nmap identified there, and whether it uses TLS
     service_name: str = ""
     service_tls: bool = False
+    # For CMS modules (see Module.cms): the CMSs WhatWeb or httpx detected on the target, lower case
+    detected_cms: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -123,6 +125,9 @@ class Module:
     service_label: str = ""
     # Engagement types the module is offered on ("web", "infra"). Empty: every type its group is offered on.
     engagement_types: tuple[str, ...] = ()
+    # For CMS scanners: the CMSs the module handles, as WhatWeb or httpx name them, lower case
+    # (e.g. ("wordpress",)). The module is then only offered web targets where one was detected.
+    cms: tuple[str, ...] = ()
     # Shown in the panel when no in-scope target suits the module, instead of the generic message.
     no_targets_text: str = ""
     supports_proxy: bool = False
@@ -134,6 +139,8 @@ class Module:
     # How the tool check page installs the tool: a Kali package (apt), or a Python package via pipx.
     apt_package: str = ""
     pipx_package: str = ""
+    # Extra Python packages the pipx install needs in the tool's own environment ("pipx inject").
+    pipx_inject: tuple[str, ...] = ()
     # For tools with no version flag: a regex picking the version line(s) out of version_command()'s output.
     version_pattern: str = ""
     # For tools with no output-file option: save the tool's raw terminal output, untouched, under this name.

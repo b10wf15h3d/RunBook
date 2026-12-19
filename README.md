@@ -4,7 +4,7 @@ RunBook is a single-user web portal for the routine checks of a web application 
 
 You set up an engagement with its dates and in-scope targets. Then you run tools one at a time, check each command before it runs, and watch the output live. RunBook keeps the raw output of every job as evidence and parses it into findings you can triage. It handles the repeatable baseline, so you have more time for manual testing.
 
-**Modules:** Nmap, Nmap UDP, httpx, Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf, plus ssh-audit, SMTP (Nmap's SMTP scripts) and Mail DNS records (SPF, DKIM, DMARC) for infrastructure tests. Services that Nmap finds become targets for the tools that handle them.
+**Modules:** Nmap, Nmap UDP, httpx, Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf, the CMS scanners WPScan, droopescan and JoomScan, plus ssh-audit, SMTP (Nmap's SMTP scripts) and Mail DNS records (SPF, DKIM, DMARC) for infrastructure tests. Services that Nmap finds become targets for the tools that handle them, and a CMS that WhatWeb or httpx detects makes its scanner available for that site.
 
 ## What it does
 
@@ -17,12 +17,15 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
 - **Live output** with terminal colours, streamed as the tool prints it.
 - **Evidence for every job**, kept unmodified in its own folder (see below).
 - **Findings and triage.** Every finding links to the raw file it came from. You can mark findings as new, confirmed, false positive or needs manual check, and add notes. If a parser can't read the output, the job shows **"Parse failed: check raw output"**. RunBook never shows a clean result it couldn't confirm.
-- **Burp support.** Set an upstream proxy on the engagement and httpx, Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf send their traffic through it. Nmap can't use a proxy, and its panel says so.
+- **Burp support.** Set an upstream proxy on the engagement and httpx, Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf, WPScan, droopescan and JoomScan send their traffic through it. Nmap can't use a proxy, and its panel says so.
+- **Duplicates merged.** The same issue reported by several tools on one host and port, such as a missing HSTS header from shcheck, Nuclei, Nikto and testssl.sh, is shown as one issue that lists each source with its own evidence link (see [Merged findings](#merged-findings)).
+- **Browser notifications** when a job ends, when a job finds critical or high findings, and when the queue is empty (see [Notifications](#notifications)).
+- **Export** the engagement as a zip with a SHA-256 manifest, the findings as CSV, JSON or Markdown, or one issue as Markdown for your report (see [Exporting](#exporting)).
 - **Engagement tabs.** Each engagement has four tabs, with a tab bar showing the number of services, findings and unrated findings, a dot when something arrived since you last looked, and the running job with a Stop button:
   - **Run**: the tools, grouped under Discovery, Infrastructure and Web, then the live output and the Jobs list. Click a group's heading to collapse it; a collapsed group lists what each tool is offered, and your browser remembers which groups are collapsed. Jobs shows the latest 10 (with *Show all*) and can be filtered by status.
   - **Services**: what Nmap and httpx found, grouped by host, with filters (TCP or UDP, in scope only, web only, identified only, and a search). *Run a tool on it* opens the Run tab with that tool and service selected; nothing runs until you press Run. Web services show their httpx screenshot.
   - **Map**: in-scope hosts and their open ports as a spider diagram: the scope in the middle, hosts around it, and each host's ports around those. Ports are coloured by kind (web service, a service a RunBook tool handles, another identified service, or a dashed `?` guess), UDP links are dashed, and a red badge counts the findings on a port (leaving out *info* and false positives). Click a port for its details, tools and links to Services and Findings; click a host to focus on it (it fans its ports out and the rest fades). Hosts with more than 8 ports start collapsed on maps of four or more hosts: click one to open it. Filters: TCP, UDP, hide `?` guesses, only hosts with issues; *grouped by subnet* clusters hosts by /24 (or by domain for hostnames). Drag to pan, scroll to zoom, and download the map as SVG or PNG for a report. It's drawn in the browser with no external libraries, so it works offline.
-  - **Findings**: filter by severity (*info* is hidden until you ask for it), triage state, tool and target, search, and group by target. Tick several findings to set their triage state together; bulk changes are recorded in the activity log. Filters are kept in the page address, so a filtered view survives a reload and can be bookmarked.
+  - **Findings**: filter by severity (*info* is hidden until you ask for it), triage state, tool and target, search, and group by target. *Merge duplicates* (on by default) shows the same issue from several tools or runs as one row. Tick several findings to set their triage state together; bulk changes are recorded in the activity log. Filters are kept in the page address, so a filtered view survives a reload and can be bookmarked. The export buttons are at the top of this tab.
 - **Activity logs.** Each engagement has its own log of scope changes, jobs and triage changes, as an evidence trail. App-wide events (tool installs, deleted engagements, Stop everything) go to a separate **App activity** page, linked from the engagements list and the Tool check page, so one client's log never mentions another engagement.
 - **Deleting an engagement.** Use the **Delete** button next to the engagement on the engagements list, or open *Delete engagement* at the bottom of the engagement page. Either way, type the engagement's name to confirm. This removes its scope, jobs, findings, notes, discovered services and activity log from RunBook. Raw evidence on disk is **kept** unless you tick the box to delete it. Even then, only the job folders RunBook created are removed, never other files in the results folder. Deleting is refused while one of the engagement's jobs is queued or running. An "engagement deleted" entry is kept on the App activity page.
 - **Light and dark mode.** By default RunBook follows your system setting. The button in the top bar cycles between System, Light and Dark, and your browser remembers the choice.
@@ -40,7 +43,7 @@ Run it as your normal user, not root. It uses `sudo` where needed and asks for y
 1. installs Python's venv support (`python3-venv`), which a fresh Kali doesn't include
 2. creates the `.venv` virtual environment and installs RunBook's Python packages. A broken `.venv` left by an earlier failed attempt is detected and rebuilt.
 3. creates `config.toml` from `config.example.toml`, if there isn't one
-4. checks for every testing tool and, after one confirmation, installs the missing ones with apt: `nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx`. It then installs shcheck with pipx and downloads Nuclei's templates.
+4. checks for every testing tool and, after one confirmation, installs the missing ones with apt: `nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan`. It then installs shcheck and droopescan with pipx and downloads Nuclei's templates.
 5. offers to give nmap raw socket capabilities, so Nmap UDP and SYN scans run without sudo (see [UDP and SYN scans](#udp-and-syn-scans))
 6. offers to add the optional sudo rule that lets the Tool check page install tools later (see below). If you added the rule with an older RunBook, it offers to update it so it covers the newer tools.
 7. runs the test suite, which uses stand-in tools and doesn't touch the network or any target
@@ -93,12 +96,12 @@ There's also an **Environment** section: whether the results folder is writable,
 RunBook runs as your normal user, so it can't install packages by itself. When you run `setup.sh` in a terminal, it asks whether RunBook may install missing tools. If you answer yes, it adds `/etc/sudoers.d/runbook-installs`, a sudo rule that lets your user run only these commands without a password:
 
 - `apt-get update`
-- `apt-get install -y` followed by one of: `nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx`
+- `apt-get install -y` followed by one of: `nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan`
 - `setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap`, exactly, for the Set capabilities button
 
 A rule added by an older RunBook doesn't include the newer packages or the `setcap` command; run `bash setup.sh --sudo-rule` to update it.
 
-With the rule in place, each missing tool on the Tool check page has an **Install** button, and so does SecLists if its wordlists are missing. The install runs in the background, one at a time, with its output shown on the page. It's saved to `logs/installs/` (RunBook's own logs, kept apart from client evidence) and recorded on the App activity page. The page only ever installs those packages. shcheck is the exception: it isn't a Kali package, so its Install button runs `pipx install shcheck` as your user, which needs no sudo. If pipx itself is missing, the page offers to install it first.
+With the rule in place, each missing tool on the Tool check page has an **Install** button, and so does SecLists if its wordlists are missing. The install runs in the background, one at a time, with its output shown on the page. It's saved to `logs/installs/` (RunBook's own logs, kept apart from client evidence) and recorded on the App activity page. The page only ever installs those packages. shcheck and droopescan are the exception: they aren't Kali packages, so their Install buttons use pipx as your user, which needs no sudo (`pipx install shcheck`, and `pipx install droopescan` followed by `pipx inject droopescan zombie-imp setuptools`; see [the droopescan notes](#notes-on-the-tools)). If pipx itself is missing, the page offers to install it first.
 
 Without the rule, the page shows the `sudo apt install` command to copy into a terminal instead. To remove the rule later:
 
@@ -113,7 +116,8 @@ sudo rm /etc/sudoers.d/runbook-installs
 3. Run **Nmap** against a hostname or IP. The web services it finds appear on the **Services** tab, and in-scope ones are added to the target dropdowns of the web modules. Then run **httpx** on the same host to confirm which of them actually answer HTTP. Each web target in the dropdowns then shows httpx's result, such as *HTTP 200 · Customer Portal* or *no HTTP response*.
 4. Run **wafw00f** against a web target before the heavier tools. If it finds a WAF, the other web modules show a warning for that target.
 5. Run **Katana**, **WhatWeb**, **shcheck**, **testssl.sh**, **Nikto**, **Nuclei**, **Feroxbuster** and **ffuf** against the web targets. Check each command preview first.
-6. Triage the findings on the **Findings** tab, and use the evidence links to check them against the raw output.
+6. If WhatWeb or httpx detected WordPress, Drupal, SilverStripe, Moodle or Joomla on a target, run **WPScan**, **droopescan** or **JoomScan** on it. Their dropdowns list only the targets where the CMS was detected, and say which tool detected it.
+7. Triage the findings on the **Findings** tab, and use the evidence links to check them against the raw output. Export them for your report from the top of that tab.
 
 On an **External infrastructure** engagement, run Nmap with service detection on (and *All ports* if services may be on unusual ports). The Infrastructure tools are then offered the services Nmap identified, and the Web tools the web services it found, plus any URLs in scope. Use **Run on all** to cover every discovered service of a kind.
 
@@ -126,7 +130,7 @@ Choose the type when you create the engagement. Tools are grouped under headings
 | Web application | Discovery, Web | URLs in scope, `http://` and `https://` on each in-scope hostname and IP, and in-scope web services Nmap or httpx find |
 | External infrastructure | Discovery, Infrastructure, Web | URLs in scope, and in-scope web services Nmap or httpx find. Nothing is guessed: no `http://` or `https://` on in-scope hostnames and IPs |
 
-- **Discovery:** Nmap, httpx. **Web:** Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf. **Infrastructure:** ssh-audit, SMTP, Mail DNS records, and on infrastructure engagements a second testssl.sh panel for non-web TLS services.
+- **Discovery:** Nmap, httpx. **Web:** Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf, WPScan, droopescan, JoomScan. **Infrastructure:** ssh-audit, SMTP, Mail DNS records, and on infrastructure engagements a second testssl.sh panel for non-web TLS services.
 - On an External infrastructure engagement with no URLs in scope, the Web group shows *Run Nmap first. Web tools appear here once web services are found.* until Nmap finds an in-scope web service. The panels appear by themselves when the Nmap job finishes. A URL you add to scope (for example a virtual host such as `https://portal.example.com`, which a scan of its IP won't find) is offered to the web tools straight away.
 - The server refuses a tool that isn't in the engagement's type, when the job is queued and again when it's due to start.
 - You can change the type later under **Edit engagement**. Jobs, findings and discovered services are kept; only the tools offered change. A queued job that no longer fits the new type (or whose target is no longer offered) is refused when it's due to start. The change is recorded in the activity log.
@@ -154,6 +158,49 @@ Infrastructure tools work on the services Nmap has already found, so the scope i
 Job targets can also be a single service, `host:port` (for example `mail.example.com:25` or `[2001:db8::1]:22`), which is allowed by the same entries as its host. Scope entries themselves can't include a port: use a URL for a web service.
 
 No DNS lookups are made, so a hostname never matches an IP entry. If port scanning is allowed, add the hostname as well as the URL.
+
+## Merged findings
+
+Several tools often report the same issue. With **Merge duplicates** on (the default), the Findings tab shows them as one issue. A merged issue shows how many sources it has and which tools they came from. Open it to see each source's tool, job, severity, triage state and output. The Evidence column links to each raw file.
+
+Findings are merged when they're about the same host and port, and either:
+
+- a rule recognises them as the same issue. The rules cover missing security headers (shcheck, Nuclei's `http-missing-security-headers`, Nikto, testssl.sh's HSTS check), headers that disclose software (shcheck, Nikto), TLS 1.0/1.1 and SSLv2/v3, expired and self-signed certificates (testssl.sh, Nuclei, Nmap), an exposed `.git` (Nmap, Nuclei, and `/.git` paths found by Feroxbuster, ffuf or Katana), the same sensitive path found by Feroxbuster, ffuf and Katana, directory listing (Nikto, Nuclei, JoomScan, WPScan) and anonymous FTP (Nmap, Nuclei). The rules are in `app/merge.py`.
+- or they're an exact repeat: the same tool, title and detail, as when you run a tool again. Different findings that only share a title stay separate.
+
+Merging never changes or deletes findings. Each source keeps its own severity, triage state, notes and evidence link, and turning *Merge duplicates* off shows them all again. A merged issue takes the highest severity its sources gave it, leaving out any marked false positive. Setting its triage state or notes sets them on every source, and the activity log records each change. If its sources have different triage states, it shows *Mixed* until you set one. A triage filter shows a merged issue if any of its sources has that state.
+
+## Notifications
+
+Use the bell in the top bar to turn on browser notifications. Your browser asks for permission once. You can choose to be told about:
+
+- each job that finishes, fails or is stopped (including a queued job that was refused when it was due to start), with its summary
+- jobs that find critical or high findings: these stay on screen until you dismiss them, and clicking one opens those findings
+- the queue being empty, after the last job ends
+
+Notifications appear while a RunBook tab is open in the browser, including in the background. If several RunBook tabs are open, only one of them shows each notification. The settings are kept in your browser. Browsers only allow notifications on `https://` or `http://localhost`, so open RunBook through the SSH tunnel at `http://localhost:8000`. If you've blocked notifications for the site, allow them in the browser's site settings and reload the page.
+
+## Exporting
+
+The buttons at the top of the **Findings** tab export the whole engagement, whatever filters are set. Exports always merge duplicates and list every source.
+
+- **Evidence zip**: everything in one file, named `<engagement>-<id>-export-<time>.zip`:
+  - `README.txt` describes what's inside.
+  - `engagement.json` has the engagement's dates and scope.
+  - `findings/issues.csv` has one row per issue.
+  - `findings/findings.csv` has one row per finding, with the issue it's merged into.
+  - `findings/findings.json` has the issues with every source finding.
+  - `findings/findings.md` has the issues as Markdown.
+  - `jobs.csv` lists every job's tool, target, exact command, status and evidence folder.
+  - `activity.csv` is the activity log.
+  - `evidence/<tool>/<job>/` holds each job's raw evidence, unmodified.
+  - `SHA256SUMS` has the SHA-256 of every other file. Check the files with `sha256sum -c SHA256SUMS`.
+
+  The activity log records each export with the SHA-256 of `SHA256SUMS` itself, so you can show later that an export hasn't changed. Only files inside RunBook's job folders are exported, and links are never followed. A link is listed in `evidence/SKIPPED.txt` instead. If a job is still running, `README.txt` says its evidence may be incomplete.
+- **Zip without raw evidence**: the same zip without `evidence/`. Use it when the raw files are too large to send.
+- **Issues CSV**, **Findings CSV** and **Findings JSON**: the same files as in the zip. In the CSVs, a cell that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a spreadsheet doesn't run tool output as a formula.
+- **Markdown**: every issue except false positives and *info* (add `?info=1` to the address to include *info*). Each issue has its severity, triage state, affected targets, sources, references (CVE, CWE, CVSS) and notes, then each source's output in a code block. Issues are numbered `RB-001`, `RB-002` and so on, most severe first.
+- **Copy as Markdown**: in an issue's details, this copies just that issue in the same format, ready to paste into a report.
 
 ## Evidence folders
 
@@ -249,6 +296,25 @@ sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap
   - shcheck has no option to write its results to a file; it prints them. RunBook saves the tool's raw output, untouched, as `shcheck.out` in the job folder, and reads the JSON from there. If the target can't be reached, the job says so instead of showing a clean result.
   - It isn't packaged for Kali. Install it with `pipx install shcheck`, or with the Install button on the Tool check page, which uses pipx and needs no sudo. RunBook adds `~/.local/bin` to its PATH so it can find `shcheck.py`.
 - **testssl.sh** is only offered `https://` targets, and is given `host:port` rather than the full URL. Kali installs it as `testssl`; `testssl.sh` on PATH also works. Findings keep testssl.sh's own ratings (CRITICAL, HIGH, MEDIUM, LOW; WARN becomes *unrated*), and checks rated OK or INFO aren't listed as findings. Exit codes below 241 mean the scan completed; 241 and above are testssl.sh's own errors, such as failing to connect. `--warnings batch` stops it pausing for confirmation. On production targets, *First only (--ip one)* is selected so it doesn't test every address a host resolves to.
+- **CMS scanners** (WPScan, droopescan, JoomScan) are only offered the in-scope web targets where WhatWeb or httpx detected their CMS. That's the same idea as the infrastructure tools only being offered services Nmap identified. A detection on a URL also covers the paths beneath it on the same scheme, host and port. So WordPress found at `https://example.com` covers `https://example.com/blog`, but WordPress found at `/blog` doesn't cover the site root. The page WhatWeb detected it on (for example after a redirect to `/blog/`) is offered too, if it's in scope. Each dropdown says what was detected and by which tool, such as *WordPress (WhatWeb, httpx)*. Until something is detected, the panel says to run WhatWeb or httpx first. A queued job is refused if its target is no longer one where its CMS was detected.
+- **WPScan** runs with `--format json --output wpscan.json`. Exit code 5 means it finished and found vulnerabilities, so RunBook accepts exit codes 0 and 5.
+  - **Vulnerability data** needs a WPScan API token, which RunBook never puts on the command line. Set `WPSCAN_API_TOKEN` in the environment RunBook runs in, or put `api_token: YOUR_TOKEN` under `cli_options:` in `~/.wpscan/scan.yml`. Without a token, the job's summary says so and an info finding explains it, so a scan with no known vulnerabilities isn't mistaken for a clean result.
+  - **Ratings** come from each vulnerability's CVSS score: 9.0 and above is critical, 7.0 to 8.9 high, 4.0 to 6.9 medium, and below 4.0 low. A vulnerability without a CVSS score is *unrated*.
+  - **Unrated findings**: an insecure WordPress version, enumerated users, config backups and DB exports, and notable interesting findings such as upload directory listing, debug logs and full path disclosure. Headers, readme, XML-RPC and WP-Cron are *info*.
+  - **Database**: WPScan needs its database before its first scan. The panel's *WPScan database* option either leaves it as it is (`--no-update`, the default) or updates it first (`--update`, which downloads from wpscan.com). Run is disabled while the database is missing and *Don't update* is chosen. Either flag is always passed, so WPScan never stops to ask.
+  - **Production targets** default to vulnerable plugins and themes plus users, passive detection, and a 500 ms pause between requests. TLS certificate checks are off by default (`--disable-tls-checks`), as they are for ffuf, so self-signed certificates and Burp work.
+  - **Not captured from a real run**: WPScan couldn't be installed where RunBook was developed. Its parser follows WPScan's own JSON output templates, and its test fixture was built from them. Check its first job's results against the raw `wpscan.json`.
+- **droopescan** scans Drupal, SilverStripe and Moodle, using its scanner for the CMS that was detected (Drupal if more than one was).
+  - **Output**: it has no output-file option, so RunBook saves its JSON output as `droopescan.json`.
+  - **Proxy**: it has no proxy option either. With a proxy set on the engagement, the command starts with `env HTTP_PROXY=… HTTPS_PROXY=…`, which its HTTP library reads. The preview still matches the real command, and nothing runs through a shell.
+  - **Known vulnerabilities**: droopescan reports versions, modules, themes and interesting URLs, but not vulnerabilities. The job summary reminds you to check the version against the CMS's security advisories.
+  - **Production targets** default to the 100 most common module names and one thread.
+  - **Install**: it isn't packaged for Kali, and its last release imports two modules that Python 3.12 removed (`imp` and `distutils`). `setup.sh` and the Install button run `pipx install droopescan` and then `pipx inject droopescan zombie-imp setuptools`, which put them back in droopescan's own environment.
+- **JoomScan** (OWASP) runs with `--no-report`, because the Kali package writes its reports inside its install folder. RunBook saves its terminal output as `joomscan.out` and reads it.
+  - **Reading results**: JoomScan prints a result in yellow and "nothing found" in red. RunBook reads the colours, and falls back to JoomScan's own "not found" messages if there are no colours.
+  - **Known core vulnerabilities** are matched on the detected version alone, by a list JoomScan last updated in 2018. So each one is *unrated*, with a note to confirm it.
+  - **Other unrated findings**: directory listing, backup, log and config files, debug mode, full path disclosure and user registration. The version, admin page, robots.txt, firewall and components are *info*.
+  - **Component enumeration** (`--enumerate-components`) sends a request for each known component, so it's off by default.
 - Output stays plain if a tool turns off colour when it isn't talking to a real terminal. RunBook runs tools under a pseudo-terminal to avoid that, and to stop them buffering output.
 
 ## Updating RunBook
@@ -293,4 +359,4 @@ Stack: Python 3.11+, FastAPI, Uvicorn, SQLite (SQLModel), Jinja2 templates, plai
 
 ## Not built yet
 
-tools for UDP services (such as SNMP and IKE), more infrastructure modules (such as FTP and RDP), a built-in security headers and cookie check, per-target authentication (session cookies or headers), evidence export and deletion, a Docker image, reporting, retest comparison, notifications, and a "run baseline" sequence.
+tools for UDP services (such as SNMP and IKE), more infrastructure modules (such as FTP and RDP), a built-in security headers and cookie check, per-target authentication (session cookies or headers), evidence deletion, a Docker image, reporting, retest comparison, notifications by webhook or email, and a "run baseline" sequence.

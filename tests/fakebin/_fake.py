@@ -19,6 +19,7 @@ TOOLS = {
     "ffuf": ("-V", "-o", "ffuf.json"),
     "wafw00f": ("-V", "-o", "wafw00f.json"),
     "httpx-toolkit": ("-version", "-o", "httpx.jsonl"),
+    "wpscan": ("--version", "--output", "wpscan.json"),
 }
 
 
@@ -37,6 +38,8 @@ HELP = """stand-in help
 -sc -title -server -cl -location -ip -probe -td -fr -fhr -proxy, -http-proxy -ss -system-chrome -esb -ehb -srd
 --script -j, --json -t, --timeout --skip-rate-test # ssh-audit v0.0-fake
 +[no]cmd +[no]all +[no]comments +[no]question +[no]answer +timeout=### +tries=###
+--url --format --output --enumerate --detection-mode --plugins-detection --throttle --disable-tls-checks --proxy
+--number --threads --hide-progressbar --no-report --enumerate-components --random-agent
 """
 
 
@@ -65,7 +68,7 @@ def write_screenshots(fixture: Path, store_dir: str) -> None:
 def main(tool: str) -> int:
     version_flag, out_flag, fixture = TOOLS[tool]
     args = sys.argv[1:]
-    if args in (["-h"], ["--help"], ["-Help"]):
+    if args in (["-h"], ["--help"], ["-Help"], ["--hh"]):
         print(os.environ.get("FAKE_HELP", HELP))
         return 0
     if version_flag in args:

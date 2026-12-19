@@ -45,7 +45,7 @@
       <label class="field">Target
         <select name="target" class="target">
           {% for value, prod in p.targets %}
-          <option value="{{ value }}">{{ value }}{{ ' (prod)' if prod else '' }}{{ ' · ' + target_notes[value] if value in target_notes else '' }}</option>
+          <option value="{{ value }}">{{ value }}{{ ' (prod)' if prod else '' }}{{ ' · ' + target_notes[value] if value in target_notes else '' }}{{ ' · ' + p.cms_notes[value] if p.cms_notes.get(value) else '' }}</option>
           {% endfor %}
         </select>
       </label>

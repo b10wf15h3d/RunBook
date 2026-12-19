@@ -1,0 +1,115 @@
+Traceback (most recent call last):
+  File "/tmp/droope/lib/python3.13/site-packages/urllib3/connection.py", line 252, in _new_conn
+    sock = connection.create_connection(
+        (self._dns_host, self.port),
+    ...<2 lines>...
+        socket_options=self.socket_options,
+    )
+  File "/tmp/droope/lib/python3.13/site-packages/urllib3/util/connection.py", line 85, in create_connection
+    raise err
+  File "/tmp/droope/lib/python3.13/site-packages/urllib3/util/connection.py", line 73, in create_connection
+    sock.connect(sa)
+    ~~~~~~~~~~~~^^^^
+ConnectionRefusedError: [Errno 111] Connection refused
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/tmp/droope/lib/python3.13/site-packages/urllib3/connectionpool.py", line 783, in urlopen
+    response = self._make_request(
+        conn,
+    ...<10 lines>...
+        **response_kw,
+    )
+  File "/tmp/droope/lib/python3.13/site-packages/urllib3/connectionpool.py", line 499, in _make_request
+    conn.request(
+    ~~~~~~~~~~~~^
+        method,
+        ^^^^^^^
+    ...<6 lines>...
+        enforce_content_length=enforce_content_length,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/tmp/droope/lib/python3.13/site-packages/urllib3/connection.py", line 593, in request
+    self.endheaders()
+    ~~~~~~~~~~~~~~~^^
+  File "/usr/local/lib/python3.13/http/client.py", line 1381, in endheaders
+    self._send_output(message_body, encode_chunked=encode_chunked)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/http/client.py", line 1141, in _send_output
+    self.send(msg)
+    ~~~~~~~~~^^^^^
+  File "/usr/local/lib/python3.13/http/client.py", line 1085, in send
+    self.connect()
+    ~~~~~~~~~~~~^^
+  File "/tmp/droope/lib/python3.13/site-packages/urllib3/connection.py", line 411, in connect
+    self.sock = self._new_conn()
+                ~~~~~~~~~~~~~~^^
+  File "/tmp/droope/lib/python3.13/site-packages/urllib3/connection.py", line 267, in _new_conn
+    raise NewConnectionError(
+        self, f"Failed to establish a new connection: {e}"
+    ) from e
+urllib3.exceptions.NewConnectionError: HTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [Errno 111] Connection refused
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/tmp/droope/lib/python3.13/site-packages/requests/adapters.py", line 696, in send
+    resp = conn.urlopen(
+        method=request.method,
+    ...<9 lines>...
+        chunked=chunked,
+    )
+  File "/tmp/droope/lib/python3.13/site-packages/urllib3/connectionpool.py", line 837, in urlopen
+    retries = retries.increment(
+        method, url, error=new_e, _pool=self, _stacktrace=sys.exc_info()[2]
+    )
+  File "/tmp/droope/lib/python3.13/site-packages/urllib3/util/retry.py", line 564, in increment
+    raise MaxRetryError(_pool, url, reason) from reason  # type: ignore[arg-type]
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+urllib3.exceptions.MaxRetryError: HTTPConnectionPool(host='127.0.0.1', port=1): Max retries exceeded with url: / (Caused by NewConnectionError("HTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [Errno 111] Connection refused"))
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/tmp/droope/bin/droopescan", line 5, in <module>
+    droopescan.main()
+    ~~~~~~~~~~~~~~~^^
+  File "/tmp/droope/lib/python3.13/site-packages/dscan/droopescan.py", line 55, in main
+    ds.run()
+    ~~~~~~^^
+  File "/tmp/droope/lib/python3.13/site-packages/cement/core/foundation.py", line 764, in run
+    self.controller._dispatch()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/tmp/droope/lib/python3.13/site-packages/cement/core/controller.py", line 466, in _dispatch
+    return func()
+  File "/tmp/droope/lib/python3.13/site-packages/cement/core/controller.py", line 472, in _dispatch
+    return func()
+  File "/tmp/droope/lib/python3.13/site-packages/dscan/plugins/drupal.py", line 47, in drupal
+    self.plugin_init()
+    ~~~~~~~~~~~~~~~~^^
+  File "/tmp/droope/lib/python3.13/site-packages/dscan/plugins/internal/base_plugin_internal.py", line 297, in plugin_init
+    self.process_url(opts, functionality, enabled_functionality, hide_progressbar)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/droope/lib/python3.13/site-packages/dscan/plugins/internal/base_plugin_internal.py", line 316, in process_url
+    output = self.url_scan(url, opts, functionality, enabled_functionality,
+            hide_progressbar=hide_progressbar)
+  File "/tmp/droope/lib/python3.13/site-packages/dscan/plugins/internal/base_plugin_internal.py", line 414, in url_scan
+    url, host_header = self.determine_redirect(url, host_header, opts)
+                       ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/droope/lib/python3.13/site-packages/dscan/plugins/internal/base_plugin_internal.py", line 496, in determine_redirect
+    redir_url = self._determine_redirect(url, opts['verb'],
+            opts['timeout'], self._generate_headers(host_header))
+  File "/tmp/droope/lib/python3.13/site-packages/dscan/plugins/internal/base_plugin_internal.py", line 463, in _determine_redirect
+    r = requests_verb(url, timeout=timeout, headers=headers, allow_redirects=False)
+  File "/tmp/droope/lib/python3.13/site-packages/requests/sessions.py", line 693, in head
+    return self.request("HEAD", url, **kwargs)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/droope/lib/python3.13/site-packages/requests/sessions.py", line 651, in request
+    resp = self.send(prep, **send_kwargs)
+  File "/tmp/droope/lib/python3.13/site-packages/requests/sessions.py", line 784, in send
+    r = adapter.send(request, **kwargs)
+  File "/tmp/droope/lib/python3.13/site-packages/requests/adapters.py", line 729, in send
+    raise ConnectionError(e, request=request)
+requests.exceptions.ConnectionError: HTTPConnectionPool(host='127.0.0.1', port=1): Max retries exceeded with url: / (Caused by NewConnectionError("HTTPConnection(host='127.0.0.1', port=1): Failed to establish a new connection: [Errno 111] Connection refused"))

@@ -1,0 +1,104 @@
+[H[J[3J[33m
+    ____  _____  _____  __  __  ___   ___    __    _  _ 
+   (_  _)(  _  )(  _  )(  \/  )/ __) / __)  /__\  ( \( )
+  .-_)(   )(_)(  )(_)(  )    ( \__ \( (__  /(__)\  )  ( 
+  \____) (_____)(_____)(_/\/\_)(___/ \___)(__)(__)(_)\_)
+[31m			(1337.today)[0m
+   
+    --=[[34mOWASP JoomScan[0m
+    +---++---==[Version : [31m0.0.7
+[0m    +---++---==[Update Date : [[31m2018/09/23[0m]
+    +---++---==[Authors : [31mMohammad Reza Espargham , Ali Razmjoo[0m
+    --=[Code name : [31mSelf Challenge[0m
+    @OWASP_JoomScan , @rezesp , @Ali_Razmjo0 , @OWASP
+
+[34m[34mProcessing http://portal.example.test ...
+
+
+[34m
+[+] FireWall Detector
+[31m[++] Firewall not detected
+[34m[34m
+[+] Detecting Joomla Version
+[33m[++] Joomla 3.4.4
+[34m[34m
+[+] Core Joomla Vulnerability
+[33m[++] Joomla! 3.2.x < 3.4.4 - SQL Injection
+EDB : https://www.exploit-db.com/exploits/38534/
+
+Joomla! 3.4.4 < 3.6.4 - Account Creation / Privilege Escalation
+CVE : CVE-2016-8870 , CVE-2016-8869 
+EDB : https://www.exploit-db.com/exploits/40637/
+
+Joomla! Core Remote Privilege Escalation Vulnerability
+CVE : CVE-2016-9838
+EDB : https://www.exploit-db.com/exploits/41157/
+
+Joomla! 3.4.4 Component Content History - SQL Injection / Remote Code Execution (Metasploit)
+CVE : CVE-2015-7297 , CVE-2015-7857 , CVE-2015-7858 
+EDB : https://www.exploit-db.com/exploits/38797/
+
+Joomla! Core Security Bypass Vulnerability
+CVE : CVE-2015-7859
+https://developer.joomla.org/security-centre/629-20151002-core-acl-violations.html
+
+Joomla! Directory Traversal Vulnerability
+CVE : CVE-2015-8565
+https://developer.joomla.org/security-centre/635-20151214-core-directory-traversal-2.html
+
+Joomla! Directory Traversal Vulnerability
+CVE : CVE-2015-8564
+https://developer.joomla.org/security-centre/634-20151214-core-directory-traversal.html
+
+Joomla! Core Cross Site Request Forgery Vulnerability
+CVE : CVE-2015-8563
+https://developer.joomla.org/security-centre/633-20151214-core-csrf-hardening.html
+
+Joomla! Core Security Bypass Vulnerability
+CVE : CVE-2016-9081
+https://developer.joomla.org/security-centre/661-20161003-core-account-modifications.html
+
+Joomla! Core Arbitrary File Upload Vulnerability
+CVE : CVE-2016-9836
+https://developer.joomla.org/security-centre/665-20161202-core-shell-upload.html
+
+Joomla! Information Disclosure Vulnerability
+CVE : CVE-2016-9837
+https://developer.joomla.org/security-centre/666-20161203-core-information-disclosure.html
+
+PHPMailer Remote Code Execution Vulnerability
+CVE : CVE-2016-10033
+https://www.rapid7.com/db/modules/exploit/multi/http/phpmailer_arg_injection
+https://github.com/opsxcq/exploit-CVE-2016-10033
+EDB : https://www.exploit-db.com/exploits/40969/
+
+PPHPMailer Incomplete Fix Remote Code Execution Vulnerability
+CVE : CVE-2016-10045
+https://www.rapid7.com/db/modules/exploit/multi/http/phpmailer_arg_injection
+EDB : https://www.exploit-db.com/exploits/40969/
+
+
+[34m[34m
+[+] Checking Directory Listing
+[33m[++] directory has directory listing : 
+http://portal.example.test/administrator/components
+
+[34m[34m
+[+] Checking apache info/status files
+[31m[++] Readable info/status files are not found
+[34m[34m
+[+] admin finder
+[33m[++] Admin page : http://portal.example.test/administrator/
+[34m[34m
+[+] Checking robots.txt existing
+[31m[++] robots.txt is not found
+[34m[34m
+[+] Finding common backup files name
+[31m[++] Backup files are not found
+[34m[34m
+[+] Finding common log files name
+[31m[++] error log is not found
+[34m[34m
+[+] Checking sensitive config.php.x file
+[31m[++] Readable config files are not found
+[34m[0m

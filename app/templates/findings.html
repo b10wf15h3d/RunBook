@@ -22,9 +22,21 @@
     <input type="search" name="q" value="{{ filters.q }}" placeholder="Search findings" aria-label="Search findings">
     <input type="hidden" name="group" value="0">
     <label class="toggle"><input type="checkbox" name="group" value="1" {% if grouped %}checked{% endif %}> Group by target</label>
+    <input type="hidden" name="merge" value="0">
+    <label class="toggle" title="Show the same issue from several tools or runs, on one host and port, as one row"><input type="checkbox" name="merge" value="1" {% if merging %}checked{% endif %}> Merge duplicates</label>
     <span class="spacer"></span>
-    <span class="muted small">Showing {{ shown }} of {{ total }}{% if info_hidden %} · <a href="{{ show_info }}">Show info ({{ chips[-1].count }})</a>{% endif %}</span>
+    <span class="muted small">Showing {{ shown }} of {{ total }}{% if merging and merged_away %} ({{ findings_total }} findings, {{ merged_away }} merged as duplicates){% endif %}{% if info_hidden %} · <a href="{{ show_info }}">Show info ({{ chips[-1].count }})</a>{% endif %}</span>
   </form>
+  <div class="export-bar">
+    <strong>Export</strong>
+    <a class="button small-button" href="/engagements/{{ engagement.id }}/export.zip" download title="Findings, scope, jobs, activity log and every job's raw evidence, with a SHA-256 manifest">Evidence zip</a>
+    <a class="button small-button" href="/engagements/{{ engagement.id }}/export.zip?evidence=0" download title="The same, without the raw evidence files">Zip without raw evidence</a>
+    <a class="button small-button" href="/engagements/{{ engagement.id }}/issues.csv" download title="One row per issue, duplicates merged">Issues CSV</a>
+    <a class="button small-button" href="/engagements/{{ engagement.id }}/findings.csv" download title="One row per finding, with the issue it's merged into">Findings CSV</a>
+    <a class="button small-button" href="/engagements/{{ engagement.id }}/findings.json" download>Findings JSON</a>
+    <a class="button small-button" href="/engagements/{{ engagement.id }}/findings.md" target="_blank" title="Every issue as Markdown, false positives left out">Markdown</a>
+    <span class="muted small">Exports cover every finding, whatever the filters. Merged issues are exported merged, with each source.</span>
+  </div>
   <div class="bulk" id="bulk-bar" hidden>
     <strong><span id="bulk-count">0</span> selected</strong><span>Set triage to</span>
     {% for key, label in TRIAGE.items() %}<button class="button small-button" type="button" data-triage="{{ key }}">{{ label }}</button>{% endfor %}
@@ -35,18 +47,33 @@
     <thead><tr><th><input type="checkbox" id="select-all" aria-label="Select all shown findings"></th><th>Severity</th><th>Finding</th><th>Target</th><th>Triage</th><th>Notes</th><th>Evidence</th></tr></thead>
     <tbody>
     {% for host, items in groups %}
-    {% if grouped %}<tr class="grouprow"><td></td><td colspan="6"><span class="mono">{{ host }}</span> <span class="muted">· {{ items|length }} finding{{ '' if items|length == 1 else 's' }}</span></td></tr>{% endif %}
-    {% for f in items %}
-    <tr>
-      <td><input type="checkbox" class="pick" value="{{ f.id }}" aria-label="Select finding {{ f.id }}"></td>
-      <td><span class="pill sev-{{ f.severity }}">{{ f.severity }}</span></td>
-      <td><details><summary>{{ f.title }}</summary><pre class="detail">{{ f.detail }}</pre></details><span class="muted small">{{ modules[f.module].name if f.module in modules else f.module }} · <a href="/jobs/{{ f.job_id }}">job #{{ f.job_id }}</a></span></td>
-      <td class="mono">{{ f.target }}</td>
-      <td><select class="triage" data-id="{{ f.id }}" aria-label="Triage">
-        {% for key, label in TRIAGE.items() %}<option value="{{ key }}" {% if f.triage == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    {% if grouped %}<tr class="grouprow"><td></td><td colspan="6"><span class="mono">{{ host }}</span> <span class="muted">· {{ items|length }} {{ 'issue' if merging else 'finding' }}{{ '' if items|length == 1 else 's' }}</span></td></tr>{% endif %}
+    {% for i in items %}
+    {% set f = i.findings[0] %}
+    {% set ids = i.ids|join(',') %}
+    <tr{% if i.merged %} class="merged"{% endif %}>
+      <td><input type="checkbox" class="pick" value="{{ ids }}" aria-label="Select {{ 'issue' if i.merged else 'finding' }} {{ ids }}"></td>
+      <td><span class="pill sev-{{ i.severity }}">{{ i.severity }}</span></td>
+      <td>
+        <details><summary>{{ i.title }}</summary>
+        {% if i.merged %}
+          {% for m in i.findings %}
+          <div class="source"><div class="source-head"><span class="pill pill-neutral">{{ modules[m.module].name if m.module in modules else m.module }}</span> <a href="/jobs/{{ m.job_id }}">job #{{ m.job_id }}</a> · <span class="pill sev-{{ m.severity }}">{{ m.severity }}</span> · {{ TRIAGE.get(m.triage, m.triage) }}{% if m.title != i.title %} · {{ m.title }}{% endif %}</div>
+          <pre class="detail">{{ m.target }}{% if m.detail %}
+{{ m.detail }}{% endif %}</pre></div>
+          {% endfor %}
+        {% else %}<pre class="detail">{{ f.detail }}</pre>{% endif %}
+        <button class="button small-button copy-md" type="button" data-ids="{{ ids }}" title="Copy this issue as Markdown for your report">Copy as Markdown</button>
+        </details>
+        <span class="muted small">{% if i.merged %}<span class="pill pill-accent" title="The same issue from {{ i.findings|length }} findings">{{ i.findings|length }} sources</span> {% for mid in i.modules %}{{ modules[mid].name if mid in modules else mid }}{{ ', ' if not loop.last }}{% endfor %}{% else %}{{ modules[f.module].name if f.module in modules else f.module }} · <a href="/jobs/{{ f.job_id }}">job #{{ f.job_id }}</a>{% endif %}</span>
+      </td>
+      <td class="mono">{% for t in i.targets[:3] %}{{ t }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% if i.targets|length > 3 %}<br><span class="muted small">+{{ i.targets|length - 3 }} more</span>{% endif %}</td>
+      <td><select class="triage" {% if i.merged %}data-ids="{{ ids }}"{% else %}data-id="{{ f.id }}"{% endif %} aria-label="Triage">
+        {% if i.triage == 'mixed' %}<option value="" selected disabled>Mixed</option>{% endif %}
+        {% for key, label in TRIAGE.items() %}<option value="{{ key }}" {% if i.triage == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select></td>
-      <td><input class="notes" data-id="{{ f.id }}" value="{{ f.notes }}" placeholder="Add a note" aria-label="Notes"></td>
-      <td>{% if f.raw_file %}<a href="/jobs/{{ f.job_id }}/files/{{ f.raw_file }}" target="_blank">{{ f.raw_file }}</a>{% endif %}</td>
+      <td><input class="notes" {% if i.merged %}data-ids="{{ ids }}" title="Saved on all {{ i.findings|length }} sources"{% else %}data-id="{{ f.id }}"{% endif %} value="{{ i.notes }}" placeholder="Add a note" aria-label="Notes"></td>
+      <td>{% for job_id, raw in i.sources %}<a href="/jobs/{{ job_id }}/files/{{ raw }}" target="_blank">{% if i.merged %}#{{ job_id }} {% endif %}{{ raw }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
     </tr>
     {% endfor %}
     {% endfor %}

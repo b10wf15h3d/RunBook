@@ -204,11 +204,23 @@ def apt_get() -> str:
     return shutil.which("apt-get") or "/usr/bin/apt-get"
 
 
+def pipx_injects(package: str) -> tuple[str, ...]:
+    """Extra packages a pipx-installed tool needs in its environment (see Module.pipx_inject)."""
+    for m in all_modules():
+        if m.pipx_package == package and m.pipx_inject:
+            return m.pipx_inject
+    return ()
+
+
 def install_commands(package: str) -> list[list[str]]:
     """The commands an install runs. apt uses sudo unless RunBook is running as root; pipx never does."""
     method = installable_packages()[package][0]
     if method == "pipx":
-        return [[shutil.which("pipx") or "pipx", "install", package]]
+        pipx = shutil.which("pipx") or "pipx"
+        commands = [[pipx, "install", package]]
+        if pipx_injects(package):
+            commands.append([pipx, "inject", package, *pipx_injects(package)])
+        return commands
     prefix = [] if os.geteuid() == 0 else ["sudo", "-n"]
     if method == "setcap":
         return [prefix + setcap_command()]
@@ -225,7 +237,8 @@ def setcap_command() -> list[str]:
 def manual_command(package: str) -> str:
     method = installable_packages().get(package, ("apt",))[0]
     if method == "pipx":
-        return f"pipx install {package}"
+        inject = pipx_injects(package)
+        return f"pipx install {package}" + (f" && pipx inject {package} {' '.join(inject)}" if inject else "")
     if method == "setcap":
         return f"sudo setcap {CAPABILITIES} {nmap_path()}"
     return f"sudo apt update && sudo apt install -y {package}"

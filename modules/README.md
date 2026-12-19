@@ -10,8 +10,10 @@ A module file defines a subclass of `Module` (from `base.py`) and ends with `mod
 | `binary` | The command it runs; the panel warns if it isn't installed |
 | `group` | The heading its panel appears under: `"discovery"`, `"web"` (the default) or `"infra"`. The engagement type decides which groups are offered |
 | `service_names`, `service_label` | For service modules (`target_type = "service"`): the Nmap service names the module handles, and a label such as "SSH" for messages and the "Run on all" button. The module is offered `host:port` for each in-scope service Nmap identified with one of these names |
+| `cms` | For CMS scanners: the CMSs the module handles, as WhatWeb or httpx name them, in lower case, e.g. `("wordpress",)`. The module is then offered only the in-scope web targets where one of them was detected, and `ctx.detected_cms` tells `build_command()` which one was |
 | `engagement_types` | Limit the module to some engagement types, e.g. `("infra",)`. Empty means every type its group is shown on |
 | `blocked()` | Reasons the job can't run yet with the chosen options, such as missing privileges. The panel shows them, Run is disabled and the server refuses the job |
+| `apt_package`, `pipx_package`, `pipx_inject` | How the Tool check page installs the tool: a Kali package, or a Python package with pipx. `pipx_inject` lists extra packages pipx adds to the tool's own environment after installing it |
 | `stdout_file`, `version_pattern` | For tools with no output-file option or no version flag: the file the raw terminal output is saved as, and a regex picking the version line out of the help text |
 | `target_type` | `"url"` for web tools, `"host"` for host or network tools such as Nmap, `"service"` for tools that test one discovered service (`host:port`) |
 | `supports_proxy` | Whether it can send traffic through the engagement's proxy |

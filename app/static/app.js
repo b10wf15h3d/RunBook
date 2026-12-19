@@ -72,14 +72,44 @@
 
   // --- triage -------------------------------------------------------------------
   function bindTriage(root) {
+    // A merged issue (data-ids) saves on every one of its findings at once, through the bulk endpoint.
+    const bulkUrl = (el) => {
+      const card = el.closest("[data-engagement]");
+      return "/engagements/" + (card ? card.dataset.engagement : bulkEngagement) + "/findings/bulk";
+    };
+    const save = (el, data) => el.dataset.ids
+      ? post(bulkUrl(el), Object.assign({ ids: el.dataset.ids }, data))
+      : post("/findings/" + el.dataset.id, data);
     root.querySelectorAll("select.triage").forEach((sel) => {
-      sel.addEventListener("change", () => post("/findings/" + sel.dataset.id, { triage: sel.value }).catch((e) => alert(e.message)));
+      sel.addEventListener("change", () => save(sel, { triage: sel.value }).then(() => {
+        const mixed = sel.querySelector("option[disabled]");
+        if (mixed) mixed.remove();
+      }).catch((e) => alert(e.message)));
     });
     root.querySelectorAll("input.notes").forEach((inp) => {
       let last = inp.value;
       inp.addEventListener("change", () => {
         if (inp.value === last) return;
-        post("/findings/" + inp.dataset.id, { notes: inp.value }).then(() => { last = inp.value; }).catch((e) => alert(e.message));
+        save(inp, { notes: inp.value }).then(() => { last = inp.value; }).catch((e) => alert(e.message));
+      });
+    });
+    root.querySelectorAll("button.copy-md").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const card = btn.closest("[data-engagement]");
+        const url = "/engagements/" + card.dataset.engagement + "/findings.md?ids=" + encodeURIComponent(btn.dataset.ids);
+        try {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error("Couldn't get the Markdown (" + res.status + ")");
+          const text = await res.text();
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            const label = btn.textContent;
+            btn.textContent = "Copied";
+            setTimeout(() => { btn.textContent = label; }, 1500);
+          } else {
+            window.open(url, "_blank");
+          }
+        } catch (e) { alert(e.message); }
       });
     });
   }

@@ -1,0 +1,12 @@
+{
+  "banner": {
+    "description": "WordPress Security Scanner by the WPScan Team",
+    "version": "3.8.28"
+  },
+  "start_time": 1766140000,
+  "start_memory": 50000000,
+  "scan_aborted": "The remote website is up, but does not seem to be running WordPress.",
+  "target_url": "https://blog.example.test/",
+  "target_ip": "192.0.2.20",
+  "effective_url": "https://blog.example.test/"
+}

@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from sqlmodel import Session, col, select
 
 from app.core import panel_subsets, scope_entries, target_choices
+from app.merge import merge_findings, single_issues
 from app.models import Engagement, Finding, Service
 from app.registry import all_modules
 from app.scope import ScopeError, in_scope, parse_target, service_target
@@ -132,6 +133,8 @@ def services_view(session: Session, engagement: Engagement, args: dict) -> dict:
 # --- Findings tab --------------------------------------------------------------------
 
 def findings_view(session: Session, engagement: Engagement, args: dict) -> dict:
+    """The Findings tab. Each row is an issue: one finding, or, with "Merge duplicates" on (the default),
+    the same issue reported by several tools or runs on one host and port (see app/merge.py)."""
     findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement.id)
                                  .order_by(col(Finding.id))))
     raw_sev = args.get("sev")
@@ -141,27 +144,29 @@ def findings_view(session: Session, engagement: Engagement, args: dict) -> dict:
     target_host = args.get("host", "")
     query = (args.get("q") or "").strip().lower()
     group = args.get("group", "1") == "1"
+    merge = args.get("merge", "1") == "1"
 
-    counts = {s: sum(1 for f in findings if f.severity == s) for s in SEVERITIES}
-    shown = [f for f in findings
-             if f.severity in selected
-             and (not triage or f.triage == triage)
-             and (not module or f.module == module)
-             and (not target_host or host_of(f.target) == target_host)
-             and (not query or query in f"{f.title}\n{f.detail}\n{f.target}\n{f.notes}".lower())]
-    shown.sort(key=lambda f: (host_of(f.target) if group else "", SEVERITY_ORDER.get(f.severity, 9), f.module,
-                              f.target, f.id))
-    groups: list[tuple[str, list[Finding]]] = []
-    for f in shown:
-        key = host_of(f.target) if group else ""
+    issues = merge_findings(findings) if merge else single_issues(findings)
+    counts = {s: sum(1 for i in issues if i.severity == s) for s in SEVERITIES}
+    shown = [i for i in issues
+             if i.severity in selected
+             and (not triage or any(f.triage == triage for f in i.findings))
+             and (not module or module in i.modules)
+             and (not target_host or any(host_of(f.target) == target_host for f in i.findings))
+             and (not query or query in i.text.lower())]
+    shown.sort(key=lambda i: (host_of(i.findings[0].target) if group else "", SEVERITY_ORDER.get(i.severity, 9),
+                              i.findings[0].module, i.findings[0].target, i.findings[0].id))
+    groups: list[tuple[str, list]] = []
+    for issue in shown:
+        key = host_of(issue.findings[0].target) if group else ""
         if not groups or groups[-1][0] != key:
             groups.append((key, []))
-        groups[-1][1].append(f)
+        groups[-1][1].append(issue)
 
     def link(**changes) -> str:
         """This page's address with some filters changed."""
         params = {"sev": ",".join(selected), "triage": triage, "module": module, "host": target_host,
-                  "q": args.get("q", ""), "group": "1" if group else "0"}
+                  "q": args.get("q", ""), "group": "1" if group else "0", "merge": "1" if merge else "0"}
         params.update(changes)
         return f"/engagements/{engagement.id}/findings?" + urlencode({k: v for k, v in params.items() if v != ""})
 
@@ -172,7 +177,9 @@ def findings_view(session: Session, engagement: Engagement, args: dict) -> dict:
         chips.append({"severity": sev, "count": counts[sev], "on": on, "link": link(sev=",".join(toggled) or "none")})
     hosts = sorted({host_of(f.target) for f in findings})
     modules = sorted({f.module for f in findings})
-    return {"groups": groups, "shown": len(shown), "total": len(findings), "chips": chips, "hosts": hosts,
+    merged_away = len(findings) - len(issues)
+    return {"groups": groups, "shown": len(shown), "total": len(issues), "findings_total": len(findings),
+            "merged_away": merged_away, "merging": merge, "chips": chips, "hosts": hosts,
             "module_ids": modules, "info_hidden": "info" not in selected and counts["info"] > 0,
             "show_info": link(sev=",".join(selected + ["info"])), "grouped": group,
             "filters": {"sev": ",".join(selected), "triage": triage, "module": module, "host": target_host,
