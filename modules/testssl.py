@@ -31,6 +31,7 @@ class TestsslModule(Module):
     supports_proxy = True
     ok_exit_codes = COMPLETED
     order = 25
+    web_family = "headers"
     apt_package = "testssl.sh"
     expected_flags = ("--jsonfile", "--warnings", "--ip", "--proxy", "-p", "-U", "-S", "--starttls")
     service_names = tuple(sorted(set(STARTTLS) | IMPLICIT_TLS))

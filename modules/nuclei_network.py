@@ -37,6 +37,7 @@ CREDENTIAL_TAGS = "brute,default-login"
 class NucleiNetworkModule(NucleiModule):
     id = "nuclei-network"
     name = "Nuclei (network)"
+    web_family = ""        # an infrastructure tool, never in the Web sections
     description = ("Nuclei's network, JavaScript and SSL templates against every non-web service Nmap identified, "
                    "or one of them.")
     target_type = "service"

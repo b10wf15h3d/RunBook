@@ -25,6 +25,7 @@ class Wafw00fModule(Module):
     target_type = "url"
     supports_proxy = True
     order = 18
+    web_family = "fingerprint"
     expected_flags = ("-a", "-r", "-o", "-f", "-p", "-V")
 
     def options(self) -> list[Option]:

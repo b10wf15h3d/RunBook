@@ -108,7 +108,7 @@ def test_full_flow_nmap_feeds_web_modules(client):
 
     # testssl.sh is only offered HTTPS targets
     page = client.get(f"/engagements/{eid}").text
-    testssl_panel = page.split('data-module="testssl"', 1)[1].split('class="card panel"', 1)[0]
+    testssl_panel = page.split('data-module="testssl"', 1)[1].split('<div class="run-error', 1)[0]
     assert "https://portal.example.test:8443" in testssl_panel and "http://portal.example.test" not in testssl_panel
     bad = client.post(f"/engagements/{eid}/modules/testssl/run", data={"target": "http://portal.example.test"})
     assert bad.status_code == 400

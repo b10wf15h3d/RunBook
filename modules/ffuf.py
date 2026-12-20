@@ -25,6 +25,7 @@ class FfufModule(Module):
     target_type = "url"
     supports_proxy = True
     order = 45
+    web_family = "crawl"
     apt_package = "ffuf"
     expected_flags = ("-u", "-w", "-mc", "-e", "-ac", "-recursion", "-recursion-depth", "-rate", "-maxtime",
                       "-x", "-replay-proxy", "-c", "-noninteractive", "-of", "-o")

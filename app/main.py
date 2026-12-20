@@ -29,7 +29,7 @@ from app.models import Activity, Engagement, Finding, Job, ScopeEntry, Service
 from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
 from app import export, toolcheck
-from app.sections import infra_sections
+from app.sections import infra_sections, web_sections
 from app.views import findings_view, map_view, services_view, tab_counts
 
 APP_DIR = Path(__file__).resolve().parent
@@ -259,6 +259,9 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
         if group_id == "infra" and kind == "infra":
             # Infrastructure engagements: one section per kind of service the tools test
             group["sections"] = infra_sections(session, engagement, group["panels"])
+        elif group_id == "web" and kind == "web":
+            # Web engagements: one section per kind of test, with progress
+            group["web_sections"] = web_sections(session, engagement, group["panels"])
 
     all_jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement_id).order_by(col(Job.id).desc())))
     jobs_status = request.query_params.get("jobs", "")

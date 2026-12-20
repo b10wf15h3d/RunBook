@@ -47,6 +47,7 @@ class WhatWebModule(Module):
     target_type = "url"
     supports_proxy = True
     order = 20
+    web_family = "fingerprint"
     apt_package = "whatweb"
     expected_flags = ("-a", "--log-json", "--proxy")
 
