@@ -254,7 +254,7 @@ WEB_FAMILIES = (
               'M18 12v1a8 8 0 0 1-1.5 4.7"/>'),
     WebFamily("crawl", "Crawling and content discovery", "Links, files and hidden paths",
               '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8 11h6M11 8v6"/>'),
-    WebFamily("headers", "Headers and TLS", "Security headers and TLS configuration",
+    WebFamily("headers", "Headers, cookies and TLS", "Security headers, cookies, CORS and TLS configuration",
               '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>'),
     WebFamily("vuln", "Vulnerability scanning", "Known issues and misconfigurations",
               '<path d="M8 2v3M16 2v3M7 8h10a1 1 0 0 1 1 1v3a6 6 0 0 1-12 0V9a1 1 0 0 1 1-1zM3 13h3M18 13h3M4 20l3-2'

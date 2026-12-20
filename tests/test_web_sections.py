@@ -62,9 +62,10 @@ def test_sections_in_order_with_targets(client, site):
     for name in ("katana", "feroxbuster", "ffuf"):
         assert f'data-module="{name}"' in section(page, "crawl")
     assert 'data-module="shcheck"' in section(page, "headers") and 'data-module="testssl"' in section(page, "headers")
+    assert 'data-module="webcheck"' in section(page, "headers") and "Headers, cookies and TLS" in page
     assert 'data-module="nikto"' in section(page, "vuln") and 'data-module="nuclei"' in section(page, "vuln")
     assert "Not run yet" in live(page, "badge-web-fingerprint")
-    assert "4 web targets in scope." in page and "<strong>0 of 34</strong> tool runs done" in page
+    assert "4 web targets in scope." in page and "<strong>0 of 38</strong> tool runs done" in page
 
 
 def test_progress_badges(client, site):
@@ -81,7 +82,7 @@ def test_progress_badges(client, site):
     assert 'pill-pending panel-status" data-live="status-whatweb' in page
     assert "0 of 3 tools run" in live(page, "badge-web-crawl")
     assert "Not run yet" in live(page, "badge-web-vuln")
-    assert "<strong>6 of 34</strong>" in page
+    assert "<strong>6 of 38</strong>" in page
     for target in ALL[1:]:
         finished(site, "whatweb", target)
     page = client.get(f"/engagements/{site}").text

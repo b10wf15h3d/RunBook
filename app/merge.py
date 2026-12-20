@@ -7,7 +7,7 @@ setting the triage state of a merged issue sets it on every finding in it.
 
 Two findings are merged when they're about the same host and port and either
 - a rule below recognises both as the same issue (e.g. "missing HSTS" from shcheck, Nuclei, Nikto
-  and testssl.sh), or
+  and testssl.sh, or a cookie without its security flags from Web checks and Nikto), or
 - they come from the same tool with the same title and detail (the same finding from a re-run).
 """
 from __future__ import annotations
@@ -37,6 +37,8 @@ _NIKTO_MISSING = re.compile(r"\b(x-frame-options|x-content-type-options|strict-t
 _NIKTO_DISCLOSURE = re.compile(r"retrieved (x-powered-by|x-aspnet-version|x-aspnetmvc-version) header", re.I)
 _NUCLEI_TEMPLATE = re.compile(r"^Template: (\S+)(?: \(([^)]*)\))?", re.M)
 _SENSITIVE = re.compile(r"^Potentially sensitive path: (\S+)")
+_WEBCHECK_COOKIE = re.compile(r"^(?:Session cookie|Cookie) without [A-Za-z, ]+: (\S+)$")
+_NIKTO_COOKIE = re.compile(r"\bcookie (\S+) created without the (?:httponly|secure) flag", re.I)
 
 
 def _header(name: str) -> str:
@@ -111,6 +113,17 @@ def issue_key(finding: Finding) -> tuple[str, str] | None:
             or (module == "joomscan" and title == "Directory listing enabled")
             or (module == "wpscan" and low.startswith("upload directory has listing enabled"))):
         return "directory-listing", "Directory listing enabled"
+
+    # Cookies, methods and Host header (Web checks, Nikto, Nuclei)
+    cookie = (_WEBCHECK_COOKIE.match(title) if module == "webcheck" else
+              _NIKTO_COOKIE.search(title) if module == "nikto" else None)
+    if cookie:
+        return f"cookie-flags:{cookie[1].lower()}", f"Cookie without security flags: {cookie[1]}"
+    if ((module == "webcheck" and title.startswith("TRACE method enabled"))
+            or (module == "nikto" and "trace method is active" in low)):
+        return "trace-enabled", "TRACE method enabled"
+    if (module == "webcheck" and title.startswith("Host header is reflected")) or template == "host-header-injection":
+        return "host-header-reflected", "Host header is reflected"
 
     # Services
     if (module == "nmap" and title.startswith("Anonymous FTP login allowed")) or template == "ftp-anonymous-login":

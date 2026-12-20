@@ -337,10 +337,13 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
     blocked += module.blocked(options)
     svc = service_at(session, engagement.id, target)
     detected = sorted(cms_for_target(target, cms_found(session, engagement.id, module.cms))) if module.cms else []
+    crawl_job, crawl_file = latest_crawl(session, engagement.id, target) if module.wants_crawl else (None, "")
+    entries = scope_entries(session, engagement.id)
     ctx = Context(proxy=engagement.proxy if module.supports_proxy else "", production=production,
                   web_services=web_services_on(session, engagement.id, target) if module.target_type == "host" else [],
                   service_name=svc.name if svc else "", service_tls=bool(svc and svc.tls), detected_cms=detected,
-                  sweep_targets=members)
+                  sweep_targets=members, crawl_file=crawl_file, crawl_job=crawl_job,
+                  allowed=lambda other: check_target(engagement, entries, other).allowed)
     command = module.build_command(target, options, ctx)
 
     warnings = []
@@ -354,8 +357,47 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
         warnings.append("This tool can't use the engagement's proxy, so its traffic won't appear in Burp")
     elif engagement.proxy and "://" not in target and module.target_type != "host":
         warnings.append("This is a non-web service, so its traffic isn't sent through the engagement's proxy")
+    warnings += module.notes(target, options, ctx)
     return Prepared(target, options, command, production, warnings, result.allowed, result.reason, blocked,
                     installed)
+
+
+def latest_crawl(session: Session, engagement_id: int, target: str) -> tuple[int | None, str]:
+    """(job id, path of katana.jsonl) of the latest finished Katana job whose crawl covers this web target:
+    the same scheme, host and port, crawled from the target's path or one above it. Katana stays beneath
+    the URL it starts from, so a crawl of https://host covers https://host/app, but not the reverse."""
+    try:
+        t = parse_target(target)
+    except ScopeError:
+        return None, ""
+    if t.kind != "url":
+        return None, ""
+    jobs = session.exec(select(Job).where(Job.engagement_id == engagement_id, Job.module == "katana",
+                                          Job.status == "finished").order_by(col(Job.id).desc()))
+    for job in jobs:
+        try:
+            k = parse_target(job.target)
+        except ScopeError:
+            continue
+        if k.kind != "url" or (k.scheme, k.host, k.effective_port) != (t.scheme, t.host, t.effective_port):
+            continue
+        base = k.path.rstrip("/")
+        if base and t.path.rstrip("/") != base and not t.path.startswith(base + "/"):
+            continue
+        path = Path(job.folder) / "katana.jsonl" if job.folder else None
+        if path and path.is_file():
+            return job.id, str(path)
+    return None, ""
+
+
+def check_command_targets(engagement: Engagement, entries: list[ScopeEntry], module: Module,
+                          command: list[str]) -> str:
+    """Scope and dates for anything else the command touches (Module.command_targets). Returns a reason, or ""."""
+    for other in module.command_targets(command):
+        result = check_target(engagement, entries, other)
+        if not result.allowed:
+            return f"{other}: {result.reason}"
+    return ""
 
 
 def has_url_entries(session: Session, engagement_id: int) -> bool:
@@ -438,7 +480,8 @@ def queued_job_check(session: Session, engagement: Engagement, module: Module, t
     result = check_target(engagement, entries, target)
     if not result.allowed:
         return result.reason
-    return start_check(session, engagement, module, target)
+    return start_check(session, engagement, module, target) or check_command_targets(engagement, entries, module,
+                                                                                         command)
 
 
 def web_services_on(session: Session, engagement_id: int, target: str) -> list[str]:
@@ -509,6 +552,9 @@ def create_job(session: Session, engagement: Engagement, module: Module, target:
         raise ValueError(f"{module.binary} is not installed or not on PATH")
     if prepared.blocked:
         raise ValueError(prepared.blocked[0])
+    reason = check_command_targets(engagement, scope_entries(session, engagement.id), module, prepared.command)
+    if reason:
+        raise ValueError(reason)
     job = Job(
         engagement_id=engagement.id, module=module.id, target=prepared.target,
         options=json.dumps(prepared.options), command=json.dumps(prepared.command),

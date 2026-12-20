@@ -60,3 +60,7 @@ settings = load_settings()
 _local_bin = str(Path.home() / ".local" / "bin")
 if _local_bin not in os.environ.get("PATH", "").split(os.pathsep):
     os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + _local_bin
+# RunBook's own tools (runbook-webcheck) are in bin/ in the repository.
+_own_bin = str(BASE_DIR / "bin")
+if _own_bin not in os.environ.get("PATH", "").split(os.pathsep):
+    os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + _own_bin

@@ -15,6 +15,7 @@ from __future__ import annotations
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urlsplit
 
 
@@ -57,6 +58,14 @@ class Context:
     detected_cms: list[str] = field(default_factory=list)
     # For a sweep module's "all services" target: every service in the sweep, as host:port
     sweep_targets: list[str] = field(default_factory=list)
+    # For modules with wants_crawl: the katana.jsonl of the latest finished Katana job that covers the
+    # target, and that job's id. Empty when there isn't one.
+    crawl_file: str = ""
+    crawl_job: int | None = None
+    # Is another URL or target allowed right now (in scope, within the engagement dates)? For modules
+    # whose command touches more than its target; list those in command_targets() so they're checked
+    # again when the job starts.
+    allowed: Callable[[str], bool] = lambda target: False
 
 
 @dataclass
@@ -159,6 +168,8 @@ class Module:
     version_pattern: str = ""
     # For tools with no output-file option: save the tool's raw terminal output, untouched, under this name.
     stdout_file: str = ""
+    # Give build_command() the latest Katana crawl that covers the target (ctx.crawl_file, ctx.crawl_job).
+    wants_crawl: bool = False
 
     # --- to implement ---------------------------------------------------------
     def options(self) -> list[Option]:
@@ -191,6 +202,15 @@ class Module:
     def blocked(self, opts: dict[str, str]) -> list[str]:
         """Reasons the job can't run yet with these options (e.g. missing privileges). Run is disabled
         and the server refuses the job while there are any."""
+        return []
+
+    def command_targets(self, command: list[str]) -> list[str]:
+        """Targets the command touches besides the job's own (e.g. the http:// version of an https:// site).
+        Each is checked against scope and the engagement dates when the job is queued and when it starts."""
+        return []
+
+    def notes(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
+        """Notes shown under the command preview, e.g. which pages a job will cover."""
         return []
 
     def input_files(self, opts: dict[str, str]) -> list[str]:

@@ -4,7 +4,7 @@ RunBook is a single-user web portal for the routine checks of a web application 
 
 You set up an engagement with its dates and in-scope targets. Then you run tools one at a time, check each command before it runs, and watch the output live. RunBook keeps the raw output of every job as evidence and parses it into findings you can triage. It handles the repeatable baseline, so you have more time for manual testing.
 
-**Modules:** Nmap, Nmap UDP, httpx, Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf, the CMS scanners WPScan, droopescan and JoomScan, plus ssh-audit, SMTP (Nmap's SMTP scripts), Mail DNS records (SPF, DKIM, DMARC) and Nuclei (network) for infrastructure tests. Services that Nmap finds become targets for the tools that handle them, and a CMS that WhatWeb or httpx detects makes its scanner available for that site.
+**Modules:** Nmap, Nmap UDP, httpx, Katana, wafw00f, WhatWeb, shcheck, Web checks (RunBook's own), testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf, the CMS scanners WPScan, droopescan and JoomScan, plus ssh-audit, SMTP (Nmap's SMTP scripts), Mail DNS records (SPF, DKIM, DMARC) and Nuclei (network) for infrastructure tests. Services that Nmap finds become targets for the tools that handle them, and a CMS that WhatWeb or httpx detects makes its scanner available for that site.
 
 ## What it does
 
@@ -17,8 +17,8 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
 - **Live output** with terminal colours, streamed as the tool prints it.
 - **Evidence for every job**, kept unmodified in its own folder (see below).
 - **Findings and triage.** Every finding links to the raw file it came from. You can mark findings as new, confirmed, false positive or needs manual check, and add notes. If a parser can't read the output, the job shows **"Parse failed: check raw output"**. RunBook never shows a clean result it couldn't confirm.
-- **Burp support.** Set an upstream proxy on the engagement and httpx, Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf, WPScan, droopescan and JoomScan send their traffic through it. Nmap can't use a proxy, and its panel says so.
-- **Duplicates merged.** The same issue reported by several tools on one host and port, such as a missing HSTS header from shcheck, Nuclei, Nikto and testssl.sh, is shown as one issue that lists each source with its own evidence link (see [Merged findings](#merged-findings)).
+- **Burp support.** Set an upstream proxy on the engagement and httpx, Katana, wafw00f, WhatWeb, shcheck, Web checks, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf, WPScan, droopescan and JoomScan send their traffic through it. Nmap can't use a proxy, and its panel says so.
+- **Duplicates merged.** The same issue reported by several tools on one host and port, such as a missing HSTS header from shcheck, Nuclei, Nikto and testssl.sh, or TRACE enabled from Web checks and Nikto, is shown as one issue that lists each source with its own evidence link (see [Merged findings](#merged-findings)).
 - **Browser notifications** when a job ends, when a job finds critical or high findings, and when the queue is empty (see [Notifications](#notifications)).
 - **Export** the engagement as a zip with a SHA-256 manifest, the findings as CSV, JSON or Markdown, or one issue as Markdown for your report (see [Exporting](#exporting)).
 - **Engagement tabs.** Each engagement has four tabs, with a tab bar showing the number of services, findings and unrated findings, a dot when something arrived since you last looked, and the running job with a Stop button:
@@ -115,7 +115,7 @@ sudo rm /etc/sudoers.d/runbook-installs
 2. On the engagement page, use **Check** in the scope bar to confirm a target is treated as you expect.
 3. Run **Nmap** against a hostname or IP. The web services it finds appear on the **Services** tab, and in-scope ones are added to the target dropdowns of the web modules. Then run **httpx** on the same host to confirm which of them actually answer HTTP. Each web target in the dropdowns then shows httpx's result, such as *HTTP 200 · Customer Portal* or *no HTTP response*.
 4. Run **wafw00f** against a web target before the heavier tools. If it finds a WAF, the other web modules show a warning for that target.
-5. Run **Katana**, **WhatWeb**, **shcheck**, **testssl.sh**, **Nikto**, **Nuclei**, **Feroxbuster** and **ffuf** against the web targets. Check each command preview first.
+5. Run **Katana**, **WhatWeb**, **shcheck**, **Web checks**, **testssl.sh**, **Nikto**, **Nuclei**, **Feroxbuster** and **ffuf** against the web targets. Check each command preview first. Run Web checks after Katana, so it checks the endpoints Katana found as well as the target page.
 6. If WhatWeb or httpx detected WordPress, Drupal, SilverStripe, Moodle or Joomla on a target, run **WPScan**, **droopescan** or **JoomScan** on it. Their dropdowns list only the targets where the CMS was detected, and say which tool detected it.
 7. Triage the findings on the **Findings** tab, and use the evidence links to check them against the raw output. Export them for your report from the top of that tab.
 
@@ -130,7 +130,7 @@ Choose the type when you create the engagement. Tools are grouped under headings
 | Web application | Discovery, Web | URLs in scope, `http://` and `https://` on each in-scope hostname and IP, and in-scope web services Nmap or httpx find |
 | External infrastructure | Discovery, Infrastructure, Web | URLs in scope, and in-scope web services Nmap or httpx find. Nothing is guessed: no `http://` or `https://` on in-scope hostnames and IPs |
 
-- **Discovery:** Nmap, httpx. **Web:** Katana, wafw00f, WhatWeb, shcheck, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf, WPScan, droopescan, JoomScan. **Infrastructure:** ssh-audit, SMTP, Mail DNS records, and on infrastructure engagements a second testssl.sh panel for non-web TLS services.
+- **Discovery:** Nmap, httpx. **Web:** Katana, wafw00f, WhatWeb, shcheck, Web checks, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf, WPScan, droopescan, JoomScan. **Infrastructure:** ssh-audit, SMTP, Mail DNS records, and on infrastructure engagements a second testssl.sh panel for non-web TLS services.
 - On an External infrastructure engagement with no URLs in scope, the Web group shows *Run Nmap first. Web tools appear here once web services are found.* until Nmap finds an in-scope web service. The panels appear by themselves when the Nmap job finishes. A URL you add to scope (for example a virtual host such as `https://portal.example.com`, which a scan of its IP won't find) is offered to the web tools straight away.
 - The server refuses a tool that isn't in the engagement's type, when the job is queued and again when it's due to start.
 - You can change the type later under **Edit engagement**. Jobs, findings and discovered services are kept; only the tools offered change. A queued job that no longer fits the new type (or whose target is no longer offered) is refused when it's due to start. The change is recorded in the activity log.
@@ -153,7 +153,7 @@ TLS services are found by testssl.sh's own rule (identified TLS or STARTTLS serv
 
 ### Web sections
 
-On a Web application engagement, the Web group shows one section per kind of test: **Fingerprinting** (wafw00f, WhatWeb), **Crawling and content discovery** (Katana, Feroxbuster, ffuf), **Headers and TLS** (shcheck, testssl.sh), **Vulnerability scanning** (Nikto, Nuclei) and **CMS** (WPScan, droopescan, JoomScan). The tool panels are the same as everywhere else. Discovery stays above the sections.
+On a Web application engagement, the Web group shows one section per kind of test: **Fingerprinting** (wafw00f, WhatWeb), **Crawling and content discovery** (Katana, Feroxbuster, ffuf), **Headers, cookies and TLS** (Web checks, shcheck, testssl.sh), **Vulnerability scanning** (Nikto, Nuclei) and **CMS** (WPScan, droopescan, JoomScan). The tool panels are the same as everywhere else. Discovery stays above the sections.
 
 - **Targets.** Each section's header shows its in-scope web targets as pills (`https://` is left off; `http://` is kept so the two stay apart), up to six and then *+N more*.
 - **What's been tested.** Each tool says how many of its targets it has run on: *✓ run on 2 of 2* when done, *run on 1 of 2* (amber) when partly done. A section counts a tool as run once it has run on every target (*1 of 2 tools run*, *Not run yet*, *✓ 2 of 2 tools run*). The line above gives the total in tool runs, counting each tool once per target, such as *7 of 19 tool runs done*. These update as jobs finish, without reloading the page or resetting the options you've chosen.
@@ -191,7 +191,7 @@ Several tools often report the same issue. With **Merge duplicates** on (the def
 
 Findings are merged when they're about the same host and port, and either:
 
-- a rule recognises them as the same issue. The rules cover missing security headers (shcheck, Nuclei's `http-missing-security-headers`, Nikto, testssl.sh's HSTS check), headers that disclose software (shcheck, Nikto), TLS 1.0/1.1 and SSLv2/v3, expired and self-signed certificates (testssl.sh, Nuclei, Nmap), an exposed `.git` (Nmap, Nuclei, and `/.git` paths found by Feroxbuster, ffuf or Katana), the same sensitive path found by Feroxbuster, ffuf and Katana, directory listing (Nikto, Nuclei, JoomScan, WPScan) and anonymous FTP (Nmap, Nuclei). The rules are in `app/merge.py`.
+- a rule recognises them as the same issue. The rules cover missing security headers (shcheck, Nuclei's `http-missing-security-headers`, Nikto, testssl.sh's HSTS check), headers that disclose software (shcheck, Nikto), TLS 1.0/1.1 and SSLv2/v3, expired and self-signed certificates (testssl.sh, Nuclei, Nmap), an exposed `.git` (Nmap, Nuclei, and `/.git` paths found by Feroxbuster, ffuf or Katana), the same sensitive path found by Feroxbuster, ffuf and Katana, directory listing (Nikto, Nuclei, JoomScan, WPScan), anonymous FTP (Nmap, Nuclei), a cookie without its security flags (Web checks, Nikto, by cookie name), TRACE enabled (Web checks, Nikto) and a reflected Host header (Web checks, Nuclei's `host-header-injection`). The rules are in `app/merge.py`.
 - or they're an exact repeat: the same tool, title and detail, as when you run a tool again. Different findings that only share a title stay separate.
 
 Merging never changes or deletes findings. Each source keeps its own severity, triage state, notes and evidence link, and turning *Merge duplicates* off shows them all again. A merged issue takes the highest severity its sources gave it, leaving out any marked false positive. Setting its triage state or notes sets them on every source, and the activity log records each change. If its sources have different triage states, it shows *Mixed* until you set one. A triage filter shows a merged issue if any of its sources has that state.
@@ -316,6 +316,16 @@ sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap
   - A query that got no response or SERVFAIL makes that check *inconclusive*, never "no record". If the resolver can't be reached, the job says nothing was checked.
   - dig has no output-file option; RunBook saves its raw output as `dig.txt`.
 - **WhatWeb** results are informational: detected technologies and disclosed versions.
+- **Web checks** is RunBook's own tool (`bin/runbook-webcheck`, written in Python with only its standard library, so there's nothing to install). It checks one web target for:
+  - **Cookies:** each cookie the pages set, flagging a missing `Secure` (on HTTPS), and for session cookies (names such as `session`, `PHPSESSID`, `JSESSIONID`, `token`) a missing `HttpOnly` or `SameSite`, `SameSite=None` without `Secure`, and broken `__Host-` and `__Secure-` prefix rules. CSRF cookies aren't treated as session cookies, because scripts often read them on purpose. A cookie being deleted isn't flagged.
+  - **CORS:** sends each page with 5 test `Origin` headers (an arbitrary domain, `null`, a domain that starts with the site's name, one that ends with it, and the site's own `http://` origin), and reports any that `Access-Control-Allow-Origin` trusts. With `Access-Control-Allow-Credentials: true` it's *unrated*; without, *info*.
+  - **HTTP methods:** what `OPTIONS` says is allowed (*info*, with a note to check `PUT`, `DELETE` and WebDAV methods by hand), and whether `TRACE` echoes the request (*unrated*).
+  - **HTTP to HTTPS redirect:** requests the `http://` version of an `https://` target (`http://host`, port 80) and reports it if it serves the page instead of redirecting to `https://`. That URL is only requested when it's in scope (a hostname or IP entry covers it, a URL entry doesn't), and it's checked against scope and the engagement dates when the job is queued and again when it starts. Otherwise the panel says the check is skipped.
+  - **Host header:** sends the page with `Host: runbook-host-check.invalid`, then with `X-Forwarded-Host: runbook-fwd-check.invalid`, and reports either being reflected in the `Location` header or the page (*unrated*), the basis of password-reset and cache poisoning. On by default, off by default on production targets.
+  - **security.txt:** `/.well-known/security.txt` and `/security.txt`, flagging one that's missing (*info*) or has expired (*unrated*). Only when the target is the site root.
+  - **Pages:** besides the target page, it checks up to 25 (or 100) GET endpoints from the latest finished Katana crawl that covers the target: beneath the target, without query strings, static files, or logout paths (`/logout`, `/logoff`, `/signout`, `/sign-out`, `/log-out`). The panel says which Katana job it uses, or that there isn't one yet. Cookies and CORS are checked on every page; methods, the Host header and the redirect on the target only.
+  - **Requests:** only GET, OPTIONS and TRACE, never following redirects, and only on the target's scheme, host and port beneath its path (plus the in-scope `http://` URL). The rate defaults to 5 a second, 2 on production targets. It goes through the engagement's proxy when one is set, including for local addresses.
+  - **Evidence:** every request and response (headers, and the start of each body) is written to `webcheck-requests.txt`, numbered, and each finding names the requests that show it. Results are in `webcheck.json`. A check that got no usable response is reported as *inconclusive*, never as clean; if the target can't be reached at all, the job fails and says so.
 - **shcheck** checks HTTP security headers. It runs with `-i -x`, so information-disclosure headers (such as `Server` and `X-Powered-By`) and caching headers are reported too.
   - Findings: each missing security header, insecure values (HSTS `max-age=0`, `Referrer-Policy: unsafe-url`, `X-XSS-Protection: 0`, and CSP `'unsafe-inline'` or `'unsafe-eval'`), information-disclosure headers, and lists of the headers that are present and of caching headers. Missing and insecure headers are *unrated* so you can rate them yourself.
   - Options: GET or HEAD (GET is the default because some servers answer HEAD differently), following redirects, reporting deprecated headers (`-k`), and certificate checking.
@@ -371,7 +381,7 @@ Each tool is one file in `modules/`. See [modules/README.md](modules/README.md) 
 .venv/bin/python -m pytest -q
 ```
 
-The tests cover scope matching, every parser (including malformed and empty output, with samples captured from the real tools where possible), option validation, and full runs through the web app. The full runs use stand-in tools from `tests/fakebin`, which print sample output and copy files from `tests/fixtures`. Real tools aren't needed.
+The tests cover scope matching, every parser (including malformed and empty output, with samples captured from the real tools where possible), option validation, and full runs through the web app. The full runs use stand-in tools from `tests/fakebin`, which print sample output and copy files from `tests/fixtures`. Real tools aren't needed. Web checks is tested for real, against local test sites (a badly and a well configured one, with a self-signed certificate made with `openssl`) and a local proxy, all on 127.0.0.1.
 
 Before using a new or changed module on client work, try it against a practice target such as OWASP Juice Shop:
 
@@ -386,7 +396,9 @@ Add `127.0.0.1` and `http://127.0.0.1:3000` to a test engagement's non-productio
 ```
 app/            portal: routes, job runner, scope checks, templates, static files
 modules/        one file per tool
-tests/          pytest suite, sample tool output, stand-in tools
+tools/          RunBook's own tools (runbook_webcheck.py)
+bin/            launchers for RunBook's own tools (runbook-webcheck), added to RunBook's PATH
+tests/          pytest suite, sample tool output, stand-in tools, local test sites
 config.example.toml, setup.sh, run.sh
 ```
 
@@ -394,4 +406,4 @@ Stack: Python 3.11+, FastAPI, Uvicorn, SQLite (SQLModel), Jinja2 templates, plai
 
 ## Not built yet
 
-tools for UDP services (such as SNMP and IKE), more infrastructure modules (such as FTP and RDP), a built-in security headers and cookie check, per-target authentication (session cookies or headers), evidence deletion, a Docker image, reporting, retest comparison, notifications by webhook or email, and a "run baseline" sequence.
+tools for UDP services (such as SNMP and IKE), more infrastructure modules (such as FTP and RDP), per-target authentication (session cookies or headers), evidence deletion, a Docker image, reporting, retest comparison, notifications by webhook or email, and a "run baseline" sequence.

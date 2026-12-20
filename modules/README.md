@@ -11,7 +11,7 @@ A module file defines a subclass of `Module` (from `base.py`) and ends with `mod
 | `group` | The heading its panel appears under: `"discovery"`, `"web"` (the default) or `"infra"`. The engagement type decides which groups are offered |
 | `service_names`, `service_label` | For service modules (`target_type = "service"`): the Nmap service names the module handles, and a label such as "SSH" for messages and the "Run on all" button. The module is offered `host:port` for each in-scope service Nmap identified with one of these names |
 | `family` | Which section of the Infrastructure group the panel goes in on infrastructure engagements: `remote`, `mail`, `tls`, `databases`, `management`, `names`, `vpn`, `files` or `directory` (see `app/sections.py`). Empty puts it in an "Other tools" section |
-| `web_family` | Which section of the Web group the panel goes in on web application engagements: `fingerprint`, `crawl`, `headers` or `vuln` (see `app/sections.py`). CMS scanners (`cms` set) go in the CMS section automatically. Empty puts it in an "Other tools" section |
+| `web_family` | Which section of the Web group the panel goes in on web application engagements: `fingerprint`, `crawl`, `headers` (shown as "Headers, cookies and TLS") or `vuln` (see `app/sections.py`). CMS scanners (`cms` set) go in the CMS section automatically. Empty puts it in an "Other tools" section |
 | `sweep`, `skip_web_services` | `sweep`: a service module also offered one "all services" target (`core.SWEEP_TARGET`), run as one job with every service in the command; `ctx.sweep_targets` lists them for `build_command()`, and each is checked against scope when queued and when the job starts. `skip_web_services`: leave web services out of a service module's targets |
 | `cms` | For CMS scanners: the CMSs the module handles, as WhatWeb or httpx name them, in lower case, e.g. `("wordpress",)`. The module is then offered only the in-scope web targets where one of them was detected, and `ctx.detected_cms` tells `build_command()` which one was |
 | `engagement_types` | Limit the module to some engagement types, e.g. `("infra",)`. Empty means every type its group is shown on |
@@ -26,6 +26,9 @@ A module file defines a subclass of `Module` (from `base.py`) and ends with `mod
 | `parse()` | Reads the tool's output and returns a `ParseResult`. Raise `ParseError` if the output can't be read, so the job shows "parse failed" instead of a clean result |
 | `version_command()` | Records the tool version in `versions.txt` |
 | `input_files()` | Files the job reads, such as wordlists. Their SHA-256 hash goes in `versions.txt` |
+| `wants_crawl` | Give `build_command()` the latest finished Katana crawl that covers the target: `ctx.crawl_file` (its `katana.jsonl`) and `ctx.crawl_job` |
+| `command_targets()` | Anything the command touches besides the job's target, such as Web checks' `http://` URL for the redirect check. Each is checked against scope and the engagement dates when the job is queued and when it starts. Use `ctx.allowed(url)` in `build_command()` to leave out what isn't allowed |
+| `notes()` | Notes shown under the command preview, such as which pages the job will cover or which check is skipped |
 
 ## Example: adding sslscan
 
