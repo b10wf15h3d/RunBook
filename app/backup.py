@@ -44,7 +44,9 @@ from app.models import Engagement, Finding, Job
 FORMAT = "runbook-backup"
 FORMAT_VERSION = 1
 PREFIXES = {"manual": "runbook-backup", "pre_restore": "runbook-before-restore"}
+UPLOAD_PREFIX = "runbook-uploaded"
 PRE_RESTORE_KEEP = 3
+UPLOAD_RESERVE = 512 * 1024 * 1024   # free space left on the disk after an upload, at least
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.zip")
 JOB_FOLDER_RE = re.compile(r"\d{4}-\d{2}-\d{2}_\d{6}_job\d+")
 DB_NAME = "runbook.db"
@@ -333,6 +335,79 @@ def prune() -> list[str]:
     return removed
 
 
+# --- uploads ---------------------------------------------------------------------------
+#
+# A backup uploaded from the browser is outside input: it may have been edited, or made somewhere else.
+# It's written to a hidden partial file, checked completely, and only then given a name in the folder.
+# Uploading never restores: that's a separate step with its own dialog.
+
+def free_space(path: Path | None = None) -> int:
+    path = path or backup_dir()
+    while not path.exists():
+        path = path.parent
+    return shutil.disk_usage(path).free
+
+
+def check_upload_size(length: int | None) -> None:
+    if length is None:
+        raise BackupError("The upload didn't say how big it is")
+    if length <= 0:
+        raise BackupError("The file is empty")
+    free = free_space()
+    if length > free - UPLOAD_RESERVE:
+        raise BackupError(f"Not enough free space: the file needs {length} bytes, and {free} are free "
+                          f"(at least {UPLOAD_RESERVE // (1024 * 1024)} MB is kept free)")
+
+
+def new_upload_file() -> Path:
+    """A new, empty, private file to receive an upload."""
+    folder = backup_dir()
+    for _ in range(100):
+        path = folder / f".upload-{os.urandom(8).hex()}.partial"
+        try:
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            return path
+        except FileExistsError:
+            continue
+    raise BackupError("Couldn't create a file for the upload")
+
+
+def finish_upload(partial: Path, original_name: str) -> Created:
+    """Check an uploaded file and keep it as a backup. Deletes it and raises BackupError if it isn't a
+    sound RunBook backup."""
+    try:
+        manifest = verify(partial)
+    except BackupError:
+        partial.unlink(missing_ok=True)
+        raise
+    now = datetime.now()
+    name = f"{UPLOAD_PREFIX}_{now:%Y%m%d_%H%M%S}.zip"
+    n = 1
+    while (backup_dir() / name).exists():
+        n += 1
+        name = f"{UPLOAD_PREFIX}_{now:%Y%m%d_%H%M%S}-{n}.zip"
+    final = backup_dir() / name
+    partial.chmod(0o600)
+    partial.rename(final)
+    state = _load_state()
+    state[name] = {"ok": True, "reason": "", "at": now.isoformat(timespec="seconds"),
+                   "uploaded": now.isoformat(timespec="seconds"),
+                   "original_name": re.sub(r"[^\w .()-]", "_", original_name)[:200]}
+    _save_state(state)
+    return Created(name, final, manifest)
+
+
+def clean_partials(max_age_hours: int = 24) -> None:
+    """Remove uploads that were cut off and left behind."""
+    cutoff = datetime.now().timestamp() - max_age_hours * 3600
+    for path in backup_dir().glob(".upload-*.partial"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            pass
+
+
 # --- reading and checking ------------------------------------------------------------
 
 def read_manifest(zf: zipfile.ZipFile) -> dict:
@@ -357,7 +432,10 @@ def verify(path: Path) -> dict:
         raise BackupError(f"Not a readable zip: {exc}")
     with zf:
         manifest = read_manifest(zf)
-        names = set(zf.namelist())
+        all_names = zf.namelist()
+        if len(all_names) != len(set(all_names)):
+            raise BackupError("The zip has two files with the same name")
+        names = set(all_names)
         files = manifest.get("files") or {}
         if DB_NAME not in names or files.get(DB_NAME) != manifest.get("db_sha256"):
             raise BackupError("The database is missing from the backup")
@@ -416,7 +494,13 @@ def list_backups() -> list[dict]:
         if not path.is_file() or path.name.startswith("."):
             continue
         row = {"name": path.name, "size": path.stat().st_size, "mtime": path.stat().st_mtime,
-               "manifest": None, "error": "", "check": state.get(path.name)}
+               "manifest": None, "error": "", "check": state.get(path.name),
+               "uploaded": (state.get(path.name) or {}).get("uploaded"),
+               "original_name": (state.get(path.name) or {}).get("original_name", "")}
+        try:
+            row["uploaded_at"] = datetime.fromisoformat(row["uploaded"]) if row["uploaded"] else None
+        except ValueError:
+            row["uploaded_at"] = None
         try:
             with zipfile.ZipFile(path) as zf:
                 row["manifest"] = read_manifest(zf)
@@ -436,7 +520,8 @@ def list_backups() -> list[dict]:
 
 def last_backup() -> dict | None:
     """The newest readable backup you made (not one made automatically before a restore)."""
-    return next((r for r in list_backups() if r["manifest"] and r["manifest"].get("kind") == "manual"), None)
+    return next((r for r in list_backups()
+                 if r["manifest"] and r["manifest"].get("kind") == "manual" and not r["uploaded"]), None)
 
 
 def status_line(session: Session) -> dict | None:
@@ -467,6 +552,7 @@ class EvidencePlan:
     reason: str = ""
     files_to_add: int = 0
     files_present: int = 0
+    bytes_to_add: int = 0
     conflicts: list[str] = field(default_factory=list)
 
 
@@ -482,6 +568,7 @@ class RestorePlan:
     created: datetime | None = None
     # job id -> (member prefix in the zip, target folder)
     jobs: dict[int, tuple[str, Path]] = field(default_factory=dict)
+    space: list[str] = field(default_factory=list)   # disks without room for the evidence
 
 
 def _root_usable(root: Path) -> tuple[bool, str]:
@@ -546,17 +633,32 @@ def plan_restore(name: str) -> RestorePlan:
                         plan.conflicts.append(str(target))
                 else:
                     plan.files_to_add += 1
+                    plan.bytes_to_add += zf.getinfo(member).file_size
 
     from app.db import session_scope  # here, so this module can be imported without the engine
     with session_scope() as session:
         now = live_counts(session)
     evidence = sorted(by_root.values(), key=lambda p: (p.engagement_name.lower(), p.original_root))
     conflicts = [c for p in evidence for c in p.conflicts]
+    space: list[str] = []
+    needed: dict[int, list] = {}   # per disk: bytes needed, free, a folder on it
+    for p in evidence:
+        anchor = Path(p.target_root)
+        while not anchor.exists():
+            anchor = anchor.parent
+        dev = anchor.stat().st_dev
+        entry = needed.setdefault(dev, [0, shutil.disk_usage(anchor).free, str(anchor)])
+        entry[0] += p.bytes_to_add
+    for total, free, where in needed.values():
+        if total > free - UPLOAD_RESERVE:
+            space.append(f"Not enough free space for the evidence on the disk holding {where}: "
+                         f"{total} bytes needed, {free} free")
     try:
         created = datetime.fromisoformat(manifest.get("created", ""))
     except ValueError:
         created = None
-    return RestorePlan(name, manifest, now, manifest.get("counts", {}), evidence, conflicts, stamp, created, jobs)
+    return RestorePlan(name, manifest, now, manifest.get("counts", {}), evidence, conflicts, stamp, created, jobs,
+                       space)
 
 
 def restore(name: str, runner) -> dict:
@@ -574,6 +676,8 @@ def restore(name: str, runner) -> dict:
         if plan.conflicts:
             raise BackupError(f"{len(plan.conflicts)} evidence file(s) already exist with different content, "
                               "so nothing was restored: " + ", ".join(plan.conflicts[:5]))
+        if plan.space:
+            raise BackupError("Nothing was restored. " + " ".join(plan.space))
 
         safety = create_backup("pre_restore", include_evidence=False, include_auth=False)
         path = backup_path(name)
@@ -590,6 +694,12 @@ def restore(name: str, runner) -> dict:
                     if ev.fallback:
                         con.execute("UPDATE engagement SET results_dir = ? WHERE id = ?",
                                     (ev.target_root, ev.engagement_id))
+                # A job's folder is where RunBook reads and serves its evidence from. Anything that isn't a
+                # RunBook job folder (an edited or uploaded backup could name any folder) is cleared.
+                for job_id, folder in con.execute("SELECT id, folder FROM job WHERE folder != ''").fetchall():
+                    path = Path(folder)
+                    if not path.is_absolute() or ".." in path.parts or not JOB_FOLDER_RE.fullmatch(path.name):
+                        con.execute("UPDATE job SET folder = '' WHERE id = ?", (job_id,))
                 # A backup made while jobs were queued or running: those jobs can't carry on.
                 when = datetime.now().isoformat(sep=" ", timespec="microseconds")
                 con.execute("UPDATE job SET status = 'failed', finished_at = ?, error = "

@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, Response, JSONResponse, PlainTextRes
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 from sqlmodel import Session, col, select
 
 from app.config import settings
@@ -589,6 +590,21 @@ def app_activity_page(request: Request, session: Session = Depends(get_session))
 
 # --- backups --------------------------------------------------------------------
 
+def same_origin(request: Request) -> None:
+    """Accept a request only from RunBook's own pages. RunBook has no login, so without this any web page
+    open in the same browser could send a form to it through the tunnel. Browsers mark where a request
+    came from with Sec-Fetch-Site, and Origin on every POST; requests without either (curl, scripts on
+    this box) are allowed."""
+    site = request.headers.get("sec-fetch-site")
+    if site is not None and site not in ("same-origin", "none"):
+        raise HTTPException(403, "Refused: this request didn't come from a RunBook page")
+    origin = request.headers.get("origin")
+    if origin is not None:
+        host = request.headers.get("host", "")
+        if origin in ("null", "") or origin.split("://", 1)[-1] != host:
+            raise HTTPException(403, "Refused: this request didn't come from a RunBook page")
+
+
 def _active_jobs(session: Session) -> list[Job]:
     return list(session.exec(select(Job).where(Job.status.in_(ACTIVE)).order_by(Job.id)))
 
@@ -604,7 +620,8 @@ def _backups_page(request: Request, session: Session, **extra):
                 folder=backup.backup_dir(), keep=settings.backup_keep, pre_restore_keep=backup.PRE_RESTORE_KEEP,
                 total=sum(r["size"] for r in rows), free=free, created=q.get("created", ""),
                 deleted=q.get("deleted", ""), verified=q.get("verified", ""), check_error=q.get("check_error", ""),
-                error=q.get("error", ""), restored=q.get("restored", ""), **extra)
+                error=q.get("error", ""), restored=q.get("restored", ""), uploaded=q.get("uploaded", ""),
+                upload_reserve=backup.UPLOAD_RESERVE, **extra)
 
 
 @app.get("/backups")
@@ -612,7 +629,7 @@ def backups_page(request: Request, session: Session = Depends(get_session)):
     return _backups_page(request, session)
 
 
-@app.post("/backups")
+@app.post("/backups", dependencies=[Depends(same_origin)])
 def create_backup_route(contents: str = Form("full"), include_auth: str = Form("")):
     if contents not in ("full", "database"):
         raise HTTPException(400, "Unknown backup contents")
@@ -632,6 +649,47 @@ def create_backup_route(contents: str = Form("full"), include_auth: str = Form("
     return RedirectResponse(f"/backups?created={quote(made.name)}", status_code=303)
 
 
+@app.post("/backups/upload", dependencies=[Depends(same_origin)])
+async def upload_backup(request: Request):
+    """Receive a backup zip from the browser as the raw request body, streamed to disk, then check it.
+    It's kept only if it passes every check. Uploading never restores."""
+    original = request.query_params.get("filename", "")
+    try:
+        length = int(request.headers["content-length"])
+    except (KeyError, ValueError):
+        length = None
+    try:
+        backup.check_upload_size(length)
+    except backup.BackupError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=413 if length else 411)
+    backup.clean_partials()
+    partial = backup.new_upload_file()
+    received = 0
+    try:
+        with partial.open("wb") as fh:
+            async for chunk in request.stream():
+                received += len(chunk)
+                if received > length:
+                    raise backup.BackupError("The upload sent more data than it said it would")
+                await run_in_threadpool(fh.write, chunk)
+        if received != length:
+            raise backup.BackupError("The upload was cut off")
+        made = await run_in_threadpool(backup.finish_upload, partial, original)
+    except backup.BackupError as exc:
+        partial.unlink(missing_ok=True)
+        return JSONResponse({"error": f"Not kept: {exc}"}, status_code=400)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    c = made.manifest.get("counts", {})
+    with session_scope() as session:
+        log_activity(session, None, "backup uploaded",
+                     f"{made.name} (from {original or 'an upload'}, made {made.manifest.get('created', '')[:19].replace('T', ' ')}): "
+                     f"{c.get('engagements', 0)} engagement(s), {c.get('jobs', 0)} job(s), "
+                     f"{c.get('findings', 0)} finding(s); {filesize(received)}; checked")
+    return {"name": made.name, "redirect": f"/backups?uploaded={quote(made.name)}"}
+
+
 @app.get("/backups/{name}/download")
 def download_backup(name: str):
     try:
@@ -641,7 +699,7 @@ def download_backup(name: str):
     return FileResponse(path, media_type="application/zip", filename=path.name)
 
 
-@app.post("/backups/{name}/verify")
+@app.post("/backups/{name}/verify", dependencies=[Depends(same_origin)])
 def verify_backup_route(name: str):
     try:
         ok, reason = backup.verify_and_record(name)
@@ -668,7 +726,7 @@ def restore_preview(name: str, request: Request, session: Session = Depends(get_
                          confirm_error=request.query_params.get("confirm_error", ""))
 
 
-@app.post("/backups/{name}/restore")
+@app.post("/backups/{name}/restore", dependencies=[Depends(same_origin)])
 def restore_backup_route(name: str, confirm: str = Form("")):
     if confirm.strip().lower() != "restore":
         return RedirectResponse(f"/backups/{quote(name)}/restore?confirm_error=1", status_code=303)
@@ -679,7 +737,7 @@ def restore_backup_route(name: str, confirm: str = Form("")):
     return RedirectResponse(f"/backups?restored={quote(name)}", status_code=303)
 
 
-@app.post("/backups/{name}/delete")
+@app.post("/backups/{name}/delete", dependencies=[Depends(same_origin)])
 def delete_backup_route(name: str):
     try:
         backup.delete(name)
