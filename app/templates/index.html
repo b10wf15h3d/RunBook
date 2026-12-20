@@ -14,9 +14,20 @@
   <div class="row">
     <h1>Engagements</h1>
     <span class="spacer"></span>
+    <a class="button" href="/backups">Backups</a>
     <a class="button" href="/activity">App activity</a>
     <a class="button primary" href="/engagements/new">New engagement</a>
   </div>
+  {% if backup_status %}
+  <div class="note backup-status{% if backup_status.level == 'danger' %} note-danger{% endif %}">
+    <span>{% if backup_status.never %}<strong>No backup yet.</strong> RunBook's database and evidence exist only on this box.
+      {% else %}<strong>Last backup {% if backup_status.days == 0 %}today{% elif backup_status.days == 1 %}yesterday{% else %}{{ backup_status.days }} days ago{% endif %}</strong>
+      ({{ backup_status.created.strftime('%d %b %Y %H:%M') }}, {{ 'database and evidence' if backup_status.contents == 'full' else 'database only' }}).
+      {{ backup_status.jobs_since }} job{{ '' if backup_status.jobs_since == 1 else 's' }} {{ 'has' if backup_status.jobs_since == 1 else 'have' }} run since.{% endif %}</span>
+    <span class="spacer"></span>
+    <a class="button small-button primary" href="/backups">Back up now</a>
+  </div>
+  {% endif %}
   {% if engagements %}
   <table class="table">
     <thead><tr><th>Name</th><th>Client</th><th>Type</th><th>Dates</th><th>Status</th><th>Scope</th><th><span class="sr-only">Actions</span></th></tr></thead>

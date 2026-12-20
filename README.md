@@ -22,6 +22,7 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
 - **Duplicates merged.** The same issue reported by several tools on one host and port, such as a missing HSTS header from shcheck, Nuclei, Nikto and testssl.sh, or TRACE enabled from Web checks and Nikto, is shown as one issue that lists each source with its own evidence link (see [Merged findings](#merged-findings)).
 - **Browser notifications** when a job ends, when a job finds critical or high findings, and when the queue is empty (see [Notifications](#notifications)).
 - **Export** the engagement as a zip with a SHA-256 manifest, the findings as CSV, JSON or Markdown, or one issue as Markdown for your report (see [Exporting](#exporting)).
+- **Backups** of RunBook's database and evidence from the **Backups** page, linked from the engagements list, which also says how long ago the last backup was. Restoring checks the backup first and saves the current state before changing anything (see [Backups](#backups)).
 - **Engagement tabs.** Each engagement has four tabs, with a tab bar showing the number of services, findings and unrated findings, a dot when something arrived since you last looked, and the running job with a Stop button:
   - **Run**: the tools, grouped under Discovery, Infrastructure and Web, then the live output and the Jobs list. Click a group's heading to collapse it; a collapsed group lists what each tool is offered, and your browser remembers which groups are collapsed. Jobs shows the latest 10 (with *Show all*) and can be filtered by status. On an infrastructure engagement, the Infrastructure group is split into sections by kind of service: Remote access, Mail, TLS services, Databases, Management, Name and time, VPN, File sharing and Directory (see [Infrastructure sections](#infrastructure-sections)). On a web application engagement, the Web group is split into sections by kind of test (see [Web sections](#web-sections)).
   - **Services**: what Nmap and httpx found, grouped by host, with filters (TCP or UDP, in scope only, web only, identified only, and a search). *Run a tool on it* opens the Run tab with that tool and service selected; nothing runs until you press Run. Web services show their httpx screenshot.
@@ -268,6 +269,31 @@ results/<engagement>-<id>/<module>/<YYYY-MM-DD_HHMMSS>_job<id>/
 
 Re-running a test always creates a new folder. You can set a different results folder per engagement, for example a folder where you already keep client evidence. Results, logs and the database are excluded from Git by `.gitignore`.
 
+## Backups
+
+Everything RunBook knows is in two places: its database (`runbook.db`) and the evidence folders. Open **Backups** on the engagements list to save both in one zip. The engagements list says how long ago the last backup was and how many jobs have run since, and turns red after 14 days. It says nothing when no job has run since the last backup.
+
+- **What to back up.** *Database and evidence* (the default) saves the database and every job's evidence folder, wherever it is, including engagements with their own results folder. *Database only* is much smaller and saves everything except the raw evidence. The page shows roughly how big each will be.
+- **Authentication values are left out** unless you tick the box. Session cookies, tokens and API keys are blanked in the backup's copy of the database, and those profiles come back as *Cleared* after a restore, so you enter them again. Tick it only if you want the zip to hold live client credentials.
+- **While a job runs.** You can back up at any time. The database is copied with SQLite's backup API, so it's always consistent, but a running job's evidence folder may be incomplete. The page warns you, and the manifest records which jobs were queued or running.
+- **What's in the zip:** `runbook.db`, `evidence/<job id>/...`, `manifest.json` (when, what kind, counts, each job's original evidence folder, and the SHA-256 of every file) and `SHA256SUMS` (check it with `sha256sum -c SHA256SUMS` after unzipping). Links in evidence folders are never followed.
+- **Checking.** Every backup is checked as soon as it's made, and **Verify** checks it again: every file against its SHA-256, and the database with SQLite's integrity check.
+- **Where they're kept.** In `backups/` next to RunBook, or the folder set by `backup_dir` in `config.toml`. The folder is readable only by you and excluded from Git. The newest 10 backups are kept (`backup_keep`), plus 3 *Before restore* backups; older ones are deleted when a new one is made. There are no automatic backups.
+- **Keep a copy off the box.** A backup on the Kali box is lost with the box. **Download** copies one to your laptop through the SSH tunnel, or point `backup_dir` at an external or encrypted drive.
+- Creating, restoring and deleting backups is recorded on the App activity page.
+
+### Restoring
+
+**Restore…** first shows what was checked, how many engagements, jobs and findings there are now and in the backup, and where each engagement's evidence will go. Type `restore` to confirm.
+
+- **Checked first.** If any file doesn't match its SHA-256, or the database fails its integrity check, nothing changes.
+- **Not while jobs run.** A restore is refused while a job is queued or running. Stop it, or use Stop everything. The queue is paused during the restore, and new jobs are refused until it ends.
+- **Undo.** Before anything changes, the current database is saved as a *Before restore* backup (database only, without authentication values). Restoring that undoes the restore.
+- **The database is replaced** with the backup's. Jobs that were queued or running when the backup was made are marked stopped or failed, because they can't carry on.
+- **Evidence goes back where it was.** Each job's evidence goes back to its original folder if that folder is in RunBook's results folder, or still exists and is writable. Otherwise, for example a USB drive that isn't mounted or a different machine, it goes under `results/restored-<time>/` and the engagement and its jobs are pointed at the new folder. The dialog shows which. A folder outside the results folder is never created, so nothing is written onto an empty mount point.
+- **Evidence is never overwritten.** Files already there and identical are skipped, and missing ones are added. If a file exists with different content, the restore stops before changing anything and lists it.
+- A backup from an older RunBook is updated to the current database format after it's restored, as on startup.
+
 ## UDP and SYN scans
 
 UDP (`-sU`) and SYN (`-sS`) scans need raw sockets, which normally means root. RunBook doesn't run scans with sudo. Instead, the nmap program itself is given just the network capabilities it needs, once:
@@ -396,7 +422,7 @@ git pull
 bash setup.sh
 ```
 
-Then restart RunBook. Your engagements, findings and evidence are kept. When a new version adds fields to the database, RunBook adds them to your existing database automatically when it starts. Bigger changes ship as numbered migrations, which run once, after RunBook saves a copy of your database as `runbook.db.bak-<time>`. Developer notes are at the top of the migrations section in `app/db.py`.
+Then restart RunBook. Make a backup first if you like (see [Backups](#backups)). Your engagements, findings and evidence are kept. When a new version adds fields to the database, RunBook adds them to your existing database automatically when it starts. Bigger changes ship as numbered migrations, which run once, after RunBook saves a copy of your database as `runbook.db.bak-<time>`. Developer notes are at the top of the migrations section in `app/db.py`.
 
 ## Adding a tool
 
@@ -428,6 +454,8 @@ bin/            launchers for RunBook's own tools (runbook-webcheck), added to R
 tests/          pytest suite, sample tool output, stand-in tools, local test sites
 config.example.toml, setup.sh, run.sh
 ```
+
+`backups/` (backup zips), `results/`, `logs/`, the database and `config.toml` are created when RunBook runs and are excluded from Git.
 
 Stack: Python 3.11+, FastAPI, Uvicorn, SQLite (SQLModel), Jinja2 templates, plain JavaScript. No external web assets are loaded, so it works offline.
 
