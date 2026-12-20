@@ -366,3 +366,6 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .checks li { padding: 2px 0; }
 .check-ok { color: var(--success); font-weight: 700; margin-right: 4px; }
 .restore-confirm { display: flex; flex-direction: column; gap: 4px; margin: 12px 0 10px; font-size: 13px; }
+.backup-upload-help { margin: 0 0 10px; }
+.backup-progress { width: 100%; margin-top: 10px; }
+#upload-error { white-space: normal; margin-top: 10px; }

@@ -392,3 +392,113 @@ def test_runs_are_refused_while_the_queue_is_paused(client):
         assert res.status_code == 409 and "being restored" in res.json()["error"]
     finally:
         runner.resume()
+
+
+# --- uploading ---------------------------------------------------------------------------------
+
+def upload(client, data: bytes, filename="backup.zip", headers=None):
+    return client.post(f"/backups/upload?filename={filename}", content=data,
+                       headers={"Content-Type": "application/zip", **(headers or {})})
+
+
+def test_upload_keeps_a_checked_backup_without_restoring_it(client):
+    name = make(client, "database")
+    data = (settings.backup_dir / name).read_bytes()
+    (settings.backup_dir / name).unlink()
+    later = add_engagement("Not touched by an upload")
+    res = upload(client, data, filename="from-laptop.zip")
+    assert res.status_code == 200, res.text
+    kept = res.json()["name"]
+    assert kept.startswith("runbook-uploaded_")
+    assert (settings.backup_dir / kept).read_bytes() == data
+    assert stat.S_IMODE((settings.backup_dir / kept).stat().st_mode) == 0o600
+    assert engagement_exists(later)   # uploading never restores
+    page = client.get(res.json()["redirect"]).text
+    assert "Uploaded and checked" in page and "from from-laptop.zip" in page and "✓ Verified" in page
+    assert "No backup yet." in client.get("/").text   # an upload isn't a backup made here
+    with session_scope() as session:
+        assert session.exec(select(Activity).where(Activity.action == "backup uploaded")).first()
+    assert "restored=" in restore(client, kept).headers["location"]
+    assert not engagement_exists(later)
+
+
+def test_upload_that_isnt_a_backup_is_not_kept(client):
+    res = upload(client, b"PK not really a zip")
+    assert res.status_code == 400 and "Not kept" in res.json()["error"]
+    assert not list(settings.backup_dir.glob("*.zip"))
+    assert not list(settings.backup_dir.glob(".upload-*"))
+
+
+def test_tampered_upload_is_not_kept(client):
+    eid = add_engagement("Tampered upload")
+    job_id, _ = add_job(eid, settings.results_dir / f"tampered-upload-{eid}", {"nmap.xml": "original"})
+    name = make(client)
+    _rewrite(name, lambda n, d: b"changed" if n == f"evidence/{job_id}/nmap.xml" else d)
+    data = (settings.backup_dir / name).read_bytes()
+    (settings.backup_dir / name).unlink()
+    res = upload(client, data)
+    assert res.status_code == 400 and "SHA-256" in res.json()["error"]
+    assert not list(settings.backup_dir.glob("*.zip"))
+
+
+def test_upload_refused_without_room(client, monkeypatch):
+    monkeypatch.setattr(backup, "free_space", lambda path=None: 10 * 1024 * 1024)
+    res = upload(client, b"x" * 100)
+    assert res.status_code == 413 and "Not enough free space" in res.json()["error"]
+
+
+def test_duplicate_names_in_the_zip_are_refused(client):
+    name = make(client, "database")
+    with zipfile.ZipFile(settings.backup_dir / name, "a") as zf:
+        with pytest.warns(UserWarning):
+            zf.writestr("runbook.db", b"another database")
+    with pytest.raises(backup.BackupError, match="same name"):
+        backup.verify(settings.backup_dir / name)
+
+
+@pytest.mark.parametrize("headers", [{"Origin": "https://evil.example"}, {"Origin": "null"},
+                                     {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}])
+def test_backup_actions_refuse_other_sites(client, headers):
+    name = make(client, "database")
+    later = add_engagement("Cross-site check")
+    assert upload(client, (settings.backup_dir / name).read_bytes(), headers=headers).status_code == 403
+    assert client.post("/backups", data={"contents": "database"}, headers=headers).status_code == 403
+    assert client.post(f"/backups/{name}/restore", data={"confirm": "restore"}, headers=headers).status_code == 403
+    assert client.post(f"/backups/{name}/delete", headers=headers).status_code == 403
+    assert engagement_exists(later)
+    assert (settings.backup_dir / name).exists()
+
+
+def test_backup_actions_accept_runbooks_own_pages(client):
+    headers = {"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"}
+    res = client.post("/backups", data={"contents": "database"}, headers=headers, follow_redirects=False)
+    assert res.status_code == 303 and "created=" in res.headers["location"]
+
+
+def test_restore_clears_job_folders_that_arent_runbook_job_folders(client):
+    eid = add_engagement("Crafted folder")
+    with session_scope() as session:
+        job = Job(engagement_id=eid, module="nmap", target="203.0.113.10", status="finished", folder=str(TMP))
+        session.add(job)
+        session.commit()
+        job_id = job.id
+    (TMP / "secret.txt").write_text("not evidence")
+    name = make(client, "database")
+    assert client.get(f"/jobs/{job_id}/files/secret.txt").status_code == 200   # before: served from any folder
+    assert "restored=" in restore(client, name).headers["location"]
+    assert job_folder(job_id) == Path("")
+    assert client.get(f"/jobs/{job_id}/files/secret.txt").status_code == 404
+
+
+def test_restore_refused_without_room_for_the_evidence(client, monkeypatch):
+    eid = add_engagement("No room")
+    _, folder = add_job(eid, settings.results_dir / f"no-room-{eid}", {"nmap.xml": "x" * 1000})
+    name = make(client)
+    later = add_engagement("Kept: no room")
+    (folder / "nmap.xml").unlink()
+    real = shutil.disk_usage
+    monkeypatch.setattr(backup.shutil, "disk_usage",
+                        lambda p: real(p)._replace(free=backup.UPLOAD_RESERVE + 10))
+    assert "Not enough free space for the evidence" in client.get(f"/backups/{name}/restore").text
+    assert "error=" in restore(client, name).headers["location"]
+    assert engagement_exists(later)

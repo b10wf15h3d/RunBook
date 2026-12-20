@@ -280,7 +280,9 @@ Everything RunBook knows is in two places: its database (`runbook.db`) and the e
 - **Checking.** Every backup is checked as soon as it's made, and **Verify** checks it again: every file against its SHA-256, and the database with SQLite's integrity check.
 - **Where they're kept.** In `backups/` next to RunBook, or the folder set by `backup_dir` in `config.toml`. The folder is readable only by you and excluded from Git. The newest 10 backups are kept (`backup_keep`), plus 3 *Before restore* backups; older ones are deleted when a new one is made. There are no automatic backups.
 - **Keep a copy off the box.** A backup on the Kali box is lost with the box. **Download** copies one to your laptop through the SSH tunnel, or point `backup_dir` at an external or encrypted drive.
-- Creating, restoring and deleting backups is recorded on the App activity page.
+- **Uploading.** *Upload a backup* brings back one you downloaded, for example to restore it on a new Kali box. The file streams to disk with a progress bar and is checked completely before it's kept. If any check fails, it's deleted. It's refused if it would leave less than 512 MB free. Uploading never restores: use **Restore…** afterwards. Uploaded backups are marked *Uploaded* and kept until you delete them, and they don't count as your last backup on the engagements list. For very large backups, `scp` into the backups folder is faster; they're listed as soon as they're there.
+- **Only from RunBook's own pages.** RunBook has no login, so creating, uploading, verifying, restoring and deleting backups are refused (403) when the browser says the request came from another site. This stops a web page open in the same browser from using the tunnel to upload and restore a backup. Requests from `curl` or scripts on the box, which send no `Origin` or `Sec-Fetch-Site` header, are allowed.
+- Creating, uploading, restoring and deleting backups is recorded on the App activity page.
 
 ### Restoring
 
@@ -291,7 +293,8 @@ Everything RunBook knows is in two places: its database (`runbook.db`) and the e
 - **Undo.** Before anything changes, the current database is saved as a *Before restore* backup (database only, without authentication values). Restoring that undoes the restore.
 - **The database is replaced** with the backup's. Jobs that were queued or running when the backup was made are marked stopped or failed, because they can't carry on.
 - **Evidence goes back where it was.** Each job's evidence goes back to its original folder if that folder is in RunBook's results folder, or still exists and is writable. Otherwise, for example a USB drive that isn't mounted or a different machine, it goes under `results/restored-<time>/` and the engagement and its jobs are pointed at the new folder. The dialog shows which. A folder outside the results folder is never created, so nothing is written onto an empty mount point.
-- **Evidence is never overwritten.** Files already there and identical are skipped, and missing ones are added. If a file exists with different content, the restore stops before changing anything and lists it.
+- **Evidence is never overwritten.** Files already there and identical are skipped, and missing ones are added. If a file exists with different content, the restore stops before changing anything and lists it. It also stops if a disk doesn't have room for the evidence.
+- **Job folders are checked.** RunBook serves evidence from each job's folder, so after a restore any job whose folder isn't a RunBook job folder (`<time>_job<id>`, a full path) has it cleared. An edited backup can't point RunBook at other files on the box.
 - A backup from an older RunBook is updated to the current database format after it's restored, as on startup.
 
 ## UDP and SYN scans

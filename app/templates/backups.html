@@ -3,6 +3,7 @@
 {% block content %}
 {% if created %}<div class="alert alert-success">Backup saved: <span class="mono">{{ created }}</span>. Download a copy to keep it off this box.</div>{% endif %}
 {% if restored %}<div class="alert alert-success">Restored <span class="mono">{{ restored }}</span>. The state before it was saved as a <em>Before restore</em> backup. Details are on the <a href="/activity">App activity</a> page.</div>{% endif %}
+{% if uploaded %}<div class="alert alert-success">Uploaded and checked: <span class="mono">{{ uploaded }}</span>. Nothing has been restored. Use <strong>Restore…</strong> to see what it would change.</div>{% endif %}
 {% if deleted %}<div class="alert alert-success">Deleted <span class="mono">{{ deleted }}</span>.</div>{% endif %}
 {% if verified %}<div class="alert alert-success"><span class="mono">{{ verified }}</span> checked: every file matches its SHA-256 and the database passed SQLite's integrity check.</div>{% endif %}
 {% if check_error %}<div class="alert alert-danger">Check failed: {{ check_error }}</div>{% endif %}
@@ -32,6 +33,18 @@
   </form>
 </section>
 
+<section class="card">
+  <h2 class="backup-heading">Upload a backup</h2>
+  <p class="small muted backup-upload-help">Bring back a backup you downloaded, for example to restore it on a new Kali box. It's checked completely before it's kept: every file against its SHA-256, and the database with SQLite's integrity check. Uploading doesn't restore anything. For very large backups, copying the zip into <span class="mono">{{ folder }}/</span> with <span class="mono">scp</span> is faster.</p>
+  <form id="upload-form" class="row" data-free="{{ free or 0 }}" data-reserve="{{ upload_reserve }}">
+    <input type="file" name="file" accept=".zip,application/zip" id="upload-file" aria-label="Backup zip to upload">
+    <button class="button" type="submit" id="upload-button" disabled>Upload and check</button>
+    <span class="small muted" id="upload-status" role="status"></span>
+  </form>
+  <progress id="upload-progress" class="backup-progress" max="100" value="0" hidden></progress>
+  <div class="note note-danger" id="upload-error" hidden></div>
+</section>
+
 <section class="card table-card">
   <div class="card-head row"><strong>Saved backups</strong><span class="spacer"></span>
     <span class="small muted">{{ rows|length }} backup{{ '' if rows|length == 1 else 's' }} · {{ total|filesize }}{% if free is not none %} · free space on this disk {{ free|filesize }}{% endif %}</span></div>
@@ -43,9 +56,9 @@
     {% set m = r.manifest %}
     <tr>
       <td class="nowrap">{{ r.created.strftime('%d %b %Y %H:%M') }}</td>
-      <td>{% if not m %}<span class="pill pill-neutral">—</span>{% elif m.kind == 'pre_restore' %}<span class="pill pill-pending">Before restore</span>{% else %}<span class="pill pill-accent">Manual</span>{% endif %}</td>
+      <td>{% if not m %}<span class="pill pill-neutral">—</span>{% elif r.uploaded %}<span class="pill pill-neutral" title="Uploaded {{ r.uploaded.replace('T', ' ') }}">Uploaded</span>{% elif m.kind == 'pre_restore' %}<span class="pill pill-pending">Before restore</span>{% else %}<span class="pill pill-accent">Manual</span>{% endif %}</td>
       <td>{% if m %}{{ m.counts.engagements }} engagement{{ '' if m.counts.engagements == 1 else 's' }} · {{ m.counts.jobs }} job{{ '' if m.counts.jobs == 1 else 's' }} · {{ m.counts.findings }} finding{{ '' if m.counts.findings == 1 else 's' }}
-        <br><span class="small muted">{{ 'Database and evidence' if m.contents == 'full' else 'Database only' }} · auth values {{ 'included' if m.auth_values else 'left out' }}{% if m.kind == 'pre_restore' %} · made automatically before a restore{% endif %}{% if m.active_jobs %} · made while {{ m.active_jobs|length }} job{{ '' if m.active_jobs|length == 1 else 's' }} {{ 'was' if m.active_jobs|length == 1 else 'were' }} queued or running{% endif %}</span>
+        <br><span class="small muted">{{ 'Database and evidence' if m.contents == 'full' else 'Database only' }} · auth values {{ 'included' if m.auth_values else 'left out' }}{% if m.kind == 'pre_restore' %} · made automatically before a restore{% endif %}{% if r.uploaded %} · uploaded{% if r.uploaded_at %} {{ r.uploaded_at.strftime('%d %b %Y %H:%M') }}{% endif %}{% if r.original_name %} from {{ r.original_name }}{% endif %}{% endif %}{% if m.active_jobs %} · made while {{ m.active_jobs|length }} job{{ '' if m.active_jobs|length == 1 else 's' }} {{ 'was' if m.active_jobs|length == 1 else 'were' }} queued or running{% endif %}</span>
         <br><span class="small muted mono">{{ r.name }}</span>
         {% else %}<span class="muted">{{ r.name }}: {{ r.error }}</span>{% endif %}</td>
       <td class="nowrap">{{ r.size|filesize }}</td>
@@ -73,7 +86,7 @@
 <section class="card">
   <ul class="small muted backup-notes">
     <li><strong>Keep a copy off this box.</strong> Backups here don't survive losing the Kali box. <em>Download</em> copies one to your laptop through the SSH tunnel, or set <span class="mono">backup_dir</span> in <span class="mono">config.toml</span> to an external or encrypted drive.</li>
-    <li><strong>Kept:</strong> the newest {{ keep }} backups (<span class="mono">backup_keep</span>) and {{ pre_restore_keep }} before-restore backups. Older ones are deleted when a new one is made.</li>
+    <li><strong>Kept:</strong> the newest {{ keep }} backups (<span class="mono">backup_keep</span>) and {{ pre_restore_keep }} before-restore backups. Older ones are deleted when a new one is made. Uploaded backups are kept until you delete them.</li>
     <li><strong>Restoring</strong> puts each job's evidence back where it was. If that folder isn't available (an unmounted drive, or another machine), it goes under <span class="mono">results/restored-&lt;time&gt;/</span> instead and the engagement is pointed at it. Existing evidence files are never overwritten.</li>
     <li>Backups, restores and deletions are recorded on the App activity page. The backups folder is excluded from Git, and its files are readable only by you.</li>
   </ul>
@@ -119,6 +132,10 @@
   <div class="note note-danger">These files already exist with different content. Evidence is never overwritten, so this backup can't be restored until they're moved:
 {% for c in plan.conflicts[:10] %}{{ c }}
 {% endfor %}{% if plan.conflicts|length > 10 %}and {{ plan.conflicts|length - 10 }} more{% endif %}</div>
+  <div class="row"><a class="button" href="/backups">Close</a></div>
+  {% elif plan.space %}
+  <div class="note note-danger">{% for p in plan.space %}{{ p }}
+{% endfor %}Free some space, then try again.</div>
   <div class="row"><a class="button" href="/backups">Close</a></div>
   {% else %}
   <div class="note">RunBook's database is replaced with the backup's.{% if m.contents != 'full' and plan.backup.get('jobs', 0) < plan.now.jobs %} Newer jobs' evidence folders stay on disk but won't be listed.{% endif %} Evidence files are only ever added: an existing file is never overwritten. Before anything changes, the current database is backed up as <strong>Before restore</strong>, so you can undo this{% if not m.auth_values %}; authentication values are left out of both{% endif %}.</div>
