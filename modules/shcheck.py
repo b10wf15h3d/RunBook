@@ -31,7 +31,8 @@ class ShcheckModule(Module):
     stdout_file = "shcheck.out"
     order = 22
     web_family = "headers"
-    expected_flags = ("-j", "-m", "-i", "-x", "-k", "-d", "--proxy", "--colours", "--no-follow")
+    expected_flags = ("-j", "-m", "-i", "-x", "-k", "-d", "--proxy", "--colours", "--no-follow", "-a")
+    auth_header_flag = "-a"
 
     def options(self) -> list[Option]:
         return [

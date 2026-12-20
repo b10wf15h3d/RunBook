@@ -312,3 +312,35 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .panel-title .svc-icon { margin-right: 4px; }
 
 .group-also { margin: 12px 0 8px; }
+
+/* Authentication profiles (Run tab card, profile form, panel badge) */
+.auth-card { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 70px; }
+.auth-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.lock { display: inline-flex; align-items: center; gap: 4px; }
+.auth-state-ok { color: var(--success); }
+.auth-state-expired { color: var(--danger); }
+.auth-state-error { color: var(--warning); }
+.auth-state-unchecked, .auth-state-cleared { color: var(--text-2); }
+.auth-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); }
+.auth-row { display: grid; grid-template-columns: 22px 250px 290px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+            padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.auth-row:last-child { border-bottom: none; }
+.auth-row .name { font-weight: 600; }
+.auth-row .sub { font-size: 12px; color: var(--text-2); }
+.auth-row .actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.auth-check-result { color: var(--text-2); }
+.masked { font-family: var(--mono); font-size: 12px; color: var(--text-2); word-break: break-all; }
+.note-ok { color: var(--success); background: var(--success-bg); }
+.note-info { color: var(--accent); background: var(--accent-bg); }
+.auth-form { border: 1px solid var(--accent); border-radius: var(--radius); padding: 14px 16px; display: flex;
+             flex-direction: column; gap: 12px; }
+.auth-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-2); }
+.auth-form small { font-size: 12px; color: var(--text-2); }
+.auth-form input:not([type=checkbox]):not([type=radio]), .auth-form select { width: 100%; }
+.auth-form label.type-option { flex-direction: row; align-items: flex-start; gap: 8px; color: var(--text); }
+.auth-form label.toggle { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
+.inline-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.inline-row > * { flex: 1; }
+.inline-row > .fixed { flex: 0 0 auto; width: auto; }
+.auth-badge { font-weight: 400; }
+@media (max-width: 1000px) { .auth-row { grid-template-columns: 22px 1fr; } .auth-row > :nth-child(n+3) { grid-column: 2; } }

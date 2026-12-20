@@ -73,6 +73,38 @@ class Job(SQLModel, table=True):
     parse_status: str = ""   # ok, empty, failed
     summary: str = ""
     error: str = ""
+    # Authentication: the profile the job ran with (None = unauthenticated), as it was when queued.
+    auth_profile_id: int | None = None
+    auth_name: str = ""
+    auth_mode: str = ""      # headers or burp
+    # Session checks while the job ran: the last check that found the session logged in, and the first
+    # that found it expired. A job whose session expired has both.
+    session_ok_at: NaiveDatetime | None = None
+    session_failed_at: NaiveDatetime | None = None
+
+
+class AuthProfile(SQLModel, table=True):
+    """How web tools authenticate to one in-scope URL: headers RunBook sends, or a session Burp keeps.
+    Header values are never shown again after saving, and are replaced by «Name: Header» placeholders
+    in commands, command.txt, live output, stdout.log and exports."""
+    id: int | None = Field(default=None, primary_key=True)
+    engagement_id: int = Field(foreign_key="engagement.id", index=True)
+    name: str
+    applies_to: str               # an in-scope URL: offered to web targets on it and beneath it
+    mode: str = "headers"         # "headers" (RunBook sends them) or "burp" (Burp's session rules add them)
+    headers: str = ""             # "Name: value" lines; secret
+    check_url: str = ""           # logged-in check: GET this, beneath applies_to ("" = no check)
+    check_kind: str = "contains"  # contains (200 and text), status (200), not_redirect (no redirect to text)
+    check_text: str = ""
+    interval: int = 5             # minutes between checks while a job runs; 0 = only before and after
+    on_expiry: str = "mark"       # mark (keep running, mark the job) or stop (stop the job)
+    exclude_paths: str = ""       # paths never requested, one per line
+    clear_on_end: bool = True     # clear the header values when the engagement ends
+    cleared: bool = False
+    status: str = "unchecked"     # unchecked, ok, expired, error, cleared
+    status_detail: str = ""
+    checked_at: NaiveDatetime | None = None
+    created_at: NaiveDatetime = Field(default_factory=datetime.now)
 
 
 class Finding(SQLModel, table=True):
@@ -88,6 +120,8 @@ class Finding(SQLModel, table=True):
     triage: str = "new"      # new, confirmed, false_positive, needs_manual
     notes: str = ""
     created_at: NaiveDatetime = Field(default_factory=datetime.now)
+    found_at: NaiveDatetime | None = None   # when the tool reported it, for tools that say
+    after_session_expired: bool = False     # reported after the job's session was found expired
 
 
 class Activity(SQLModel, table=True):

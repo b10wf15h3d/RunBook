@@ -19,7 +19,9 @@ class NiktoModule(Module):
     order = 30
     web_family = "vuln"
     apt_package = "nikto"
-    expected_flags = ("-h", "-Tuning", "-Pause", "-maxtime", "-Format", "-output", "-ask", "-nointeractive", "-useproxy")
+    expected_flags = ("-h", "-Tuning", "-Pause", "-maxtime", "-Format", "-output", "-ask", "-nointeractive", "-useproxy",
+                      "-Add-header")
+    auth_header_flag = "-Add-header"
 
     def help_command(self) -> list[str]:
         return ["nikto", "-Help"]

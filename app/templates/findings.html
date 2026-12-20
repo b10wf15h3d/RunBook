@@ -65,6 +65,7 @@
         {% else %}<pre class="detail">{{ f.detail }}</pre>{% endif %}
         <button class="button small-button copy-md" type="button" data-ids="{{ ids }}" title="Copy this issue as Markdown for your report">Copy as Markdown</button>
         </details>
+        {% if i.findings|selectattr('after_session_expired')|list %}<span class="pill pill-pending" title="Reported after the job's session expired: may be an unauthenticated result">after session expired</span>{% endif %}
         <span class="muted small">{% if i.merged %}<span class="pill pill-accent" title="The same issue from {{ i.findings|length }} findings">{{ i.findings|length }} sources</span> {% for mid in i.modules %}{{ modules[mid].name if mid in modules else mid }}{{ ', ' if not loop.last }}{% endfor %}{% else %}{{ modules[f.module].name if f.module in modules else f.module }} · <a href="/jobs/{{ f.job_id }}">job #{{ f.job_id }}</a>{% endif %}</span>
       </td>
       <td class="mono">{% for t in i.targets[:3] %}{{ t }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% if i.targets|length > 3 %}<br><span class="muted small">+{{ i.targets|length - 3 }} more</span>{% endif %}</td>

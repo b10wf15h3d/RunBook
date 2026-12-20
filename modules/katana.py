@@ -33,7 +33,10 @@ class KatanaModule(Module):
     order = 15
     web_family = "crawl"
     apt_package = "katana"
-    expected_flags = ("-u", "-d", "-fs", "-cs", "-jc", "-kf", "-hl", "-rl", "-ct", "-proxy", "-duc", "-j", "-o")
+    expected_flags = ("-u", "-d", "-fs", "-cs", "-jc", "-kf", "-hl", "-rl", "-ct", "-proxy", "-duc", "-j", "-o", "-H",
+                      "-cos")
+    auth_header_flag = "-H"
+    excludes_paths = True
 
     def help_command(self) -> list[str]:
         return ["katana", "-h"]
@@ -165,6 +168,10 @@ class KatanaModule(Module):
         if bad_lines:
             summary += f" ({bad_lines} unreadable line(s): check raw output)"
         return ParseResult("ok", summary, findings)
+
+    def exclude_args(self, target: str, paths: list[str]) -> list[str]:
+        """-cos: don't crawl URLs matching this regex (the profile's never-request paths on this site)."""
+        return ["-cos", self.site_paths_regex(target, paths)] if paths else []
 
 
 module = KatanaModule()

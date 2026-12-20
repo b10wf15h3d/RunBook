@@ -18,6 +18,7 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
 - **Evidence for every job**, kept unmodified in its own folder (see below).
 - **Findings and triage.** Every finding links to the raw file it came from. You can mark findings as new, confirmed, false positive or needs manual check, and add notes. If a parser can't read the output, the job shows **"Parse failed: check raw output"**. RunBook never shows a clean result it couldn't confirm.
 - **Burp support.** Set an upstream proxy on the engagement and httpx, Katana, wafw00f, WhatWeb, shcheck, Web checks, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf, WPScan, droopescan and JoomScan send their traffic through it. Nmap can't use a proxy, and its panel says so.
+- **Authenticated testing.** Add authentication profiles (session cookies, tokens or API keys, or a session Burp keeps) and pick one in a web tool's panel. RunBook checks the session before, during and after each job, and records when it expired (see [Authentication profiles](#authentication-profiles)).
 - **Duplicates merged.** The same issue reported by several tools on one host and port, such as a missing HSTS header from shcheck, Nuclei, Nikto and testssl.sh, or TRACE enabled from Web checks and Nikto, is shown as one issue that lists each source with its own evidence link (see [Merged findings](#merged-findings)).
 - **Browser notifications** when a job ends, when a job finds critical or high findings, and when the queue is empty (see [Notifications](#notifications)).
 - **Export** the engagement as a zip with a SHA-256 manifest, the findings as CSV, JSON or Markdown, or one issue as Markdown for your report (see [Exporting](#exporting)).
@@ -117,7 +118,8 @@ sudo rm /etc/sudoers.d/runbook-installs
 4. Run **wafw00f** against a web target before the heavier tools. If it finds a WAF, the other web modules show a warning for that target.
 5. Run **Katana**, **WhatWeb**, **shcheck**, **Web checks**, **testssl.sh**, **Nikto**, **Nuclei**, **Feroxbuster** and **ffuf** against the web targets. Check each command preview first. Run Web checks after Katana, so it checks the endpoints Katana found as well as the target page.
 6. If WhatWeb or httpx detected WordPress, Drupal, SilverStripe, Moodle or Joomla on a target, run **WPScan**, **droopescan** or **JoomScan** on it. Their dropdowns list only the targets where the CMS was detected, and say which tool detected it.
-7. Triage the findings on the **Findings** tab, and use the evidence links to check them against the raw output. Export them for your report from the top of that tab.
+7. To test as a logged-in user, add an authentication profile in the **Authentication** card under the scope bar, then pick it in the panels you want to run authenticated (see [Authentication profiles](#authentication-profiles)).
+8. Triage the findings on the **Findings** tab, and use the evidence links to check them against the raw output. Export them for your report from the top of that tab.
 
 On an **External infrastructure** engagement, run Nmap with service detection on (and *All ports* if services may be on unusual ports). The Infrastructure tools are then offered the services Nmap identified, and the Web tools the web services it found, plus any URLs in scope. Use **Run on all** to cover every discovered service of a kind.
 
@@ -185,6 +187,30 @@ Job targets can also be a single service, `host:port` (for example `mail.example
 
 No DNS lookups are made, so a hostname never matches an IP entry. If port scanning is allowed, add the hostname as well as the URL.
 
+## Authentication profiles
+
+Web tools run unauthenticated unless you choose otherwise. To test as a logged-in user, add a profile in the **Authentication** card on the Run tab, then pick it in a tool's **Authentication** dropdown.
+
+- **Always off by default.** Every panel's Authentication dropdown starts at *None (unauthenticated)*, including after a reload or a change of target. Your choice isn't remembered between runs, *Run on all* is always unauthenticated, and there's no setting for a default profile.
+- **Applies to one in-scope URL.** A profile is offered to web tools on that URL and the paths beneath it, never to other hosts.
+- **How the session is kept:**
+  - *RunBook sends these headers.* For sessions that last the whole scan: a session cookie, an API key or a long-lived bearer token. Paste the headers, one per line, or use *Paste a Burp request…* to copy the `Cookie`, `Authorization` and token headers out of a raw request.
+  - *Burp keeps the session.* For tokens that refresh or rotate. RunBook adds no headers; a session handling rule in Burp (Settings → Sessions) logs back in and adds the session to traffic going through the engagement's proxy. This needs the engagement's proxy, and the rule's scope must cover the tools' traffic.
+- **Logged-in check.** A page beneath the profile's URL and how to tell it's logged in: status 200 and containing some text (such as *Sign out*), status 200, or not redirecting to a login page. *Check session* (in the form, or on a saved profile) requests it with the headers and without, to show the headers are what logs it in. Saving a profile checks it straight away.
+- **Checks during jobs.** RunBook checks the session before the job starts, every 2, 5 or 10 minutes while it runs (or only before and after), and after it ends. The checks also keep idle-timeout sessions alive. Each check is shown in the live output and saved as `session-checks.jsonl`, and the job page lists them.
+  - If the session isn't logged in when the job is due to start, the job is refused and the tool never runs.
+  - If it expires during the job, the job says when (*Admin user's session expired between 18:13 and 18:18*), and either keeps running or is stopped, as the profile says. Findings that a tool reported after the last good check are marked *after session expired* (only for tools whose output gives a time for each result: Nuclei). The profile is marked *Session expired*, and jobs using it are refused until you update its values or check it again.
+- **Never request these paths.** Paths such as `/logout` that would end the session or change data. Katana (`-cos`), Feroxbuster (`--dont-scan`) and Web checks honour them. ffuf, Nikto, Nuclei, WhatWeb, shcheck and WPScan can't skip paths, so their panels warn you when a profile lists some.
+- **Which tools take a profile:** Katana, Feroxbuster, ffuf, Nuclei, Nikto (`-Add-header`), WhatWeb (`--header`), shcheck (`-a`), WPScan (`--headers`) and Web checks. httpx, wafw00f, testssl.sh, droopescan, JoomScan and the infrastructure tools don't.
+- **Values are secret:**
+  - They're never shown again after saving; the profile list shows only cookie names and the last 4 characters of other values. Leave the box blank when editing to keep them.
+  - Commands, the command preview, `command.txt`, the activity log and exports show placeholders such as `«Admin user: Cookie»`. RunBook only puts the real values in the command when it starts the tool.
+  - The live output, `stdout.log`, `findings.json` and findings have the values replaced, including URL-encoded values and each cookie value or bearer token on its own.
+  - Tools' own output files are evidence and are kept as the tools wrote them, so they can contain session values. The export's `README.txt` lists the authenticated jobs and says so, and `jobs.csv` has an *authentication* column.
+  - Values are stored in RunBook's database on the Kali box, and while a job runs they're in the tool's command line, which other users of the machine could see with `ps`.
+  - *Clear the header values when the engagement ends* (on by default) empties them the first time RunBook looks at the engagement after its end date. Deleting a profile or the engagement deletes the values too.
+- **Recorded:** each job's profile is shown on the job page, in the jobs list and in `versions.txt`. Adding, editing, checking and deleting profiles are recorded in the activity log, without values.
+
 ## Merged findings
 
 Several tools often report the same issue. With **Merge duplicates** on (the default), the Findings tab shows them as one issue. A merged issue shows how many sources it has and which tools they came from. Open it to see each source's tool, job, severity, triage state and output. The Evidence column links to each raw file.
@@ -233,7 +259,8 @@ The buttons at the top of the **Findings** tab export the whole engagement, what
 ```
 results/<engagement>-<id>/<module>/<YYYY-MM-DD_HHMMSS>_job<id>/
   command.txt     the exact command that ran
-  versions.txt    tool version, and SHA-256 of any wordlist used
+  versions.txt    tool version, SHA-256 of any wordlist used, and the authentication profile, if any
+  session-checks.jsonl  the logged-in checks, for jobs run with an authentication profile
   stdout.log      full terminal output, timestamped, colour codes removed
   nmap.xml ...    the tool's own output files, unmodified
   findings.json   RunBook's parsed findings, kept separate from the raw output
@@ -406,4 +433,4 @@ Stack: Python 3.11+, FastAPI, Uvicorn, SQLite (SQLModel), Jinja2 templates, plai
 
 ## Not built yet
 
-tools for UDP services (such as SNMP and IKE), more infrastructure modules (such as FTP and RDP), per-target authentication (session cookies or headers), evidence deletion, a Docker image, reporting, retest comparison, notifications by webhook or email, and a "run baseline" sequence.
+tools for UDP services (such as SNMP and IKE), more infrastructure modules (such as FTP and RDP), evidence deletion, a Docker image, logging in with a username and password (profiles take headers, or rely on Burp), reporting, retest comparison, notifications by webhook or email, and a "run baseline" sequence.

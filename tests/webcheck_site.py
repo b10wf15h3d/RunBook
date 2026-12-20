@@ -174,6 +174,7 @@ class _ProxyHandler(socketserver.StreamRequestHandler):
         conn = http.client.HTTPConnection(parts.hostname, parts.port or 80, timeout=10)
         hdrs = dict(h.split(": ", 1) for h in headers if ": " in h)
         hdrs.pop("Proxy-Connection", None)
+        hdrs.update(self.server.inject)     # like a Burp session handling rule adding the session
         conn.request(method, parts.path or "/", headers=hdrs)
         resp = conn.getresponse()
         body = resp.read()
@@ -191,6 +192,7 @@ class Proxy(socketserver.ThreadingTCPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), _ProxyHandler)
         self.requests: list[tuple[str, str]] = []
+        self.inject: dict[str, str] = {}
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     @property
@@ -200,3 +202,68 @@ class Proxy(socketserver.ThreadingTCPServer):
     def close(self) -> None:
         self.shutdown()
         self.server_close()
+
+
+class SessionHandler(BaseHTTPRequestHandler):
+    """A site with a login session: /account shows "Sign out" for a valid sid cookie (or bearer token),
+    and redirects to /login otherwise. /logout ends the session. Tests revoke tokens to expire it."""
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def logged_in(self) -> bool:
+        cookie = self.headers.get("Cookie", "")
+        bearer = self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        tokens = {part.split("=", 1)[1].strip() for part in cookie.split(";") if part.strip().startswith("sid=")}
+        return bool((tokens | {bearer}) & self.server.valid)
+
+    def do_GET(self):
+        self.server.seen.append((self.path, dict(self.headers)))
+        if self.path == "/logout":
+            self.server.logged_out = True
+            self.server.valid.clear()
+        if self.path.startswith("/account") and not self.logged_in():
+            body, status, extra = b"", 302, [("Location", "/login")]
+        elif self.path.startswith("/account"):
+            body, status, extra = b"<a href='/logout'>Sign out</a>", 200, []
+        else:
+            body, status, extra = b"<h1>Portal</h1>", 200, []
+        self.send_response(status)
+        for k, v in extra:
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class SessionSite:
+    """HTTPS and plain HTTP versions of the same logged-in site, sharing their valid sessions."""
+
+    def __init__(self, cert: tuple[Path, Path], valid: set[str]):
+        self.https = ThreadingHTTPServer(("127.0.0.1", 0), SessionHandler)
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), SessionHandler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(cert[0]), str(cert[1]))
+        self.https.socket = context.wrap_socket(self.https.socket, server_side=True)
+        self.valid = valid
+        for server in (self.https, self.http):
+            server.valid, server.seen, server.logged_out = valid, [], False
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"https://127.0.0.1:{self.https.server_address[1]}"
+
+    @property
+    def http_url(self) -> str:
+        return f"http://127.0.0.1:{self.http.server_address[1]}"
+
+    @property
+    def seen(self) -> list:
+        return self.https.seen + self.http.seen
+
+    def close(self) -> None:
+        for server in (self.https, self.http):
+            server.shutdown()
+            server.server_close()

@@ -19,6 +19,14 @@
           {% endfor %}
         </select>
       </label>
+      {% if m.supports_auth and p.subset != 'services' %}
+      <label class="field auth-field" title="Run this tool with an authentication profile. Always starts at None.">Authentication
+        <select name="auth" class="auth">
+          <option value="" selected>None (unauthenticated)</option>
+          {% for pid, label in p.prepared.auth_choices %}<option value="{{ pid }}">{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      {% endif %}
       {% for opt in p.options %}
       <label class="field" {% if opt.help %}title="{{ opt.help }}"{% endif %}>{{ opt.label }}
         {% if opt.choices %}
@@ -73,6 +81,8 @@
   </form>
   <span id="check-result" class="small"></span>
 </section>
+
+{% include "_auth.html" %}
 
 {% for g in groups %}
 <section class="panel-group" data-group="{{ g.id }}">
@@ -207,8 +217,8 @@
     <tr>
       <td><a href="/jobs/{{ j.id }}">{{ j.id }}</a></td>
       <td>{{ modules[j.module].name if j.module in modules else j.module }}</td>
-      <td class="mono">{{ j.target }}</td>
-      <td><span class="pill status-{{ j.status }}">{{ j.status }}</span></td>
+      <td class="mono">{{ j.target }}{% if j.auth_name %} <span class="pill pill-accent" title="Ran with this authentication profile">🔒 {{ j.auth_name }}</span>{% endif %}</td>
+      <td><span class="pill status-{{ j.status }}">{{ j.status }}</span>{% if j.session_failed_at %} <span class="pill pill-danger" title="The session expired during the job">session expired</span>{% endif %}</td>
       <td class="{{ 'warn' if j.parse_status in ('failed', 'empty') else '' }}">{{ j.summary or j.error }}</td>
       <td class="nowrap">{{ j.started_at.strftime('%d %b %H:%M') if j.started_at else '' }}</td>
     </tr>

@@ -41,6 +41,7 @@ HELP = """stand-in help
 --url --format --output --enumerate --detection-mode --plugins-detection --themes-detection --throttle --disable-tls-checks --proxy
 --number --threads --hide-progressbar --no-report --enumerate-components --random-agent
 -type, -pt
+-H -cos --dont-scan -Add-header --header --headers
 """
 
 
