@@ -44,6 +44,8 @@ class WebcheckModule(Module):
     target_type = "url"
     supports_proxy = True
     wants_crawl = True
+    auth_header_flag = "-H"
+    excludes_paths = True
     order = 21
     web_family = "headers"
     expected_flags = ("--url", "--checks", "--pages-file", "--max-pages", "--http-url", "--cors-origins", "--exclude",
@@ -97,7 +99,8 @@ class WebcheckModule(Module):
         checks = self.checks(opts)
         cmd = ["runbook-webcheck", "--url", target, "--checks", ",".join(checks)]
         if opts["pages"] in MAX_PAGES and ctx.crawl_file:
-            cmd += ["--pages-file", ctx.crawl_file, "--max-pages", MAX_PAGES[opts["pages"]], "--exclude", DEFAULT_EXCLUDE]
+            exclude = list(dict.fromkeys(DEFAULT_EXCLUDE.split(",") + ["/" + p.strip("/") for p in ctx.exclude_paths]))
+            cmd += ["--pages-file", ctx.crawl_file, "--max-pages", MAX_PAGES[opts["pages"]], "--exclude", ",".join(exclude)]
         if "cors" in checks:
             cmd += ["--cors-origins", opts["cors"]]
         http_url = self.redirect_url(target, opts, ctx)

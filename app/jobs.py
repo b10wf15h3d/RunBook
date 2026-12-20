@@ -22,12 +22,14 @@ import threading
 import traceback
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from sqlmodel import select, update
 
+from app import auth
 from app.core import engagement_folder, queued_job_check, scope_entries
 from app.db import log_activity, session_scope
-from app.models import Engagement, Finding, Job, Service
+from app.models import AuthProfile, Engagement, Finding, Job, Service
 from app.registry import get_module
 from app.scope import ScopeError, check_target, in_scope, normalise
 
@@ -35,6 +37,8 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1
 MAX_MEMORY_LINES = 20000
 KEEP_OUTPUT_FOR_JOBS = 30   # finished jobs whose output stays in memory; older ones reload from stdout.log
 ACTIVE = ("queued", "running")
+SECONDS_PER_MINUTE = 60     # for session check intervals; the tests make it shorter
+SESSION_LOG = "session-checks.jsonl"
 
 
 def strip_ansi(text: str) -> str:
@@ -57,6 +61,7 @@ class JobRunner:
         self._proc: subprocess.Popen | None = None
         self._current: int | None = None
         self._stop_requested: set[int] = set()
+        self._expired_stop: set[int] = set()     # jobs stopped because their session expired
         self._thread: threading.Thread | None = None
 
     # --- control --------------------------------------------------------------
@@ -240,6 +245,23 @@ class JobRunner:
                              f"{job.target}: {reason}")
                 return
 
+            profile = None
+            if job.auth_profile_id is not None:
+                auth.clear_ended(session, engagement)
+                profile = session.get(AuthProfile, job.auth_profile_id)
+                reason = auth_start_reason(profile, engagement, job)
+                if reason:
+                    job.status = "failed"
+                    job.finished_at = datetime.now()
+                    job.error = f"Refused when the job was due to start: {reason}"
+                    session.add(job)
+                    session.commit()
+                    log_activity(session, job.engagement_id, "job refused", f"Job #{job.id} {module.name} on "
+                                 f"{job.target}: {reason}")
+                    return
+                session.expunge(profile)
+            proxy = engagement.proxy
+
             folder = engagement_folder(engagement) / module.id / f"{started:%Y-%m-%d_%H%M%S}_job{job.id}"
             folder.mkdir(parents=True, exist_ok=False)
             job.folder = str(folder)
@@ -248,18 +270,42 @@ class JobRunner:
             log_activity(session, job.engagement_id, "job started", f"Job #{job.id} {module.name} on {job.target}")
             target = job.target
 
+        # command.txt holds placeholders such as «Admin user: Cookie»; the real values are only in the
+        # command the tool is started with, and are replaced again in everything RunBook writes.
         (folder / "command.txt").write_text(shlex.join(command) + "\n", encoding="utf-8")
-        self._write_versions(folder, module, options)
-        if job_id in self._stop_requested:
-            exit_code = None   # stopped before the tool started
-            self._emit(job_id, "Stopped before the tool started.")
-            (folder / "stdout.log").write_text(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] Stopped before the tool started.\n")
+        self._write_versions(folder, module, options, profile)
+        pairs = auth.secrets(profile) if profile else []
+        monitor = SessionMonitor(self, job_id, profile, proxy, folder) if profile and profile.check_url else None
+        refused = ""
+        if monitor and job_id not in self._stop_requested:
+            if monitor.check("before") is not True:
+                refused = monitor.last_text
+        if job_id in self._stop_requested or refused:
+            exit_code = None   # stopped (or refused) before the tool started
+            text = (f"Not started: {profile.name}'s session isn't logged in ({refused})" if refused
+                    else "Stopped before the tool started.")
+            self._emit(job_id, text)
+            with (folder / "stdout.log").open("a", encoding="utf-8") as fh:
+                fh.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {text}\n")
         else:
-            exit_code = self._execute(job_id, command, folder, module.stdout_file)
+            real = [fill_placeholders(part, auth.real_values(profile)) for part in command] if profile else command
+            if monitor:
+                monitor.start()
+            try:
+                exit_code = self._execute(job_id, real, folder, module.stdout_file, pairs)
+            finally:
+                if monitor:
+                    monitor.stop()
+            if monitor:
+                monitor.check("after")
 
         stopped = job_id in self._stop_requested
+        expired_stop = job_id in self._expired_stop
         self._stop_requested.discard(job_id)
-        if stopped:
+        self._expired_stop.discard(job_id)
+        if refused:
+            status = "failed"
+        elif stopped:
             status = "stopped"
         elif exit_code in module.ok_exit_codes:
             status = "finished"
@@ -267,7 +313,9 @@ class JobRunner:
             status = "failed"
 
         findings, services, probes, parse_status, summary = [], [], [], "", ""
-        if exit_code is None:
+        if refused:
+            parse_status, summary = "", f"Not started: the session isn't logged in ({refused})"
+        elif exit_code is None:
             parse_status, summary = "", "Stopped before the tool started"
         else:
             try:
@@ -279,6 +327,20 @@ class JobRunner:
                 summary = f"Parse failed: check raw output ({exc})"
         if stopped and parse_status not in ("failed", ""):
             summary = f"Stopped early, results may be partial. {summary}"
+        # Session values a tool printed or echoed into its findings are replaced too.
+        for f in findings:
+            f.title, f.detail = auth.redact(f.title, pairs), auth.redact(f.detail, pairs)
+        ok_at, failed_at = (monitor.ok_at, monitor.failed_at) if monitor else (None, None)
+        if failed_at:
+            window = f"between {ok_at:%H:%M} and {failed_at:%H:%M}" if ok_at else f"by {failed_at:%H:%M}"
+            later = [f for f in findings if f.found_at and ok_at and f.found_at > ok_at]
+            if expired_stop:
+                note = f"Stopped: {profile.name}'s session expired {window}."
+            else:
+                note = f"{profile.name}'s session expired {window}: results after {ok_at:%H:%M} may be unauthenticated" \
+                    if ok_at else f"{profile.name}'s session expired {window}: results may be unauthenticated"
+                note += (f" ({len(later)} finding{'' if len(later) == 1 else 's'} marked)." if later else ".")
+            summary = f"{note} {summary}".strip()
         (folder / "findings.json").write_text(json.dumps({
             "job": job_id, "module": module.id, "target": target, "parse_status": parse_status,
             "summary": summary, "findings": [f.as_dict() for f in findings],
@@ -291,13 +353,18 @@ class JobRunner:
             job.finished_at = datetime.now()
             job.parse_status = parse_status
             job.summary = summary
-            if status == "failed" and not job.error:
+            if refused:
+                job.error = f"Refused: {profile.name}'s session isn't logged in ({refused}). Update the profile's values."
+            elif status == "failed" and not job.error:
                 job.error = f"{module.binary} exited with code {exit_code}"
+            job.session_ok_at, job.session_failed_at = ok_at, failed_at
             session.add(job)
             for f in findings:
+                after = bool(failed_at and ok_at and f.found_at and f.found_at > ok_at)
                 session.add(Finding(engagement_id=job.engagement_id, job_id=job.id, module=module.id,
                                     target=f.target or target, title=f.title, severity=f.severity,
-                                    detail=f.detail, raw_file=f.raw_file))
+                                    detail=f.detail, raw_file=f.raw_file, found_at=f.found_at,
+                                    after_session_expired=after))
             session.commit()
             if services:
                 self._save_services(session, job, services)
@@ -306,7 +373,8 @@ class JobRunner:
             log_activity(session, job.engagement_id, f"job {status}",
                          f"Job #{job.id} {module.name} on {target}: exit {exit_code}. {summary}")
 
-    def _execute(self, job_id: int, command: list[str], folder: Path, raw_name: str = "") -> int:
+    def _execute(self, job_id: int, command: list[str], folder: Path, raw_name: str = "",
+                 secret_pairs: list[tuple[str, str]] | None = None) -> int:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 220, 0, 0))
         env = dict(os.environ, TERM="xterm-256color", COLUMNS="220", LINES="50")
@@ -317,7 +385,8 @@ class JobRunner:
             os.close(slave)
             os.close(master)
             self._emit(job_id, f"Could not start {command[0]}: {exc}")
-            (folder / "stdout.log").write_text(f"[{datetime.now():%H:%M:%S}] Could not start: {exc}\n")
+            with (folder / "stdout.log").open("a", encoding="utf-8") as fh:
+                fh.write(f"[{datetime.now():%H:%M:%S}] Could not start: {exc}\n")
             return 127
         os.close(slave)
         with self._lock:
@@ -327,9 +396,9 @@ class JobRunner:
 
         pending = b""
         raw = (folder / raw_name).open("wb") if raw_name else None
-        with (folder / "stdout.log").open("w", encoding="utf-8") as log:
+        with (folder / "stdout.log").open("a", encoding="utf-8") as log:
             def flush_line(raw: bytes) -> None:
-                text = raw.decode("utf-8", errors="replace").rstrip()
+                text = auth.redact(raw.decode("utf-8", errors="replace").rstrip(), secret_pairs or [])
                 if not strip_ansi(text).strip():
                     return
                 self._emit(job_id, text)
@@ -359,8 +428,12 @@ class JobRunner:
         return proc.wait()
 
     @staticmethod
-    def _write_versions(folder: Path, module, options: dict[str, str]) -> None:
+    def _write_versions(folder: Path, module, options: dict[str, str], profile=None) -> None:
         lines = [f"recorded: {datetime.now():%Y-%m-%d %H:%M:%S}"]
+        if profile is not None:
+            how = ("Burp's session handling rules add the session (no headers sent by RunBook)" if profile.mode == "burp"
+                   else "headers sent: " + ", ".join(n for n, _ in auth.parse_headers(profile.headers)))
+            lines.append(f"authentication: {profile.name} ({how}); applies to {profile.applies_to}")
         cmd = module.version_command()
         if cmd:
             try:
@@ -442,3 +515,96 @@ class JobRunner:
 
 
 runner = JobRunner()
+
+
+def fill_placeholders(part: str, values: dict[str, str]) -> str:
+    for token, value in values.items():
+        part = part.replace(token, value)
+    return part
+
+
+def auth_start_reason(profile: AuthProfile | None, engagement: Engagement, job: Job) -> str:
+    """Why a queued job's authentication profile can't be used now, or ""."""
+    if profile is None or profile.engagement_id != engagement.id:
+        return f"its authentication profile ({job.auth_name or 'deleted'}) no longer exists"
+    if not auth.covers(profile.applies_to, job.target):
+        return f"{profile.name} no longer applies to {job.target}"
+    if profile.mode != job.auth_mode:
+        return f"{profile.name} was changed to '{auth.MODES[profile.mode]}' after the job was queued"
+    return auth.unusable(profile, engagement, expired_too=False)
+
+
+class SessionMonitor:
+    """The logged-in checks for one job: before it starts, every few minutes while it runs, and after it
+    ends. Each check is written to session-checks.jsonl and shown in the live output. The first check
+    that finds the session expired records when, and stops the job if the profile says to."""
+
+    def __init__(self, runner: JobRunner, job_id: int, profile: AuthProfile, proxy: str, folder: Path):
+        self.runner, self.job_id, self.profile, self.proxy, self.folder = runner, job_id, profile, proxy, folder
+        self.ok_at: datetime | None = None
+        self.failed_at: datetime | None = None
+        self.last_text = ""
+        self._done = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def check(self, when: str) -> bool | None:
+        result = auth.run_check(self.profile, self.proxy)
+        self.last_text = result.text
+        if result.ok:
+            if not self.failed_at:
+                self.ok_at = result.at
+        elif result.ok is False and not self.failed_at:
+            self.failed_at = result.at
+        state = {True: "logged in", False: "EXPIRED", None: "no response"}[result.ok]
+        line = f"[session] {result.at:%H:%M:%S} {self.profile.name}: {state} ({result.text})"
+        if result.ok is False and when == "during":
+            line += "; results from now on may be unauthenticated"
+        self.runner._emit(self.job_id, line)
+        with (self.folder / "stdout.log").open("a", encoding="utf-8") as fh:
+            fh.write(f"[{result.at:%Y-%m-%d %H:%M:%S}] {line}\n")
+        with (self.folder / SESSION_LOG).open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"time": result.at.isoformat(timespec="seconds"), "when": when, "ok": result.ok,
+                                 "result": result.text, "url": self.profile.check_url}) + "\n")
+        self._save(result)
+        return result.ok
+
+    def _save(self, result) -> None:
+        """Keep the profile's status current, so new jobs with an expired session are refused."""
+        if result.ok is None:
+            return
+        with session_scope() as session:
+            profile = session.get(AuthProfile, self.profile.id)
+            if profile is None:
+                return
+            profile.status = "ok" if result.ok else "expired"
+            profile.checked_at = result.at
+            profile.status_detail = f"GET {urlsplit(profile.check_url).path or '/'} → {result.text} (job #{self.job_id})"
+            session.add(profile)
+            session.commit()
+            if result.ok is False:
+                log_activity(session, profile.engagement_id, "auth session expired",
+                             f"{profile.name}: found expired by job #{self.job_id} ({result.text})")
+
+    def start(self) -> None:
+        if self.profile.interval > 0:
+            self._thread = threading.Thread(target=self._loop, name=f"session-check-{self.job_id}", daemon=True)
+            self._thread.start()
+
+    def _loop(self) -> None:
+        while not self._done.wait(self.profile.interval * SECONDS_PER_MINUTE):
+            if self.check("during") is False and self.profile.on_expiry == "stop" and not self._done.is_set():
+                with self.runner._lock:
+                    if self.runner._current == self.job_id:
+                        self.runner._expired_stop.add(self.job_id)
+                        self.runner._stop_requested.add(self.job_id)
+                        if self.runner._proc:
+                            self.runner._terminate(self.runner._proc)
+                return
+            if self.failed_at:
+                return     # expired: further checks would only repeat it (the final one still runs)
+
+    def stop(self) -> None:
+        self._done.set()
+        if self._thread:
+            self._thread.join(timeout=5)
+

@@ -43,7 +43,10 @@ class FeroxbusterModule(Module):
     order = 40
     web_family = "crawl"
     apt_package = "feroxbuster"
-    expected_flags = ("-u", "-w", "-d", "-s", "-k", "-p", "-o", "--rate-limit", "--json", "--no-state", "--quiet")
+    expected_flags = ("-u", "-w", "-d", "-s", "-k", "-p", "-o", "--rate-limit", "--json", "--no-state", "--quiet", "-H",
+                      "--dont-scan")
+    auth_header_flag = "-H"
+    excludes_paths = True
 
     def help_command(self) -> list[str]:
         return ["feroxbuster", "-h"]
@@ -93,6 +96,14 @@ class FeroxbusterModule(Module):
         if ctx.proxy:
             cmd += ["-p", ctx.proxy]
         return cmd
+
+    def exclude_args(self, target: str, paths: list[str]) -> list[str]:
+        """--dont-scan: URLs on this site that are never requested or recursed into."""
+        parts = urlsplit(target)
+        args: list[str] = []
+        for path in paths:
+            args += ["--dont-scan", f"{parts.scheme}://{parts.netloc}/{path.strip('/')}"]
+        return args
 
     def version_command(self) -> list[str]:
         return ["feroxbuster", "--version"]

@@ -1,0 +1,104 @@
+{# The Authentication card on the Run tab: profiles web tools can run with, and the form to add or edit one. #}
+{% set LOCK = '<svg class="lock-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>' %}
+<section class="card auth-card" id="auth" data-engagement="{{ engagement.id }}" data-proxy="{{ engagement.proxy }}">
+  <div class="auth-head">
+    <span class="panel-title lock">{{ LOCK|safe }} Authentication</span>
+    <span class="muted small">{% if auth_profiles %}{{ auth_profiles|length }} profile{{ '' if auth_profiles|length == 1 else 's' }} · {% endif %}web tools run unauthenticated unless you pick a profile in their panel</span>
+    <span class="spacer"></span>
+    {% if auth_urls %}<button class="button small-button primary" type="button" id="auth-add">Add profile</button>{% endif %}
+  </div>
+  {% if auth_profiles %}
+  <div class="auth-list">
+    {% for r in auth_profiles %}{% set p = r.p %}
+    <div class="auth-row" data-profile="{{ p.id }}"
+         data-form="{{ {'profile_id': p.id, 'name': p.name, 'applies_to': p.applies_to, 'mode': p.mode, 'check_url': p.check_url, 'check_kind': p.check_kind, 'check_text': p.check_text, 'interval': p.interval, 'on_expiry': p.on_expiry, 'exclude_paths': p.exclude_paths, 'clear_on_end': p.clear_on_end, 'has_values': p.headers != '', 'masked': r.masked}|tojson|forceescape }}">
+      <span class="lock auth-state-{{ p.status }}">{{ LOCK|safe }}</span>
+      <div><div class="name">{{ p.name }}</div>
+        <div class="sub"><span class="mono">{{ p.applies_to }}</span>{% if r.production is not none %} <span class="pill {{ 'pill-danger' if r.production else 'pill-neutral' }}">{{ 'prod' if r.production else 'non-prod' }}</span>{% endif %}</div></div>
+      <div>{% if p.mode == 'burp' %}<span class="pill pill-accent">Burp keeps the session</span><div class="sub">No headers added. Burp's session handling rules add them.</div>
+        {% elif p.cleared %}<span class="muted small">Header values cleared</span>
+        {% else %}{% for m in r.masked %}<div class="masked">{{ m }}</div>{% endfor %}{% endif %}</div>
+      <div>
+        {% if p.cleared %}<span class="pill pill-neutral">Values cleared</span> <span class="muted small">{{ p.status_detail }}</span>
+        {% elif not p.check_url %}<span class="pill pill-neutral">No session check</span> <span class="muted small">add a logged-in check URL to have it tested before and during each job</span>
+        {% elif p.status == 'ok' %}<span class="pill pill-ok">Logged in</span> <span class="muted small">checked {{ p.checked_at.strftime('%H:%M') }} · {{ p.status_detail }}</span>
+        {% elif p.status == 'expired' %}<span class="pill pill-danger">Session expired</span> <span class="muted small">checked {{ p.checked_at.strftime('%H:%M') if p.checked_at else '' }} · {{ p.status_detail }}</span><div class="sub">Jobs using it are refused until you update the values{% if p.mode == 'burp' %} or Burp logs back in{% endif %}</div>
+        {% elif p.status == 'error' %}<span class="pill pill-pending">Check failed</span> <span class="muted small">{{ p.status_detail }}</span>
+        {% else %}<span class="pill pill-neutral">Not checked yet</span>{% endif %}
+        <div class="sub">{% if p.check_url and p.interval %}Checked every {{ p.interval }} min during jobs{% elif p.check_url %}Checked before and after jobs{% endif %}{% if r.jobs %}{{ ' · ' if p.check_url }}Used by {{ r.jobs }} job{{ '' if r.jobs == 1 else 's' }}{% endif %}{% if r.excludes %} · never requests {{ r.excludes|join(', ') }}{% endif %}</div>
+        {% if r.unusable and p.status != 'expired' and not p.cleared %}<div class="sub warn">{{ r.unusable }}</div>{% endif %}
+        <div class="auth-check-result small" aria-live="polite"></div>
+      </div>
+      <div class="actions">
+        {% if p.check_url and not p.cleared %}<button class="button small-button auth-check" type="button">Check session</button>{% endif %}
+        {% if p.mode == 'headers' %}<button class="button small-button auth-values{{ ' primary' if p.status == 'expired' or p.cleared }}" type="button">Update values</button>{% endif %}
+        <button class="button small-button auth-edit" type="button">Edit</button>
+        <button class="button small-button danger auth-delete" type="button" title="Delete this profile">Delete</button>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% elif not auth_urls %}
+  <div class="muted small">Add a URL to scope, or find web services with Nmap or httpx, to add a profile for it.</div>
+  {% endif %}
+
+  <form class="auth-form" id="auth-form" hidden onsubmit="return false" autocomplete="off">
+    <strong class="auth-form-title">Add profile</strong>
+    <input type="hidden" name="profile_id" value="">
+    <div class="grid-2">
+      <label>Name<input name="name" maxlength="40" placeholder="Admin user" required>
+        <small>Shown in tool panels, job lists and evidence, e.g. «Admin user: Cookie».</small></label>
+      <label>Applies to<select name="applies_to">
+          {% for url, prod in auth_urls %}<option value="{{ url }}">{{ url }}{{ ' (prod)' if prod else '' }}</option>{% endfor %}
+        </select>
+        <small>The profile is offered to web tools on this URL and the paths beneath it, never to other hosts.</small></label>
+    </div>
+    <fieldset class="type-choice">
+      <legend>How the session is kept</legend>
+      <label class="type-option"><input type="radio" name="mode" value="headers" checked>
+        <span><strong>RunBook sends these headers</strong><br><small>For sessions that last for the whole scan: a session cookie, API key or long-lived bearer token.</small></span></label>
+      <label class="type-option"><input type="radio" name="mode" value="burp" {% if not engagement.proxy %}disabled{% endif %}>
+        <span><strong>Burp keeps the session</strong><br><small>For tokens that refresh or rotate. RunBook adds no headers; set up a session handling rule in Burp (Settings → Sessions) that logs back in.{% if not engagement.proxy %} Needs the engagement's proxy, which isn't set.{% else %} Uses the engagement's proxy, {{ engagement.proxy }}.{% endif %}</small></span></label>
+    </fieldset>
+    <label class="auth-headers">Headers to send
+      <textarea name="headers" rows="3" spellcheck="false" autocomplete="off" placeholder="Cookie: session=…&#10;Authorization: Bearer …"></textarea>
+      <span class="inline-row"><small class="auth-headers-help">One header per line. After saving, only the last 4 characters are shown.</small>
+        <button class="button small-button fixed" type="button" id="auth-paste-toggle">Paste a Burp request…</button></span>
+      <span class="auth-paste" hidden>
+        <textarea rows="5" spellcheck="false" id="auth-paste" placeholder="Paste a raw request copied from Burp. Its Cookie, Authorization and token headers are copied into the box above; nothing else is kept."></textarea>
+      </span>
+    </label>
+    <div class="note note-info auth-burp-note" hidden>No headers are stored for this profile. Tools run with it send no session values: Burp adds them. RunBook still checks the session before, during and after each job, through Burp.</div>
+    <div class="grid-2">
+      <label>Logged-in check (optional)
+        <input name="check_url" placeholder="https://…/account" spellcheck="false">
+        <small>A page RunBook requests before each job starts, while it runs and after it ends. It must be beneath “Applies to”.</small></label>
+      <label>Logged in when the response
+        <span class="inline-row"><select name="check_kind" class="fixed">
+          {% for k, label in AUTH.CHECK_KINDS.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}
+        </select><input name="check_text" placeholder="Sign out" spellcheck="false"></span>
+        <small>{% if engagement.proxy %}Sent through the engagement's proxy, so the check appears in Burp.{% else %}Sent directly: the engagement has no proxy.{% endif %}</small></label>
+    </div>
+    <div class="grid-2">
+      <label>Check during jobs<select name="interval">
+          {% for k, label in AUTH.INTERVALS.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}
+        </select>
+        <small>Records when a session died, so a job can say which results may be unauthenticated. The checks also keep idle-timeout sessions alive.</small></label>
+      <label>If the session dies during a job<select name="on_expiry">
+          {% for k, label in AUTH.ON_EXPIRY.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}
+        </select>
+        <small>Either way, the job says when the session expired.</small></label>
+    </div>
+    <label>Never request these paths
+      <textarea name="exclude_paths" rows="3" spellcheck="false" placeholder="/logout&#10;/account/delete"></textarea>
+      <small>Stops tools logging the session out or changing data. Katana, Feroxbuster and Web checks honour this; ffuf, Nikto, Nuclei, WhatWeb, shcheck and WPScan can't skip paths, so their panels warn you.</small>
+    </label>
+    <label class="toggle"><input type="checkbox" name="clear_on_end" value="1" checked> Clear the header values when the engagement ends (the profile's name and settings stay, for the activity log)</label>
+    <div class="note auth-form-result" hidden></div>
+    <div class="row">
+      <button class="button primary" type="button" id="auth-save">Save profile</button>
+      <button class="button" type="button" id="auth-test">Check session</button>
+      <button class="button" type="button" id="auth-cancel">Cancel</button>
+    </div>
+  </form>
+</section>

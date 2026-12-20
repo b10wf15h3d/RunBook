@@ -26,6 +26,9 @@ A module file defines a subclass of `Module` (from `base.py`) and ends with `mod
 | `parse()` | Reads the tool's output and returns a `ParseResult`. Raise `ParseError` if the output can't be read, so the job shows "parse failed" instead of a clean result |
 | `version_command()` | Records the tool version in `versions.txt` |
 | `input_files()` | Files the job reads, such as wordlists. Their SHA-256 hash goes in `versions.txt` |
+| `auth_header_flag`, `auth_headers_joined` | The option that adds a request header (e.g. `"-H"`), so the panel offers authentication profiles. RunBook puts the headers after the program name, with placeholders, and fills in the real values only when the tool starts. Set `auth_headers_joined` for tools that take every header in one argument, separated by `; ` (WPScan) |
+| `excludes_paths`, `exclude_args()` | The tool can skip a profile's "never request" paths: return the arguments from `exclude_args()`, or read `ctx.exclude_paths` in `build_command()` |
+| `FindingData.found_at` | When the tool reported a finding (`parse_timestamp()` reads ISO 8601). With it, findings reported after a session expired are marked |
 | `wants_crawl` | Give `build_command()` the latest finished Katana crawl that covers the target: `ctx.crawl_file` (its `katana.jsonl`) and `ctx.crawl_job` |
 | `command_targets()` | Anything the command touches besides the job's target, such as Web checks' `http://` URL for the redirect check. Each is checked against scope and the engagement dates when the job is queued and when it starts. Use `ctx.allowed(url)` in `build_command()` to leave out what isn't allowed |
 | `notes()` | Notes shown under the command preview, such as which pages the job will cover or which check is skipped |

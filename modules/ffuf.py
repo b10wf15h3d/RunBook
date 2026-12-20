@@ -28,7 +28,8 @@ class FfufModule(Module):
     web_family = "crawl"
     apt_package = "ffuf"
     expected_flags = ("-u", "-w", "-mc", "-e", "-ac", "-recursion", "-recursion-depth", "-rate", "-maxtime",
-                      "-x", "-replay-proxy", "-c", "-noninteractive", "-of", "-o")
+                      "-x", "-replay-proxy", "-c", "-noninteractive", "-of", "-o", "-H")
+    auth_header_flag = "-H"
 
     def help_command(self) -> list[str]:
         return ["ffuf", "-h"]

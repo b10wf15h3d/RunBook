@@ -12,8 +12,10 @@ written with relative names (e.g. "nmap.xml") and the preview matches the real c
 """
 from __future__ import annotations
 
+import re
 import shutil
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
@@ -66,6 +68,9 @@ class Context:
     # whose command touches more than its target; list those in command_targets() so they're checked
     # again when the job starts.
     allowed: Callable[[str], bool] = lambda target: False
+    # With an authentication profile: paths the job must never request (e.g. /logout). Modules with
+    # excludes_paths honour them, in exclude_args() or in build_command() (ctx.exclude_paths).
+    exclude_paths: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -75,12 +80,33 @@ class FindingData:
     target: str = ""
     detail: str = ""
     raw_file: str = ""
+    found_at: datetime | None = None   # when the tool reported it (local time), if its output says
 
     def as_dict(self) -> dict:
-        return {
+        data = {
             "title": self.title, "severity": self.severity, "target": self.target,
             "detail": self.detail, "raw_file": self.raw_file,
         }
+        if self.found_at:
+            data["found_at"] = self.found_at.isoformat(timespec="seconds")
+        return data
+
+
+def parse_timestamp(text) -> datetime | None:
+    """A tool's ISO 8601 timestamp (e.g. 2026-12-17T22:50:01.123456789Z) as naive local time, or None."""
+    if not isinstance(text, str):
+        return None
+    m = re.match(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?$", text.strip())
+    if not m:
+        return None
+    zone = m[2] or ""
+    if zone and zone != "Z" and ":" not in zone:
+        zone = zone[:3] + ":" + zone[3:]
+    try:
+        when = datetime.fromisoformat(m[1] + ("+00:00" if zone == "Z" else zone))
+    except ValueError:
+        return None
+    return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
 
 
 @dataclass
@@ -170,6 +196,15 @@ class Module:
     stdout_file: str = ""
     # Give build_command() the latest Katana crawl that covers the target (ctx.crawl_file, ctx.crawl_job).
     wants_crawl: bool = False
+    # Authentication profiles (web modules): the option that adds a request header, e.g. "-H". Empty means
+    # the tool can't send them, and its panel has no Authentication choice. RunBook puts auth_args() after
+    # the program name, with «Profile: Header» placeholders; the real values are only filled in when the
+    # tool starts, and never written to command.txt, the live output or stdout.log.
+    auth_header_flag: str = ""
+    # The tool takes every header in one argument, separated by "; " (WPScan's --headers).
+    auth_headers_joined: bool = False
+    # The tool can be told not to request some paths (an authentication profile's "never request").
+    excludes_paths: bool = False
 
     # --- to implement ---------------------------------------------------------
     def options(self) -> list[Option]:
@@ -202,6 +237,26 @@ class Module:
     def blocked(self, opts: dict[str, str]) -> list[str]:
         """Reasons the job can't run yet with these options (e.g. missing privileges). Run is disabled
         and the server refuses the job while there are any."""
+        return []
+
+    @property
+    def supports_auth(self) -> bool:
+        return bool(self.auth_header_flag)
+
+    def auth_args(self, headers: list[tuple[str, str]]) -> list[str]:
+        """Arguments that add these request headers: ["-H", "Cookie: …", ...] by default."""
+        if not headers or not self.auth_header_flag:
+            return []
+        if self.auth_headers_joined:
+            return [self.auth_header_flag, "; ".join(f"{n}: {v}" for n, v in headers)]
+        args: list[str] = []
+        for name, value in headers:
+            args += [self.auth_header_flag, f"{name}: {value}"]
+        return args
+
+    def exclude_args(self, target: str, paths: list[str]) -> list[str]:
+        """Arguments that stop the tool requesting these paths on the target's site. Modules that handle
+        ctx.exclude_paths in build_command() instead leave this empty."""
         return []
 
     def command_targets(self, command: list[str]) -> list[str]:
@@ -248,6 +303,13 @@ class Module:
     def proxy_hostport(proxy: str) -> str:
         """http://127.0.0.1:8080 -> 127.0.0.1:8080"""
         return urlsplit(proxy).netloc if "://" in proxy else proxy
+
+    @staticmethod
+    def site_paths_regex(target: str, paths: list[str]) -> str:
+        """A regex matching those paths (and beneath them) on the target's scheme, host and port."""
+        parts = urlsplit(target)
+        alternatives = "|".join(re.escape(p.strip("/")) for p in paths if p.strip("/"))
+        return f"^{re.escape(parts.scheme + '://' + parts.netloc)}/({alternatives})(/|\\?|#|$)"
 
     @staticmethod
     def read_text(folder: Path, name: str) -> str:

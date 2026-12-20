@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
+from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, parse_timestamp
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 TEMPLATES = {
@@ -47,7 +47,8 @@ class NucleiModule(Module):
     order = 35
     web_family = "vuln"
     apt_package = "nuclei"
-    expected_flags = ("-u", "-tags", "-as", "-s", "-etags", "-rl", "-ni", "-proxy", "-duc", "-jle")
+    expected_flags = ("-u", "-tags", "-as", "-s", "-etags", "-rl", "-ni", "-proxy", "-duc", "-jle", "-H")
+    auth_header_flag = "-H"
 
     def help_command(self) -> list[str]:
         return ["nuclei", "-h"]
@@ -150,6 +151,7 @@ class NucleiModule(Module):
             findings.append(FindingData(
                 title=f"{name}" + (f": {matcher}" if matcher else ""), severity=severity,
                 target=str(matched), detail="\n".join(detail), raw_file="nuclei.jsonl",
+                found_at=parse_timestamp(item.get("timestamp")),
             ))
 
         if not findings:

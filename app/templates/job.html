@@ -8,6 +8,8 @@
   <div class="row">
     <h1>Job #{{ job.id }} · {{ module.name if module else job.module }} · <span class="mono">{{ job.target }}</span></h1>
     <span class="pill status-{{ job.status }}" id="job-status">{{ job.status }}</span>
+    {% if job.auth_name %}<span class="pill pill-accent" title="Ran with this authentication profile">🔒 {{ job.auth_name }}{{ ' (Burp keeps the session)' if job.auth_mode == 'burp' }}</span>{% endif %}
+    {% if job.session_failed_at %}<span class="pill pill-danger">Session expired during the job</span>{% endif %}
     <span class="spacer"></span>
     {% if job.status in ('queued', 'running') %}<button class="button" id="job-stop" type="button">Stop</button>{% endif %}
   </div>
@@ -30,6 +32,22 @@
   </div>
   <pre class="console" id="live-output"></pre>
 </section>
+
+{% if session_checks %}
+<section class="card table-card">
+  <div class="row card-head"><span class="panel-title">Session checks</span>
+    <span class="muted small">{{ job.auth_name }} · GET {{ session_checks[0].url }}</span>
+    <span class="spacer"></span><a class="small" href="/jobs/{{ job.id }}/files/session-checks.jsonl" target="_blank">session-checks.jsonl</a></div>
+  <table class="table">
+    <thead><tr><th>Time</th><th>When</th><th>Result</th><th>Response</th></tr></thead>
+    <tbody>{% for c in session_checks %}
+      <tr><td class="mono">{{ c.time[11:19] }}</td><td>{{ {'before': 'Before the job', 'during': 'During', 'after': 'After the job'}.get(c.when, c.when) }}</td>
+        <td>{% if c.ok %}<span class="pill pill-ok">Logged in</span>{% elif c.ok is sameas false %}<span class="pill pill-danger">Expired</span>{% else %}<span class="pill pill-pending">No response</span>{% endif %}</td>
+        <td class="mono">{{ c.result }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
 
 {% if files %}
 <section class="card">
@@ -56,7 +74,8 @@
     {% for f in findings %}
     <tr>
       <td><span class="pill sev-{{ f.severity }}">{{ f.severity }}</span></td>
-      <td><details><summary>{{ f.title }}</summary><pre class="detail">{{ f.detail }}</pre></details></td>
+      <td><details><summary>{{ f.title }}</summary><pre class="detail">{{ f.detail }}</pre></details>
+        {% if f.after_session_expired %}<span class="pill pill-pending" title="Reported at {{ f.found_at.strftime('%H:%M:%S') }}, after the session was last confirmed logged in">after session expired · {{ f.found_at.strftime('%H:%M') }}</span>{% endif %}</td>
       <td class="mono">{{ f.target }}</td>
       <td><select class="triage" data-id="{{ f.id }}" aria-label="Triage">
         {% for key, label in TRIAGE.items() %}<option value="{{ key }}" {% if f.triage == key %}selected{% endif %}>{{ label }}</option>{% endfor %}

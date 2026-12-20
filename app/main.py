@@ -20,15 +20,15 @@ from sqlmodel import Session, col, select
 from app.config import settings
 from urllib.parse import quote
 
-from app.core import (ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, SWEEP_TARGET, cms_notes, command_text, create_job,
+from app.core import (web_url_choices, ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, SWEEP_TARGET, cms_notes, command_text, create_job,
                       delete_engagement, engagement_folder, engagement_type, has_url_entries, has_web_services, no_targets_message,
                       in_subset, panel_subsets, prepare, run_all_label, scope_entries, service_notes, target_choices)
 from app.db import get_session, init_db, log_activity, session_scope
 from app.jobs import ACTIVE, runner
-from app.models import Activity, Engagement, Finding, Job, ScopeEntry, Service
+from app.models import Activity, AuthProfile, Engagement, Finding, Job, ScopeEntry, Service
 from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
-from app import export, toolcheck
+from app import auth, export, toolcheck
 from app.sections import infra_services_found, infra_sections, web_sections
 from app.views import findings_view, map_view, services_view, tab_counts
 
@@ -235,6 +235,7 @@ def save_engagement(request: Request, engagement_id: int | None = None,
 @app.get("/engagements/{engagement_id}")
 def engagement_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
     engagement = get_engagement(session, engagement_id)
+    auth.clear_ended(session, engagement)
     entries = scope_entries(session, engagement_id)
     kind = engagement_type(engagement)
     web_found, web_in_scope = has_web_services(session, engagement_id)
@@ -284,7 +285,173 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
                 target_notes=service_notes(session, engagement_id), tab="run",
                 counts=tab_counts(session, engagement_id),
                 job_count=len(all_jobs), evidence_root=engagement_folder(engagement),
-                delete_error=request.query_params.get("delete_error", ""))
+                delete_error=request.query_params.get("delete_error", ""),
+                auth_profiles=_auth_rows(session, engagement), auth_urls=web_url_choices(session, engagement),
+                AUTH=auth)
+
+
+def _auth_rows(session: Session, engagement: Engagement) -> list[dict]:
+    """The Authentication card's profiles, with masked values and how many jobs used each."""
+    used: dict[int, int] = {}
+    for pid in session.exec(select(Job.auth_profile_id).where(Job.engagement_id == engagement.id,
+                                                              Job.auth_profile_id != None)):  # noqa: E711
+        used[pid] = used.get(pid, 0) + 1
+    rows = []
+    for p in auth.profiles(session, engagement.id):
+        production = next((prod for url, prod in web_url_choices(session, engagement) if url == p.applies_to), None)
+        rows.append({"p": p, "masked": auth.masked(p), "jobs": used.get(p.id, 0), "production": production,
+                     "excludes": auth.exclude_list(p), "unusable": auth.unusable(p, engagement)})
+    return rows
+
+
+def _profile_from_form(session: Session, engagement: Engagement, form, existing: AuthProfile | None) -> AuthProfile:
+    """Validate the profile form. Raises ValueError with a message (never containing a header value)."""
+    get = lambda key: str(form.get(key, "") or "").strip()   # noqa: E731
+    name = get("name")
+    if not auth.NAME_RE.match(name):
+        raise ValueError("Name: up to 40 letters, digits, spaces, dots, dashes or underscores, starting with a "
+                         "letter or digit")
+    for other in auth.profiles(session, engagement.id):
+        if other.name.lower() == name.lower() and (not existing or other.id != existing.id):
+            raise ValueError(f"There's already a profile called {other.name}")
+    applies_to = get("applies_to")
+    urls = [u for u, _ in web_url_choices(session, engagement)]
+    try:
+        applies_to = str(normalise(applies_to)) if applies_to else ""
+    except ScopeError:
+        applies_to = ""
+    if applies_to not in urls:
+        raise ValueError("Applies to: choose one of the in-scope web targets")
+    mode = get("mode")
+    if mode not in auth.MODES:
+        raise ValueError("Choose how the session is kept")
+    if mode == "burp" and not engagement.proxy:
+        raise ValueError("Burp keeps the session needs the engagement's proxy. Set it under Edit engagement first.")
+    headers = str(form.get("headers", "") or "")
+    if mode == "headers":
+        if not headers.strip() and existing and existing.mode == "headers" and existing.headers and not existing.cleared:
+            headers = existing.headers            # left blank: keep the saved values
+        auth.parse_headers(headers)              # raises ValueError naming the bad line
+        if not auth.parse_headers(headers):
+            raise ValueError("Add at least one header, e.g. Cookie: session=…")
+    else:
+        headers = ""
+    check_url = get("check_url")
+    if check_url:
+        if not auth.covers(applies_to, check_url):
+            raise ValueError(f"Logged-in check: the URL must be {applies_to} or a page beneath it")
+        check_url = str(normalise(check_url))
+    check_kind = get("check_kind") or "contains"
+    if check_kind not in auth.CHECK_KINDS:
+        raise ValueError("Choose how to tell the session is logged in")
+    check_text = get("check_text")
+    if check_url and check_kind == "contains" and not check_text:
+        raise ValueError("Logged-in check: enter text the page contains when logged in, e.g. Sign out")
+    try:
+        interval = int(get("interval") or 5)
+    except ValueError:
+        interval = -1
+    if interval not in auth.INTERVALS:
+        raise ValueError("Choose how often to check during jobs")
+    on_expiry = get("on_expiry") or "mark"
+    if on_expiry not in auth.ON_EXPIRY:
+        raise ValueError("Choose what happens if the session dies during a job")
+    excludes = []
+    for line in str(form.get("exclude_paths", "") or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if not line.startswith("/") or any(c.isspace() for c in line) or "?" in line or "#" in line:
+            raise ValueError(f"Never request: '{line}' must be a path starting with /, such as /logout")
+        excludes.append(line)
+    profile = existing or AuthProfile(engagement_id=engagement.id, name=name, applies_to=applies_to)
+    changed_values = mode == "headers" and headers != profile.headers
+    profile.name, profile.applies_to, profile.mode, profile.headers = name, applies_to, mode, headers
+    profile.check_url, profile.check_kind, profile.check_text = check_url, check_kind, check_text
+    profile.interval, profile.on_expiry, profile.exclude_paths = interval, on_expiry, "\n".join(excludes)
+    profile.clear_on_end = form.get("clear_on_end") in ("1", "on", "true")
+    if changed_values or not existing:
+        profile.cleared, profile.status, profile.status_detail, profile.checked_at = False, "unchecked", "", None
+    return profile
+
+
+def _profile_summary(p: AuthProfile) -> str:
+    """For the activity log: what the profile is, never its values."""
+    how = ("Burp keeps the session" if p.mode == "burp"
+           else "headers " + ", ".join(n for n, _ in auth.parse_headers(p.headers)))
+    return (f"{p.name} for {p.applies_to}: {how}" + (f"; check {p.check_url}" if p.check_url else "; no session check")
+            + (f"; never requests {', '.join(auth.exclude_list(p))}" if p.exclude_paths else ""))
+
+
+@app.post("/engagements/{engagement_id}/auth")
+@app.post("/engagements/{engagement_id}/auth/{profile_id}")
+async def save_auth_profile(engagement_id: int, request: Request, profile_id: int | None = None):
+    form = await request.form()
+    with session_scope() as session:
+        engagement = get_engagement(session, engagement_id)
+        existing = session.get(AuthProfile, profile_id) if profile_id else None
+        if profile_id and (not existing or existing.engagement_id != engagement_id):
+            raise HTTPException(404, "Profile not found")
+        try:
+            profile = _profile_from_form(session, engagement, form, existing)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        session.add(profile)
+        session.commit()
+        session.refresh(profile)
+        log_activity(session, engagement_id, "auth profile updated" if existing else "auth profile added",
+                     _profile_summary(profile))
+        # Check the session straight away, so the list shows whether the values work.
+        checked = auth.check_profile(session, engagement, profile) if profile.check_url else {}
+        return {"id": profile.id, "status": checked.get("status", profile.status)}
+
+
+@app.post("/engagements/{engagement_id}/auth-test")
+async def test_auth_profile(engagement_id: int, request: Request):
+    """"Check session" in the form, before saving: checks the values as typed (or the saved ones)."""
+    form = await request.form()
+    with session_scope() as session:
+        engagement = get_engagement(session, engagement_id)
+        pid = str(form.get("profile_id", "") or "")
+        existing = session.get(AuthProfile, int(pid)) if pid.isdigit() else None
+        if existing and existing.engagement_id != engagement_id:
+            existing = None
+        try:
+            profile = _profile_from_form(session, engagement, form, None if not existing else
+                                         AuthProfile(**existing.model_dump(exclude={"id"})))
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        if not profile.check_url:
+            return JSONResponse({"error": "Enter a logged-in check URL to test the session"}, status_code=400)
+        result = auth.run_check(profile, engagement.proxy)
+        data = {"ok": result.ok, "text": f"GET {profile.check_url} → {result.text}", "at": f"{result.at:%H:%M:%S}"}
+        if profile.mode == "headers" and result.ok:
+            bare = auth.run_check(profile, engagement.proxy, with_headers=False)
+            data["without"], data["needs_headers"] = bare.text, bare.ok is False
+        data["via"] = engagement.proxy or ""
+        return data
+
+
+@app.post("/engagements/{engagement_id}/auth/{profile_id}/check")
+def check_auth_profile(engagement_id: int, profile_id: int, session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    profile = session.get(AuthProfile, profile_id)
+    if not profile or profile.engagement_id != engagement_id:
+        raise HTTPException(404, "Profile not found")
+    return auth.check_profile(session, engagement, profile, compare=True)
+
+
+@app.post("/engagements/{engagement_id}/auth/{profile_id}/delete")
+def delete_auth_profile(engagement_id: int, profile_id: int, session: Session = Depends(get_session)):
+    profile = session.get(AuthProfile, profile_id)
+    if not profile or profile.engagement_id != engagement_id:
+        raise HTTPException(404, "Profile not found")
+    name = profile.name
+    session.delete(profile)
+    session.commit()
+    log_activity(session, engagement_id, "auth profile deleted",
+                 f"{name}: deleted; queued jobs that use it are refused when they're due to start")
+    return {"deleted": name}
 
 
 @app.get("/engagements/{engagement_id}/services")
@@ -422,10 +589,14 @@ def preview(engagement_id: int, module_id: str, request: Request, session: Sessi
     params = request.query_params
     try:
         prepared = prepare(session, engagement, module, params.get("target", ""),
-                           _option_values(params), use_defaults=params.get("reset") == "1", for_display=True)
+                           _option_values(params), use_defaults=params.get("reset") == "1", for_display=True,
+                           auth=params.get("auth", ""))
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return {"command": command_text(prepared.command), "options": prepared.options,
+            "auth": str(prepared.auth_profile.id) if prepared.auth_profile else "",
+            "auth_choices": [{"id": str(i), "label": label} for i, label in prepared.auth_choices]
+            if module.supports_auth else None,
             "production": prepared.production, "warnings": prepared.warnings,
             "allowed": prepared.allowed, "reason": prepared.reason, "target": prepared.target,
             "blocked": prepared.blocked, "installed": prepared.installed}
@@ -441,7 +612,8 @@ async def run_module(engagement_id: int, module_id: str, request: Request):
             raise HTTPException(404, "Unknown module")
         submitted = _option_values(form)
         try:
-            job = create_job(session, engagement, module, str(form.get("target", "")), submitted)
+            job = create_job(session, engagement, module, str(form.get("target", "")), submitted,
+                             auth=str(form.get("auth", "") or ""))
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         expected = str(form.get("expected_command", ""))
@@ -539,9 +711,17 @@ def job_page(job_id: int, request: Request, session: Session = Depends(get_sessi
         screenshots = sorted(p.relative_to(folder).as_posix() for p in folder.glob("*/screenshot/**/*.png"))
     findings = list(session.exec(select(Finding).where(Finding.job_id == job_id)))
     findings.sort(key=lambda f: (SEVERITY_ORDER.get(f.severity, 9), f.id))
+    checks = []
+    if job.folder and (Path(job.folder) / "session-checks.jsonl").is_file():
+        for line in (Path(job.folder) / "session-checks.jsonl").read_text(encoding="utf-8").splitlines():
+            try:
+                checks.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
     return page(request, "job.html", job=job, engagement=engagement, engagements=all_engagements(session),
                 module=get_module(job.module), command=command_text(json.loads(job.command)),
-                options=json.loads(job.options), files=files, findings=findings, screenshots=screenshots)
+                options=json.loads(job.options), files=files, findings=findings, screenshots=screenshots,
+                session_checks=checks)
 
 
 @app.get("/jobs/{job_id}/stream")

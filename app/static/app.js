@@ -232,14 +232,35 @@
     const runError = panel.querySelector(".run-error");
     let seq = 0;
 
+    const authSel = panel.querySelector("select.auth");
+
     function values() {
       const data = { target: target.value };
       panel.querySelectorAll("select.opt").forEach((s) => { data[s.name] = s.value; });
+      if (authSel) data.auth = authSel.value;
       return data;
+    }
+
+    // The Authentication dropdown lists the profiles for the chosen target. It always starts at None:
+    // a new target, or a profile that no longer applies, goes back to unauthenticated.
+    function showAuthChoices(choices, chosen) {
+      if (!authSel || !choices) return;
+      const keep = choices.some((c) => c.id === chosen) ? chosen : "";
+      authSel.innerHTML = '<option value="">None (unauthenticated)</option>' +
+        choices.map((c) => '<option value="' + esc(c.id) + '">' + esc(c.label) + "</option>").join("");
+      authSel.value = keep;
+      authSel.closest(".auth-field").hidden = choices.length === 0;
+      const title = panel.querySelector(".panel-title");
+      let badge = title.querySelector(".auth-badge");
+      if (keep) {
+        if (!badge) { badge = document.createElement("span"); badge.className = "pill pill-accent auth-badge"; title.append(" ", badge); }
+        badge.textContent = "🔒 " + authSel.options[authSel.selectedIndex].text.split(" · ")[0];
+      } else if (badge) badge.remove();
     }
 
     async function refresh(reset) {
       const mine = ++seq;
+      if (reset && authSel) authSel.value = "";
       const params = new URLSearchParams(values());
       if (reset) params.set("reset", "1");
       runError.textContent = "";
@@ -255,6 +276,7 @@
           }
         }
         preview.textContent = data.command;
+        showAuthChoices(data.auth_choices, data.auth);
         warnings.innerHTML = data.warnings.map((w) => '<div class="note">' + esc(w) + "</div>").join("");
         blockedBox.innerHTML = data.blocked.map((b) => '<div class="note note-danger">' + esc(b) + "</div>").join("");
         scopeState.textContent = data.allowed ? "" : data.reason;
@@ -282,6 +304,7 @@
       try {
         const data = values();
         delete data.target;
+        delete data.auth;          // Run on all is always unauthenticated
         data.expected_count = count;
         data.subset = panel.dataset.subset || "";
         const res = await post("/engagements/" + engagement + "/modules/" + moduleId + "/run-all", data);
@@ -296,6 +319,7 @@
 
     target.addEventListener("change", () => refresh(true));
     panel.querySelectorAll("select.opt").forEach((s) => s.addEventListener("change", () => refresh(false)));
+    if (authSel) authSel.addEventListener("change", () => refresh(false));
 
     panel.querySelector(".copy").addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
@@ -570,7 +594,147 @@
   }
 
   // --- engagement page ----------------------------------------------------------
+
+  // --- Authentication card: add, edit, update values, check and delete profiles ------------
+  function bindAuth() {
+    const card = document.getElementById("auth");
+    if (!card) return;
+    const engagement = card.dataset.engagement;
+    const form = document.getElementById("auth-form");
+    const result = form.querySelector(".auth-form-result");
+    const field = (name) => form.elements[name];
+
+    function showResult(text, kind) {
+      result.hidden = !text;
+      result.className = "note auth-form-result" + (kind ? " note-" + kind : "");
+      result.textContent = text || "";
+    }
+    function modeChanged() {
+      const burp = form.querySelector('input[name="mode"]:checked').value === "burp";
+      form.querySelector(".auth-headers").hidden = burp;
+      form.querySelector(".auth-burp-note").hidden = !burp;
+    }
+    function open(data, focusValues) {
+      form.reset();
+      showResult("");
+      field("profile_id").value = data ? data.profile_id : "";
+      form.querySelector(".auth-form-title").textContent = data ? "Edit " + data.name : "Add profile";
+      const help = form.querySelector(".auth-headers-help");
+      field("headers").value = "";
+      if (data) {
+        for (const k of ["name", "applies_to", "check_url", "check_kind", "check_text", "on_expiry", "exclude_paths"]) field(k).value = data[k] || "";
+        field("interval").value = String(data.interval);
+        field("clear_on_end").checked = !!data.clear_on_end;
+        form.querySelector('input[name="mode"][value="' + data.mode + '"]').checked = true;
+        field("headers").placeholder = data.has_values ? "Leave blank to keep the saved values: " + data.masked.join(" · ") : "Cookie: session=…";
+        help.textContent = data.has_values ? "Leave blank to keep the saved values, or paste new ones to replace them all." : "One header per line.";
+      } else {
+        field("headers").placeholder = "Cookie: session=…\nAuthorization: Bearer …";
+        help.textContent = "One header per line. After saving, only the last 4 characters are shown.";
+      }
+      modeChanged();
+      form.hidden = false;
+      form.scrollIntoView({ block: "nearest" });
+      (focusValues ? field("headers") : field("name")).focus();
+    }
+    function formData() {
+      const data = {};
+      for (const el of form.elements) {
+        if (!el.name || (el.type === "radio" && !el.checked)) continue;
+        if (el.type === "checkbox") { if (el.checked) data[el.name] = el.value; continue; }
+        data[el.name] = el.value;
+      }
+      return data;
+    }
+
+    const add = document.getElementById("auth-add");
+    if (add) add.addEventListener("click", () => open(null));
+    form.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener("change", modeChanged));
+    document.getElementById("auth-cancel").addEventListener("click", () => { form.hidden = true; form.reset(); });
+
+    document.getElementById("auth-save").addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      try {
+        const data = formData();
+        const url = "/engagements/" + engagement + "/auth" + (data.profile_id ? "/" + data.profile_id : "");
+        await post(url, data);
+        field("headers").value = "";
+        location.hash = "auth";
+        location.reload();
+      } catch (e) {
+        showResult(e.message, "danger");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("auth-test").addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      showResult("Checking…");
+      try {
+        const r = await post("/engagements/" + engagement + "/auth-test", formData());
+        let text = (r.ok ? "Logged in at " : r.ok === false ? "Not logged in at " : "No usable response at ") + r.at + " · " + r.text;
+        if (r.via) text += " · through " + r.via;
+        if (r.without) text += r.needs_headers ? " · without the headers: " + r.without + ". The headers work and the page needs them."
+                                                : " · without the headers it's the same (" + r.without + "), so check the page really needs a login.";
+        showResult(text, r.ok ? (r.needs_headers === false ? "" : "ok") : "danger");
+      } catch (e) {
+        showResult(e.message, "danger");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Paste a raw request from Burp: keep only the session headers.
+    const pasteBox = document.getElementById("auth-paste");
+    document.getElementById("auth-paste-toggle").addEventListener("click", () => {
+      const wrap = form.querySelector(".auth-paste");
+      wrap.hidden = !wrap.hidden;
+      if (!wrap.hidden) pasteBox.focus();
+    });
+    pasteBox.addEventListener("input", () => {
+      const keep = /^(cookie|authorization|x-csrf-token|x-xsrf-token|x-api-key|api-key|x-auth-token|x-access-token)\s*:/i;
+      const lines = pasteBox.value.split(/\r?\n/).filter((l) => keep.test(l)).map((l) => l.trim());
+      if (lines.length) {
+        field("headers").value = lines.join("\n");
+        pasteBox.value = "";
+        form.querySelector(".auth-paste").hidden = true;
+        showResult("Copied " + lines.length + " header" + (lines.length === 1 ? "" : "s") + " from the request: " +
+                   lines.map((l) => l.split(":")[0]).join(", ") + ".", "ok");
+      }
+    });
+
+    card.querySelectorAll(".auth-row").forEach((row) => {
+      const data = JSON.parse(row.dataset.form);
+      const q = (sel) => row.querySelector(sel);
+      if (q(".auth-edit")) q(".auth-edit").addEventListener("click", () => open(data));
+      if (q(".auth-values")) q(".auth-values").addEventListener("click", () => open(data, true));
+      if (q(".auth-delete")) q(".auth-delete").addEventListener("click", async () => {
+        if (!confirm("Delete the profile " + data.name + "? Queued jobs that use it will be refused when they're due to start.")) return;
+        try { await post("/engagements/" + engagement + "/auth/" + data.profile_id + "/delete", {}); location.reload(); }
+        catch (e) { q(".auth-check-result").textContent = e.message; }
+      });
+      if (q(".auth-check")) q(".auth-check").addEventListener("click", async (ev) => {
+        const btn = ev.currentTarget;
+        btn.disabled = true;
+        q(".auth-check-result").textContent = "Checking…";
+        try {
+          const r = await post("/engagements/" + engagement + "/auth/" + data.profile_id + "/check", {});
+          if (r.ok === null || r.ok === undefined) { q(".auth-check-result").textContent = r.text; btn.disabled = false; return; }
+          location.hash = "auth";
+          location.reload();
+        } catch (e) {
+          q(".auth-check-result").textContent = e.message;
+          btn.disabled = false;
+        }
+      });
+    });
+  }
+
   function initEngagement(engagementId) {
+    bindAuth();
     const out = document.getElementById("live-output");
     const title = document.getElementById("live-title");
     const status = document.getElementById("live-status");
