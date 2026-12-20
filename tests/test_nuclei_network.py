@@ -153,4 +153,6 @@ def test_not_offered_on_web_engagements(client):
 def test_before_nmap_it_says_what_to_do(client):
     eid = infra(client, "Nuclei network before Nmap")
     page = client.get(f"/engagements/{eid}").text
-    assert "Nuclei (network) is offered every in-scope non-web service Nmap identifies" in panel(page, "nuclei-network")
+    assert "Run Nmap first. Infrastructure tools appear here once non-web services are found." in page
+    assert 'data-module="nuclei-network"' not in page
+

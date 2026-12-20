@@ -43,15 +43,15 @@ def test_every_infrastructure_tool_has_a_section():
     assert family_of(next(m for m in all_modules() if m.id == "ssh-audit")).label == "Remote access"
 
 
-def test_before_nmap_every_section_shows(client):
+def test_before_nmap_the_group_waits(client):
     eid = infra(client, "Sections before Nmap")
     page = client.get(f"/engagements/{eid}").text
     group = infra_group(page)
-    assert 'data-anything-found="0"' in group
-    assert "Run Nmap with service detection on" in group
-    assert "svc-hide-missing" not in group             # nothing to hide until Nmap has run
-    assert section_ids(page) == ["remote", "mail", "tls"]
-    assert "Nmap hasn&#39;t found any" in section(page, "remote") or "Nmap hasn't found any" in section(page, "remote")
+    assert "Run Nmap first. Infrastructure tools appear here once non-web services are found." in group
+    assert "svc-section" not in group and 'data-module="mail-dns"' in group
+    discover(client, eid)
+    group = infra_group(client.get(f"/engagements/{eid}").text)
+    assert "Run Nmap first" not in group and "svc-section" in group
 
 
 def test_sections_follow_what_nmap_found(client):

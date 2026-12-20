@@ -81,6 +81,12 @@
   {% if g.summary %}<div class="card group-summary" hidden>{% for name, what in g.summary %}<span class="summary-item">{{ name }} <span class="count">{{ what }}</span></span>{% endfor %}<span class="spacer"></span><span class="muted small">Click the heading to open</span></div>{% endif %}
   {% if g.placeholder %}
   <div class="card group-empty muted">{{ g.placeholder }}</div>
+  {% if g.panels %}
+  <div class="muted small group-also">These don't need Nmap, so they're here already:</div>
+  <div class="panels">
+  {% for p in g.panels %}{{ render_panel(p) }}{% endfor %}
+  </div>
+  {% endif %}
   {% else %}
   {% if g.sections %}
   {% set sx = g.sections %}

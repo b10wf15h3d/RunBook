@@ -133,6 +133,14 @@ def _service_rows(session: Session, engagement: Engagement) -> list[Service]:
     return kept
 
 
+def infra_services_found(session: Session, engagement: Engagement, in_scope_only: bool = True) -> bool:
+    """Whether Nmap has found any non-web service (in scope, unless in_scope_only is False)."""
+    if in_scope_only:
+        return bool(_service_rows(session, engagement))
+    return session.exec(select(Service.id).where(Service.engagement_id == engagement.id, Service.url == "")
+                        .limit(1)).first() is not None
+
+
 def _finished_runs(session: Session, engagement: Engagement) -> set[tuple[str, str]]:
     """(module, target) for every finished job. A sweep job counts for each service in its command."""
     from app.core import SWEEP_TARGET, sweep_command_members

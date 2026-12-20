@@ -51,12 +51,13 @@ def test_service_modules_before_nmap(client):
     eid = infra(client, "Infra no services")
     page = client.get(f"/engagements/{eid}").text
     infra_group = page.split('data-group="infra"', 1)[1].split('class="panel-group"', 1)[0]
-    for module_id in ("ssh-audit", "smtp", "mail-dns"):
-        assert f'data-module="{module_id}"' in infra_group
-    assert "Run Nmap first. ssh-audit is offered the in-scope services where Nmap identifies ssh." in panel(page, "ssh-audit")
-    assert "Run Nmap first. SMTP is offered the in-scope services where Nmap identifies smtp, smtps, submission." \
-        in panel(page, "smtp")
+    # Like the Web group, tools that test services wait for Nmap; Mail DNS records takes the scope's domains.
+    assert "Run Nmap first. Infrastructure tools appear here once non-web services are found." in infra_group
+    for module_id in ("ssh-audit", "smtp", "nuclei-network", "testssl"):   # testssl's TLS services panel too
+        assert f'data-module="{module_id}"' not in infra_group
+    assert 'data-module="mail-dns"' in infra_group and "These don't need Nmap" in infra_group
     assert "Add the mail domain" in panel(page, "mail-dns")     # 127.0.0.1 isn't a domain
+    assert "svc-section" not in infra_group
     res = client.post(f"/engagements/{eid}/modules/ssh-audit/run", data={"target": "127.0.0.1:22"})
     assert res.status_code == 400 and "Run Nmap first" in res.json()["error"]
 
@@ -88,12 +89,15 @@ def test_services_offered_by_identified_name_only(client):
 def test_out_of_scope_services_not_offered(client):
     eid = infra(client, "Infra rescoped")
     discover(client, eid)
+    assert 'data-module="ssh-audit"' in client.get(f"/engagements/{eid}").text
     client.post(f"/engagements/{eid}", data={
         "name": "Infra rescoped", "client": "ACME", "start_date": "2000-01-01", "end_date": "2999-01-01",
         "prod": "", "nonprod": "192.0.2.1", "kind": "infra"}, follow_redirects=False)
     page = client.get(f"/engagements/{eid}").text
-    assert offered(page, "ssh-audit") == []
-    assert "identified an in-scope SSH service (ssh)" in panel(page, "ssh-audit")
+    assert "Nmap found services, but none of them are in scope." in page
+    assert 'data-module="ssh-audit"' not in page
+    res = client.post(f"/engagements/{eid}/modules/ssh-audit/run", data={"target": "127.0.0.1:2222"})
+    assert res.status_code == 400
 
 
 def test_port_number_guesses_are_not_used(client):
