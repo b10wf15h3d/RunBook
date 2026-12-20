@@ -49,7 +49,8 @@ class WhatWebModule(Module):
     order = 20
     web_family = "fingerprint"
     apt_package = "whatweb"
-    expected_flags = ("-a", "--log-json", "--proxy")
+    expected_flags = ("-a", "--log-json", "--proxy", "--header")
+    auth_header_flag = "--header"
 
     def help_command(self) -> list[str]:
         return ["whatweb", "--help"]

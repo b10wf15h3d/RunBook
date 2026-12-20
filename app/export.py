@@ -229,6 +229,17 @@ def build_zip(session: Session, engagement: Engagement, include_evidence: bool =
             if active:
                 readme += ["", "Jobs still queued or running at export time (their evidence may be incomplete): "
                            + ", ".join(f"#{j.id}" for j in active)]
+            authed = [j for j in jobs if j.auth_name]
+            if authed:
+                readme += ["", "Authenticated jobs: " + ", ".join(f"#{j.id} ({j.auth_name})" for j in authed) + ".",
+                           "RunBook writes session values as placeholders such as «Name: Cookie» in commands, "
+                           "stdout.log and findings, but tools' own output files are kept as the tools wrote them"
+                           + (", so evidence from these jobs may contain session cookies or tokens. Treat this "
+                              "export as sensitive." if include_evidence else ".")]
+            expired = [j for j in jobs if j.session_failed_at]
+            if expired:
+                readme += ["Jobs whose session expired while they ran (later results may be unauthenticated): "
+                           + ", ".join(f"#{j.id}" for j in expired) + "."]
             w.text("README.txt", "\n".join(readme) + "\n")
             w.text("engagement.json", json.dumps(engagement_info(session, engagement), indent=2) + "\n")
             w.text("findings/issues.csv", issues_csv(session, engagement))
@@ -236,12 +247,15 @@ def build_zip(session: Session, engagement: Engagement, include_evidence: bool =
             w.text("findings/findings.json", json.dumps(findings_json(session, engagement), indent=2) + "\n")
             w.text("findings/findings.md", findings_markdown(session, engagement))
             w.text("jobs.csv", _csv([["job_id", "tool", "target", "status", "exit_code", "created", "started",
-                                      "finished", "parse_status", "summary", "command", "evidence"]] + [
+                                      "finished", "parse_status", "summary", "command", "evidence",
+                                      "authentication", "session_expired"]] + [
                 [j.id, tool_name(j.module), j.target, j.status, j.exit_code, j.created_at.isoformat(timespec="seconds"),
                  j.started_at.isoformat(timespec="seconds") if j.started_at else "",
                  j.finished_at.isoformat(timespec="seconds") if j.finished_at else "", j.parse_status, j.summary,
                  command_text(json.loads(j.command or "[]")),
-                 evidence_path(j) if include_evidence else ""] for j in jobs]))
+                 evidence_path(j) if include_evidence else "",
+                 j.auth_name + (" (Burp keeps the session)" if j.auth_mode == "burp" else ""),
+                 j.session_failed_at.isoformat(timespec="seconds") if j.session_failed_at else ""] for j in jobs]))
             w.text("activity.csv", _csv([["time", "action", "detail"]] + [
                 [a.ts.isoformat(timespec="seconds"), a.action, a.detail] for a in activity]))
             if include_evidence:

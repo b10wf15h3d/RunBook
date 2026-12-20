@@ -66,7 +66,9 @@ class WpscanModule(Module):
     apt_package = "wpscan"
     expected_flags = ("--url", "--format", "--output", "--enumerate", "--detection-mode", "--plugins-detection",
                       "--themes-detection",
-                      "--throttle", "--disable-tls-checks", "--proxy")
+                      "--throttle", "--disable-tls-checks", "--proxy", "--headers")
+    auth_header_flag = "--headers"
+    auth_headers_joined = True
     version_pattern = r"\d+\.\d+"
     no_targets_text = ("Run WhatWeb or httpx on your web targets first. WPScan is offered the in-scope web targets "
                        "where either of them detected WordPress.")

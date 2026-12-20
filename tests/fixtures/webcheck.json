@@ -1,0 +1,156 @@
+{
+  "tool": "runbook-webcheck",
+  "version": "1.0",
+  "status": "completed",
+  "error": "",
+  "target": "https://portal.example.test/",
+  "started": "2026-12-20T18:21:22",
+  "finished": "2026-12-20T18:21:22",
+  "checks": [
+    "cookies",
+    "cors",
+    "methods",
+    "redirect",
+    "securitytxt",
+    "hostheader"
+  ],
+  "pages": [
+    "https://portal.example.test/",
+    "https://portal.example.test/api/account",
+    "https://portal.example.test/api/orders"
+  ],
+  "requests": 25,
+  "proxy": "",
+  "headers": [],
+  "issues": [
+    {
+      "check": "cookies",
+      "key": "cookie-flags:session:secure,httponly,samesite",
+      "title": "Session cookie without Secure, HttpOnly or SameSite: session",
+      "severity": "unrated",
+      "url": "https://portal.example.test/",
+      "detail": "Set-Cookie: session=\u2026; path=/\nSeen on https://portal.example.test/",
+      "requests": [
+        1
+      ]
+    },
+    {
+      "check": "cookies",
+      "key": "cookie-flags:csrftoken:secure",
+      "title": "Cookie without Secure: csrftoken",
+      "severity": "unrated",
+      "url": "https://portal.example.test/",
+      "detail": "Set-Cookie: csrftoken=\u2026; path=/; samesite=Lax\nSeen on https://portal.example.test/",
+      "requests": [
+        1
+      ]
+    },
+    {
+      "check": "cookies",
+      "key": "cookie-prefix:__host-id",
+      "title": "__Host- cookie breaks the prefix rules: __Host-id",
+      "severity": "unrated",
+      "url": "https://portal.example.test/",
+      "detail": "Set-Cookie: __Host-id=\u2026; path=/app; secure\nSeen on https://portal.example.test/\n__Host- cookies must be Secure, have Path=/ and no Domain.",
+      "requests": [
+        1
+      ]
+    },
+    {
+      "check": "cookies",
+      "key": "cookies-set",
+      "title": "Cookies set (4)",
+      "severity": "info",
+      "url": "https://portal.example.test/",
+      "detail": "session                  (no flags)                         Path=/\ncsrftoken                SameSite=Lax                       Path=/\nlang                     Secure HttpOnly SameSite=Lax       Path=/\n__Host-id                Secure                             Path=/app",
+      "requests": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "check": "cors",
+      "key": "cors-any-origin-credentials",
+      "title": "CORS: any origin is trusted, with credentials (2 endpoints)",
+      "severity": "unrated",
+      "url": "https://portal.example.test/api/account",
+      "detail": "Origin sent: https://runbook-cors-check.invalid\nEndpoints: /api/account, /api/orders\nResponse: Access-Control-Allow-Origin: https://runbook-cors-check.invalid\n          Access-Control-Allow-Credentials: true",
+      "requests": [
+        9,
+        14
+      ]
+    },
+    {
+      "check": "methods",
+      "key": "methods-allowed",
+      "title": "HTTP methods allowed: GET, POST, OPTIONS, TRACE, PUT",
+      "severity": "info",
+      "url": "https://portal.example.test/",
+      "detail": "OPTIONS / \u2192 200, Allow: GET, POST, OPTIONS, TRACE, PUT\nCheck manually whether PUT works without authorisation.",
+      "requests": [
+        19
+      ]
+    },
+    {
+      "check": "methods",
+      "key": "trace-enabled",
+      "title": "TRACE method enabled (request echoed)",
+      "severity": "unrated",
+      "url": "https://portal.example.test/",
+      "detail": "TRACE / \u2192 200, and the body echoes the request, including the test header X-RunBook-Trace (cross-site tracing).",
+      "requests": [
+        20
+      ]
+    },
+    {
+      "check": "redirect",
+      "key": "http-not-redirected",
+      "title": "HTTP not redirected to HTTPS",
+      "severity": "unrated",
+      "url": "http://portal.example.test",
+      "detail": "GET http://portal.example.test \u2192 200 OK: the page is served over plain HTTP (no redirect to https://)",
+      "requests": [
+        21
+      ]
+    },
+    {
+      "check": "hostheader",
+      "key": "host-header-reflected",
+      "title": "Host header is reflected in the Location header",
+      "severity": "unrated",
+      "url": "https://portal.example.test/",
+      "detail": "GET / with Host: runbook-host-check.invalid \u2192 302, Location: https://runbook-host-check.invalid/login\nCheck for password-reset poisoning, cache poisoning and routing to other hosts.",
+      "requests": [
+        22
+      ]
+    },
+    {
+      "check": "hostheader",
+      "key": "forwarded-host-reflected",
+      "title": "X-Forwarded-Host header is reflected in the page",
+      "severity": "unrated",
+      "url": "https://portal.example.test/",
+      "detail": "GET / with X-Forwarded-Host: runbook-fwd-check.invalid \u2192 200\nCheck for password-reset poisoning, cache poisoning and routing to other hosts.",
+      "requests": [
+        23
+      ]
+    },
+    {
+      "check": "securitytxt",
+      "key": "securitytxt-missing",
+      "title": "No security.txt",
+      "severity": "info",
+      "url": "https://portal.example.test",
+      "detail": "/.well-known/security.txt and /security.txt didn't return one (RFC 9116).",
+      "requests": [
+        24,
+        25
+      ]
+    }
+  ],
+  "inconclusive": [],
+  "skipped": [],
+  "passed": []
+}

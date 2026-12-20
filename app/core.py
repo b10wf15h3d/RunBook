@@ -6,14 +6,16 @@ import json
 import re
 import shlex
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sqlmodel import Session, col, select
 
 from app.config import settings
 from app.db import log_activity
-from app.models import Engagement, Job, ScopeEntry, Service
+from app.models import AuthProfile, Engagement, Job, ScopeEntry, Service
+from app.auth import choice_label as auth_choice_label, exclude_list, placeholder_headers
+from app.auth import profiles_for as auth_profiles_for, unusable as auth_unusable
 from app.scope import ScopeError, ScopeResult, check_target, in_scope, normalise, parse_target, service_target
 from modules.base import Context, Module
 
@@ -140,6 +142,19 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
     if module.sweep and seen:
         # One target for all of them first; it's production if any of them is.
         return [(SWEEP_TARGET, any(seen.values()))] + list(seen.items())
+    return list(seen.items())
+
+
+def web_url_choices(session: Session, engagement: Engagement) -> list[tuple[str, bool]]:
+    """In-scope web targets an authentication profile can apply to, as (url, production): the URLs any
+    web tool that takes a profile is offered."""
+    from app.registry import all_modules
+    seen: dict[str, bool] = {}
+    for module in all_modules():
+        if module.supports_auth and not module.cms and module_allowed(engagement, module):
+            for target, production in target_choices(session, engagement, module):
+                if "://" in target:
+                    seen.setdefault(target, production)
     return list(seen.items())
 
 
@@ -299,13 +314,17 @@ class Prepared:
     reason: str
     blocked: list[str]          # why the job can't run yet (e.g. no wordlists); empty when it can
     installed: bool = True      # the tool is on PATH; Run is disabled when it isn't
+    auth_profile: AuthProfile | None = None             # the authentication profile chosen, if any
+    auth_choices: list[tuple[int, str]] = field(default_factory=list)   # (id, label) offered for this target
 
 
 def prepare(session: Session, engagement: Engagement, module: Module, target: str,
-            submitted: dict[str, str], use_defaults: bool = False, for_display: bool = False) -> Prepared:
+            submitted: dict[str, str], use_defaults: bool = False, for_display: bool = False,
+            auth: str = "") -> Prepared:
     """Validate a module request and build its command. Used for both the preview and the real run.
     for_display lets the panel and preview show an option that has no choices yet (such as no
-    wordlists installed) instead of failing; the job itself is still refused in that case."""
+    wordlists installed) instead of failing; the job itself is still refused in that case.
+    auth is the id of an authentication profile to run with; "" (the default) runs unauthenticated."""
     check_module_allowed(engagement, module)
     choices = dict(target_choices(session, engagement, module))
     if not choices:
@@ -337,11 +356,30 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
     blocked += module.blocked(options)
     svc = service_at(session, engagement.id, target)
     detected = sorted(cms_for_target(target, cms_found(session, engagement.id, module.cms))) if module.cms else []
+    crawl_job, crawl_file = latest_crawl(session, engagement.id, target) if module.wants_crawl else (None, "")
+    entries = scope_entries(session, engagement.id)
+    offered = auth_profiles_for(session, engagement, module, target)
+    profile = None
+    if auth:
+        profile = next((p for p in offered if str(p.id) == str(auth)), None)
+        if profile is None:
+            raise ValueError("That authentication profile isn't offered for this target")
+        reason = auth_unusable(profile, engagement)
+        if reason:
+            blocked.append(reason)
     ctx = Context(proxy=engagement.proxy if module.supports_proxy else "", production=production,
                   web_services=web_services_on(session, engagement.id, target) if module.target_type == "host" else [],
                   service_name=svc.name if svc else "", service_tls=bool(svc and svc.tls), detected_cms=detected,
-                  sweep_targets=members)
+                  sweep_targets=members, crawl_file=crawl_file, crawl_job=crawl_job,
+                  allowed=lambda other: check_target(engagement, entries, other).allowed,
+                  exclude_paths=exclude_list(profile))
     command = module.build_command(target, options, ctx)
+    if profile is not None:
+        # Placeholders for the header values; the job runner fills in the real ones when the tool starts.
+        extra = module.auth_args(placeholder_headers(profile) if not profile.cleared else [])
+        if ctx.exclude_paths:
+            extra += module.exclude_args(target, ctx.exclude_paths)
+        command = command[:1] + extra + command[1:]
 
     warnings = []
     installed = module.installed()
@@ -354,8 +392,49 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
         warnings.append("This tool can't use the engagement's proxy, so its traffic won't appear in Burp")
     elif engagement.proxy and "://" not in target and module.target_type != "host":
         warnings.append("This is a non-web service, so its traffic isn't sent through the engagement's proxy")
+    warnings += module.notes(target, options, ctx)
+    if profile is not None:
+        warnings += auth_notes(module, profile)
     return Prepared(target, options, command, production, warnings, result.allowed, result.reason, blocked,
-                    installed)
+                    installed, profile, [(p.id, auth_choice_label(p, engagement)) for p in offered])
+
+
+def latest_crawl(session: Session, engagement_id: int, target: str) -> tuple[int | None, str]:
+    """(job id, path of katana.jsonl) of the latest finished Katana job whose crawl covers this web target:
+    the same scheme, host and port, crawled from the target's path or one above it. Katana stays beneath
+    the URL it starts from, so a crawl of https://host covers https://host/app, but not the reverse."""
+    try:
+        t = parse_target(target)
+    except ScopeError:
+        return None, ""
+    if t.kind != "url":
+        return None, ""
+    jobs = session.exec(select(Job).where(Job.engagement_id == engagement_id, Job.module == "katana",
+                                          Job.status == "finished").order_by(col(Job.id).desc()))
+    for job in jobs:
+        try:
+            k = parse_target(job.target)
+        except ScopeError:
+            continue
+        if k.kind != "url" or (k.scheme, k.host, k.effective_port) != (t.scheme, t.host, t.effective_port):
+            continue
+        base = k.path.rstrip("/")
+        if base and t.path.rstrip("/") != base and not t.path.startswith(base + "/"):
+            continue
+        path = Path(job.folder) / "katana.jsonl" if job.folder else None
+        if path and path.is_file():
+            return job.id, str(path)
+    return None, ""
+
+
+def check_command_targets(engagement: Engagement, entries: list[ScopeEntry], module: Module,
+                          command: list[str]) -> str:
+    """Scope and dates for anything else the command touches (Module.command_targets). Returns a reason, or ""."""
+    for other in module.command_targets(command):
+        result = check_target(engagement, entries, other)
+        if not result.allowed:
+            return f"{other}: {result.reason}"
+    return ""
 
 
 def has_url_entries(session: Session, engagement_id: int) -> bool:
@@ -438,7 +517,8 @@ def queued_job_check(session: Session, engagement: Engagement, module: Module, t
     result = check_target(engagement, entries, target)
     if not result.allowed:
         return result.reason
-    return start_check(session, engagement, module, target)
+    return start_check(session, engagement, module, target) or check_command_targets(engagement, entries, module,
+                                                                                         command)
 
 
 def web_services_on(session: Session, engagement_id: int, target: str) -> list[str]:
@@ -499,25 +579,54 @@ def command_text(command: list[str]) -> str:
     return shlex.join(command)
 
 
+def auth_notes(module: Module, profile: AuthProfile) -> list[str]:
+    """Notes under the command preview when a job runs with an authentication profile."""
+    every = f"every {profile.interval} minutes while it runs, " if profile.interval else ""
+    if profile.mode == "burp":
+        notes = [f"Runs as {profile.name}: no session headers are added, because Burp's session handling rules add "
+                 "them. Make sure the rule's scope includes this tool's traffic."]
+    else:
+        notes = [f"Runs as {profile.name}."]
+    if profile.check_url:
+        notes[0] += (f" The session is checked before the job starts, {every}and after it ends. If it expires, "
+                     f"the job {'is stopped' if profile.on_expiry == 'stop' else 'records when'}.")
+    else:
+        notes[0] += " This profile has no logged-in check, so RunBook can't tell if the session expires."
+    paths = exclude_list(profile)
+    if paths and module.excludes_paths:
+        notes.append(f"Never requests: {', '.join(paths)}.")
+    elif paths:
+        notes.append(f"{module.name} can't be told to skip paths, so it may request {', '.join(paths)} and end the "
+                     "session or change data.")
+    return notes
+
+
 def create_job(session: Session, engagement: Engagement, module: Module, target: str,
-               submitted: dict[str, str]) -> Job:
+               submitted: dict[str, str], auth: str = "") -> Job:
     """Run every check, then save a queued job. Raises ValueError with a reason if anything fails."""
-    prepared = prepare(session, engagement, module, target, submitted)
+    prepared = prepare(session, engagement, module, target, submitted, auth=auth)
     if not prepared.allowed:
         raise ValueError(prepared.reason)
     if not module.installed():
         raise ValueError(f"{module.binary} is not installed or not on PATH")
     if prepared.blocked:
         raise ValueError(prepared.blocked[0])
+    reason = check_command_targets(engagement, scope_entries(session, engagement.id), module, prepared.command)
+    if reason:
+        raise ValueError(reason)
+    profile = prepared.auth_profile
     job = Job(
         engagement_id=engagement.id, module=module.id, target=prepared.target,
         options=json.dumps(prepared.options), command=json.dumps(prepared.command),
+        auth_profile_id=profile.id if profile else None, auth_name=profile.name if profile else "",
+        auth_mode=profile.mode if profile else "",
     )
     session.add(job)
     session.commit()
     session.refresh(job)
     log_activity(session, engagement.id, "job queued",
-                 f"Job #{job.id} {module.name} on {job.target}: {command_text(prepared.command)}")
+                 f"Job #{job.id} {module.name} on {job.target}" + (f" as {profile.name}" if profile else "")
+                 + f": {command_text(prepared.command)}")
     return job
 
 
@@ -547,7 +656,7 @@ def delete_engagement(session: Session, engagement: Engagement, delete_evidence:
     jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement.id)))
     folders = [Path(j.folder) for j in jobs if j.folder]
     finding_count = 0
-    for model in (Finding, Service, Job, ScopeEntry, Activity):
+    for model in (Finding, Service, Job, ScopeEntry, AuthProfile, Activity):
         for row in session.exec(select(model).where(model.engagement_id == engagement.id)):
             finding_count += model is Finding
             session.delete(row)
