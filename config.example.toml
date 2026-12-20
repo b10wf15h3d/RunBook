@@ -15,6 +15,13 @@ logs_dir = "logs"
 # RunBook's own records: engagements, scope, jobs, findings and the activity log.
 database = "runbook.db"
 
+# Backups of the database and evidence, made from the Backups page. Keep a copy off this box too:
+# download one through the tunnel, or point this at an external or encrypted drive.
+backup_dir = "backups"
+
+# How many backups to keep. When a new one is made, older ones beyond this are deleted.
+backup_keep = 10
+
 # Folders searched (not recursively) for .txt wordlists offered in the Feroxbuster panel.
 wordlist_dirs = [
   "/usr/share/seclists/Discovery/Web-Content",

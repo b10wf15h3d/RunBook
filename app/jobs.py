@@ -63,6 +63,8 @@ class JobRunner:
         self._stop_requested: set[int] = set()
         self._expired_stop: set[int] = set()     # jobs stopped because their session expired
         self._thread: threading.Thread | None = None
+        self._resume = threading.Event()   # cleared while a backup is being restored
+        self._resume.set()
 
     # --- control --------------------------------------------------------------
     def start(self) -> None:
@@ -86,6 +88,22 @@ class JobRunner:
     @property
     def current_job(self) -> int | None:
         return self._current
+
+    @property
+    def paused(self) -> bool:
+        return not self._resume.is_set()
+
+    def pause(self) -> None:
+        """Hold the queue: no new job starts until resume(). Used while a backup is restored."""
+        self._resume.clear()
+
+    def resume(self) -> None:
+        self._resume.set()
+
+    def forget_all(self) -> None:
+        """Drop all kept live output, after the database was replaced by a restore."""
+        with self._lock:
+            self._output.clear()
 
     def stop(self, job_id: int) -> bool:
         with session_scope() as session:
@@ -190,6 +208,7 @@ class JobRunner:
     def _worker(self) -> None:
         while True:
             job_id = self._queue.get()
+            self._resume.wait()
             try:
                 self._run(job_id)
             except Exception:

@@ -18,6 +18,7 @@ _tmp = Path(tempfile.mkdtemp(prefix="runbook-test-"))
     f'bind = "127.0.0.1"\nport = 8000\nresults_dir = "{_tmp / "results"}"\n'
     f'database = "{_tmp / "test.db"}"\nlogs_dir = "{_tmp / "logs"}"\n'
     f'wordlist_dirs = ["{_tmp / "wordlists"}"]\n'
+    f'backup_dir = "{_tmp / "backups"}"\n'
 )
 os.environ["RUNBOOK_CONFIG"] = str(_tmp / "config.toml")
 for _tool in (ROOT / "tests" / "fakebin").iterdir():

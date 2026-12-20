@@ -344,3 +344,25 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .inline-row > .fixed { flex: 0 0 auto; width: auto; }
 .auth-badge { font-weight: 400; }
 @media (max-width: 1000px) { .auth-row { grid-template-columns: 22px 1fr; } .auth-row > :nth-child(n+3) { grid-column: 2; } }
+
+/* Backups page, and the last-backup line on the engagements list */
+.backup-status { display: flex; align-items: center; gap: 10px; white-space: normal; margin: 12px 0 4px; font-size: 13px; }
+.backup-intro { margin: 6px 0 0; }
+.backup-heading { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+.backup-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 760px) { .backup-choices { grid-template-columns: 1fr; } }
+.backup-choice { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.backup-choice:has(input:checked) { border-color: var(--accent); background: var(--accent-bg); }
+.backup-check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin: 12px 0 0; }
+.backup-note { white-space: normal; margin-top: 10px; }
+.backup-actions { margin-top: 12px; }
+.backup-notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.backup-inline { display: inline; margin: 0; }
+.restore-dialog { max-width: 640px; }
+.restore-dialog .note { white-space: normal; margin: 8px 0 0; }
+.restore-dialog .note-danger { white-space: pre-wrap; }
+.restore-dialog .table { margin: 8px 0; }
+.checks { list-style: none; padding: 0; margin: 8px 0; font-size: 13px; }
+.checks li { padding: 2px 0; }
+.check-ok { color: var(--success); font-weight: 700; margin-right: 4px; }
+.restore-confirm { display: flex; flex-direction: column; gap: 4px; margin: 12px 0 10px; font-size: 13px; }

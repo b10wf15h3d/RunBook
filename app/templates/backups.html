@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block title %}Backups · RunBook{% endblock %}
+{% block content %}
+{% if created %}<div class="alert alert-success">Backup saved: <span class="mono">{{ created }}</span>. Download a copy to keep it off this box.</div>{% endif %}
+{% if restored %}<div class="alert alert-success">Restored <span class="mono">{{ restored }}</span>. The state before it was saved as a <em>Before restore</em> backup. Details are on the <a href="/activity">App activity</a> page.</div>{% endif %}
+{% if deleted %}<div class="alert alert-success">Deleted <span class="mono">{{ deleted }}</span>.</div>{% endif %}
+{% if verified %}<div class="alert alert-success"><span class="mono">{{ verified }}</span> checked: every file matches its SHA-256 and the database passed SQLite's integrity check.</div>{% endif %}
+{% if check_error %}<div class="alert alert-danger">Check failed: {{ check_error }}</div>{% endif %}
+{% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+
+<section class="card">
+  <div class="row"><h1>Backups</h1><span class="spacer"></span><a class="button" href="/activity">App activity</a></div>
+  <p class="muted small backup-intro">A backup is one zip: a consistent copy of RunBook's database, the evidence folders, and a manifest with the SHA-256 of every file. Restoring checks it first and backs up the current database before changing anything.</p>
+</section>
+
+<section class="card">
+  <h2 class="backup-heading">Back up now</h2>
+  <form method="post" action="/backups" id="backup-form">
+    <div class="backup-choices">
+      <label class="backup-choice"><input type="radio" name="contents" value="full" checked>
+        <span><strong>Database and evidence</strong><br><span class="small muted">Engagements, scope, jobs, findings, triage notes, activity logs, and every job folder (raw output, screenshots). About <strong>{{ estimate.full|filesize }}</strong>{% if estimate.roots %} across {{ estimate.roots }} evidence folder{{ '' if estimate.roots == 1 else 's' }}{% endif %}.</span></span></label>
+      <label class="backup-choice"><input type="radio" name="contents" value="database">
+        <span><strong>Database only</strong><br><span class="small muted">Everything except raw evidence. About <strong>{{ estimate.db|filesize }}</strong>. Findings still link to evidence files, which won't be in the backup.</span></span></label>
+    </div>
+    <label class="backup-check"><input type="checkbox" name="include_auth" value="1">
+      <span>Include authentication profile values (session cookies, tokens, API keys)<br><span class="small muted">Off: the values are left out, and those profiles come back as <em>Cleared</em> after a restore; enter them again. On: the zip holds live client credentials.</span></span></label>
+    {% if active %}
+    <div class="note backup-note">{% for j in active[:3] %}{{ 'A job is ' if loop.first else '' }}{{ j.status }} (#{{ j.id }} {{ j.module }} on {{ j.target }}){{ ', ' if not loop.last else '' }}{% endfor %}{% if active|length > 3 %} and {{ active|length - 3 }} more{% endif %}. The database copy is consistent, but a running job's evidence folder may be incomplete. The manifest records this.</div>
+    {% endif %}
+    <div class="row backup-actions"><button class="button primary" type="submit">Create backup</button>
+      <span class="small muted">Saved to <span class="mono">{{ folder }}/</span></span></div>
+  </form>
+</section>
+
+<section class="card table-card">
+  <div class="card-head row"><strong>Saved backups</strong><span class="spacer"></span>
+    <span class="small muted">{{ rows|length }} backup{{ '' if rows|length == 1 else 's' }} · {{ total|filesize }}{% if free is not none %} · free space on this disk {{ free|filesize }}{% endif %}</span></div>
+  {% if rows %}
+  <table class="table">
+    <thead><tr><th>Created</th><th>Kind</th><th>Contents</th><th>Size</th><th>Check</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    {% set m = r.manifest %}
+    <tr>
+      <td class="nowrap">{{ r.created.strftime('%d %b %Y %H:%M') }}</td>
+      <td>{% if not m %}<span class="pill pill-neutral">—</span>{% elif m.kind == 'pre_restore' %}<span class="pill pill-pending">Before restore</span>{% else %}<span class="pill pill-accent">Manual</span>{% endif %}</td>
+      <td>{% if m %}{{ m.counts.engagements }} engagement{{ '' if m.counts.engagements == 1 else 's' }} · {{ m.counts.jobs }} job{{ '' if m.counts.jobs == 1 else 's' }} · {{ m.counts.findings }} finding{{ '' if m.counts.findings == 1 else 's' }}
+        <br><span class="small muted">{{ 'Database and evidence' if m.contents == 'full' else 'Database only' }} · auth values {{ 'included' if m.auth_values else 'left out' }}{% if m.kind == 'pre_restore' %} · made automatically before a restore{% endif %}{% if m.active_jobs %} · made while {{ m.active_jobs|length }} job{{ '' if m.active_jobs|length == 1 else 's' }} {{ 'was' if m.active_jobs|length == 1 else 'were' }} queued or running{% endif %}</span>
+        <br><span class="small muted mono">{{ r.name }}</span>
+        {% else %}<span class="muted">{{ r.name }}: {{ r.error }}</span>{% endif %}</td>
+      <td class="nowrap">{{ r.size|filesize }}</td>
+      <td>{% if not m %}<span class="pill pill-danger">Unreadable</span>
+        {% elif r.check and r.check.ok %}<span class="pill pill-ok" title="Checked {{ r.check.at.replace('T', ' ') }}">✓ Verified</span>
+        {% elif r.check %}<span class="pill pill-danger" title="{{ r.check.reason }}">Check failed</span>
+        {% else %}<span class="pill pill-neutral">Not checked</span>{% endif %}</td>
+      <td class="actions">
+        {% if m %}
+        <a class="button small-button" href="/backups/{{ r.name }}/download">Download</a>
+        <form method="post" action="/backups/{{ r.name }}/verify" class="backup-inline"><button class="button small-button" type="submit">Verify</button></form>
+        <a class="button small-button" href="/backups/{{ r.name }}/restore">Restore…</a>
+        {% endif %}
+        <form method="post" action="/backups/{{ r.name }}/delete" class="backup-inline confirm-delete" data-name="{{ r.name }}"><button class="button small-button danger" type="submit">Delete</button></form>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="pad muted">No backups yet.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <ul class="small muted backup-notes">
+    <li><strong>Keep a copy off this box.</strong> Backups here don't survive losing the Kali box. <em>Download</em> copies one to your laptop through the SSH tunnel, or set <span class="mono">backup_dir</span> in <span class="mono">config.toml</span> to an external or encrypted drive.</li>
+    <li><strong>Kept:</strong> the newest {{ keep }} backups (<span class="mono">backup_keep</span>) and {{ pre_restore_keep }} before-restore backups. Older ones are deleted when a new one is made.</li>
+    <li><strong>Restoring</strong> puts each job's evidence back where it was. If that folder isn't available (an unmounted drive, or another machine), it goes under <span class="mono">results/restored-&lt;time&gt;/</span> instead and the engagement is pointed at it. Existing evidence files are never overwritten.</li>
+    <li>Backups, restores and deletions are recorded on the App activity page. The backups folder is excluded from Git, and its files are readable only by you.</li>
+  </ul>
+</section>
+
+{% if plan_name %}
+<dialog class="dialog restore-dialog" id="restore-dialog" aria-labelledby="restore-title">
+  {% if plan_error %}
+  <h2 id="restore-title">Can't restore {{ plan_name }}</h2>
+  <div class="note note-danger">{{ plan_error }}</div>
+  <p class="small muted">Nothing was changed.</p>
+  <div class="row"><a class="button" href="/backups">Close</a></div>
+  {% else %}
+  {% set m = plan.manifest %}
+  <h2 id="restore-title">Restore the backup from {{ plan.created.strftime('%d %b %Y %H:%M') if plan.created else plan_name }}?</h2>
+  <ul class="checks">
+    <li><span class="check-ok">✓</span> Manifest found, made by RunBook (database version {{ m.db_user_version }})</li>
+    <li><span class="check-ok">✓</span> Database SHA-256 matches; SQLite integrity check: ok</li>
+    {% if m.contents == 'full' %}
+    <li><span class="check-ok">✓</span> {{ m.files|length - 1 }} evidence file{{ '' if m.files|length == 2 else 's' }} match the manifest's SHA-256</li>
+    {% else %}
+    <li><span class="muted">–</span> Database only: evidence on disk is left as it is</li>
+    {% endif %}
+  </ul>
+  <table class="table restore-counts"><thead><tr><th></th><th>Now</th><th>In the backup</th></tr></thead><tbody>
+    {% for key, label in (('engagements', 'Engagements'), ('jobs', 'Jobs'), ('findings', 'Findings')) %}
+    {% set a = plan.now[key] %}{% set b = plan.backup.get(key, 0) %}
+    <tr><td>{{ label }}</td><td>{{ a }}</td><td>{{ b }}{% if b < a %} <span class="small warn">{{ a - b }} fewer</span>{% elif b > a %} <span class="small muted">{{ b - a }} more</span>{% endif %}</td></tr>
+    {% endfor %}
+  </tbody></table>
+  {% if plan.evidence %}
+  <table class="table restore-evidence"><thead><tr><th>Evidence folder</th><th>Restored to</th></tr></thead><tbody>
+    {% for ev in plan.evidence %}
+    <tr><td>{{ ev.engagement_name }}</td>
+      <td><span class="mono">{{ ev.target_root }}</span><br>
+        {% if ev.conflicts %}<span class="small warn">{{ ev.conflicts|length }} file{{ '' if ev.conflicts|length == 1 else 's' }} already there with different content</span>
+        {% elif ev.fallback %}<span class="small warn">original path {{ ev.original_root }} {{ ev.reason }}, so restored under results/ and the engagement's folder updated</span>
+        {% else %}<span class="small muted">original path · {% if ev.files_to_add %}{{ ev.files_to_add }} file{{ '' if ev.files_to_add == 1 else 's' }} to add{% if ev.files_present %}, {{ ev.files_present }} already there and identical{% endif %}{% elif ev.files_present %}all {{ ev.files_present }} file{{ '' if ev.files_present == 1 else 's' }} already there and identical{% else %}nothing to add{% endif %}</span>{% endif %}</td></tr>
+    {% endfor %}
+  </tbody></table>
+  {% endif %}
+  {% if plan.conflicts %}
+  <div class="note note-danger">These files already exist with different content. Evidence is never overwritten, so this backup can't be restored until they're moved:
+{% for c in plan.conflicts[:10] %}{{ c }}
+{% endfor %}{% if plan.conflicts|length > 10 %}and {{ plan.conflicts|length - 10 }} more{% endif %}</div>
+  <div class="row"><a class="button" href="/backups">Close</a></div>
+  {% else %}
+  <div class="note">RunBook's database is replaced with the backup's.{% if m.contents != 'full' and plan.backup.get('jobs', 0) < plan.now.jobs %} Newer jobs' evidence folders stay on disk but won't be listed.{% endif %} Evidence files are only ever added: an existing file is never overwritten. Before anything changes, the current database is backed up as <strong>Before restore</strong>, so you can undo this{% if not m.auth_values %}; authentication values are left out of both{% endif %}.</div>
+  {% if active %}
+  <div class="note note-danger">A job is queued or running. Stop it (or use Stop everything) before restoring.</div>
+  {% else %}
+  <div class="note note-info">The queue is paused while the restore runs.</div>
+  {% endif %}
+  <form method="post" action="/backups/{{ plan_name }}/restore" class="restore-form">
+    <label class="restore-confirm"><span>Type <strong>restore</strong> to confirm</span>
+      <input name="confirm" autocomplete="off" spellcheck="false" aria-label="Type restore to confirm"></label>
+    {% if confirm_error %}<div class="note note-danger">Type <strong>restore</strong> to confirm. Nothing was restored.</div>{% endif %}
+    <div class="row"><button class="button danger" type="submit" {% if active %}disabled{% endif %}>Restore</button>
+      <a class="button" href="/backups">Cancel</a></div>
+  </form>
+  {% endif %}
+  {% endif %}
+</dialog>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ asset('backups.js') }}"></script>
+{% endblock %}

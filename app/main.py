@@ -6,6 +6,8 @@ import hashlib
 import json
 import mimetypes
 import re
+import shutil
+import sqlite3
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
@@ -28,7 +30,7 @@ from app.jobs import ACTIVE, runner
 from app.models import Activity, AuthProfile, Engagement, Finding, Job, ScopeEntry, Service
 from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
-from app import auth, export, toolcheck
+from app import auth, backup, export, toolcheck
 from app.sections import infra_services_found, infra_sections, web_sections
 from app.views import findings_view, map_view, services_view, tab_counts
 
@@ -68,6 +70,16 @@ def asset(name: str) -> str:
     return f"/static/{name}?v={cached[1]}"
 
 
+def filesize(size: int | float) -> str:
+    """1.4 GB, 11 MB, 512 KB: sizes for the Backups page."""
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit in ("bytes", "KB", "MB") or size >= 10 else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} GB"
+
+
+templates.env.filters["filesize"] = filesize
 templates.env.globals.update(TRIAGE=TRIAGE, engagement_status=engagement_status, ENGAGEMENT_TYPES=ENGAGEMENT_TYPES,
                              engagement_type=engagement_type, asset=asset)
 
@@ -107,7 +119,8 @@ def index(request: Request, session: Session = Depends(get_session)):
                 active=active, evidence_roots={e.id: engagement_folder(e) for e in engagements},
                 deleted=request.query_params.get("deleted", ""),
                 evidence=request.query_params.get("evidence", ""),
-                delete_error=request.query_params.get("delete_error", ""), error_engagement=error_engagement)
+                delete_error=request.query_params.get("delete_error", ""), error_engagement=error_engagement,
+                backup_status=backup.status_line(session))
 
 
 def _form_values(engagement: Engagement | None, entries: list[ScopeEntry]) -> dict:
@@ -574,6 +587,109 @@ def app_activity_page(request: Request, session: Session = Depends(get_session))
     return page(request, "activity.html", engagement=None, engagements=[], rows=rows)
 
 
+# --- backups --------------------------------------------------------------------
+
+def _active_jobs(session: Session) -> list[Job]:
+    return list(session.exec(select(Job).where(Job.status.in_(ACTIVE)).order_by(Job.id)))
+
+
+def _backups_page(request: Request, session: Session, **extra):
+    q = request.query_params
+    rows = backup.list_backups()
+    try:
+        free = shutil.disk_usage(backup.backup_dir()).free
+    except OSError:
+        free = None
+    return page(request, "backups.html", rows=rows, estimate=backup.estimate(session), active=_active_jobs(session),
+                folder=backup.backup_dir(), keep=settings.backup_keep, pre_restore_keep=backup.PRE_RESTORE_KEEP,
+                total=sum(r["size"] for r in rows), free=free, created=q.get("created", ""),
+                deleted=q.get("deleted", ""), verified=q.get("verified", ""), check_error=q.get("check_error", ""),
+                error=q.get("error", ""), restored=q.get("restored", ""), **extra)
+
+
+@app.get("/backups")
+def backups_page(request: Request, session: Session = Depends(get_session)):
+    return _backups_page(request, session)
+
+
+@app.post("/backups")
+def create_backup_route(contents: str = Form("full"), include_auth: str = Form("")):
+    if contents not in ("full", "database"):
+        raise HTTPException(400, "Unknown backup contents")
+    try:
+        made = backup.create_backup("manual", include_evidence=contents == "full", include_auth=include_auth == "1")
+    except (backup.BackupError, OSError, sqlite3.Error) as exc:
+        return RedirectResponse(f"/backups?error={quote(f'The backup failed: {exc}')}", status_code=303)
+    m = made.manifest
+    c = m["counts"]
+    with session_scope() as session:
+        log_activity(session, None, "backup created",
+                     f"{made.name}: {'database and evidence' if contents == 'full' else 'database only'}; "
+                     f"{c['engagements']} engagement(s), {c['jobs']} job(s), {c['findings']} finding(s); "
+                     f"{filesize(made.path.stat().st_size)}; authentication values "
+                     f"{'included' if m['auth_values'] else 'left out'}"
+                     + (f"; made while {len(m['active_jobs'])} job(s) were queued or running" if m["active_jobs"] else ""))
+    return RedirectResponse(f"/backups?created={quote(made.name)}", status_code=303)
+
+
+@app.get("/backups/{name}/download")
+def download_backup(name: str):
+    try:
+        path = backup.backup_path(name)
+    except backup.BackupError as exc:
+        raise HTTPException(404, str(exc))
+    return FileResponse(path, media_type="application/zip", filename=path.name)
+
+
+@app.post("/backups/{name}/verify")
+def verify_backup_route(name: str):
+    try:
+        ok, reason = backup.verify_and_record(name)
+    except backup.BackupError as exc:
+        raise HTTPException(404, str(exc))
+    if ok:
+        return RedirectResponse(f"/backups?verified={quote(name)}", status_code=303)
+    return RedirectResponse(f"/backups?check_error={quote(name + ': ' + reason)}", status_code=303)
+
+
+@app.get("/backups/{name}/restore")
+def restore_preview(name: str, request: Request, session: Session = Depends(get_session)):
+    """The Backups page with the restore dialog open: what was checked and what would change."""
+    try:
+        plan = backup.plan_restore(name)
+        plan_error = ""
+    except backup.BackupError as exc:
+        try:
+            backup.backup_path(name)
+        except backup.BackupError:
+            raise HTTPException(404, str(exc))
+        plan, plan_error = None, str(exc)
+    return _backups_page(request, session, plan=plan, plan_name=name, plan_error=plan_error,
+                         confirm_error=request.query_params.get("confirm_error", ""))
+
+
+@app.post("/backups/{name}/restore")
+def restore_backup_route(name: str, confirm: str = Form("")):
+    if confirm.strip().lower() != "restore":
+        return RedirectResponse(f"/backups/{quote(name)}/restore?confirm_error=1", status_code=303)
+    try:
+        backup.restore(name, runner)
+    except backup.BackupError as exc:
+        return RedirectResponse(f"/backups?error={quote(f'Nothing was restored. {exc}')}", status_code=303)
+    return RedirectResponse(f"/backups?restored={quote(name)}", status_code=303)
+
+
+@app.post("/backups/{name}/delete")
+def delete_backup_route(name: str):
+    try:
+        backup.delete(name)
+    except backup.BackupError as exc:
+        raise HTTPException(404, str(exc))
+    with session_scope() as session:
+        log_activity(session, None, "backup deleted", name)
+    return RedirectResponse(f"/backups?deleted={quote(name)}", status_code=303)
+
+
 # --- modules and jobs ----------------------------------------------------------
 
 def _option_values(request_values) -> dict[str, str]:
@@ -604,6 +720,8 @@ def preview(engagement_id: int, module_id: str, request: Request, session: Sessi
 
 @app.post("/engagements/{engagement_id}/modules/{module_id}/run")
 async def run_module(engagement_id: int, module_id: str, request: Request):
+    if runner.paused:
+        return JSONResponse({"error": "A backup is being restored. Try again when it has finished."}, status_code=409)
     form = await request.form()
     with session_scope() as session:
         engagement = get_engagement(session, engagement_id)
@@ -628,6 +746,8 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
     """Queue one job per discovered service the module is offered. Every target is checked first, and
     nothing is queued unless all of them pass. Jobs still run one at a time.
     On production targets, options with a gentler production default always use it."""
+    if runner.paused:
+        return JSONResponse({"error": "A backup is being restored. Try again when it has finished."}, status_code=409)
     form = await request.form()
     with session_scope() as session:
         engagement = get_engagement(session, engagement_id)

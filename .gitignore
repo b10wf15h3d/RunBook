@@ -1,6 +1,7 @@
 # Client data and local settings: never commit these
 results/
 logs/
+backups/
 *.db
 *.db-journal
 config.toml
