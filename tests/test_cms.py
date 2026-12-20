@@ -85,7 +85,9 @@ def test_wpscan_command_and_run(client, blog, monkeypatch):
                          params={"target": "https://blog.example.test", "reset": "1"}).json()
     cmd = preview["command"]
     assert cmd.startswith("wpscan --url https://blog.example.test --format json --output wpscan.json --no-banner")
-    assert "--no-update" in cmd and "--enumerate vp,vt,tt,cb,dbe,u,m" in cmd and "--disable-tls-checks" in cmd
+    assert "--update" in cmd.split() and "--enumerate p,t,tt,cb,dbe,bf,u1-50,m1-100" in cmd
+    assert "--detection-mode mixed" in cmd and "--plugins-detection mixed --themes-detection mixed" in cmd
+    assert "--disable-tls-checks" in cmd
     assert "--proxy http://127.0.0.1:8080" in cmd and "--api-token" not in cmd
     monkeypatch.setenv("FAKE_EXIT", "5")      # WPScan's "finished, vulnerabilities found"
     job_id, status = run(client, blog, "wpscan", "https://blog.example.test", expected_command=cmd)
@@ -101,9 +103,10 @@ def test_wpscan_needs_its_database(client, blog, monkeypatch):
     import modules.wpscan as wp
     monkeypatch.setattr(wp, "wpscan_db_present", lambda: False)
     preview = client.get(f"/engagements/{blog}/modules/wpscan/preview",
-                         params={"target": "https://blog.example.test", "reset": "1"}).json()
+                         params={"target": "https://blog.example.test", "opt_update": "no"}).json()
     assert preview["blocked"] and "database hasn't been downloaded" in preview["blocked"][0]
-    res = client.post(f"/engagements/{blog}/modules/wpscan/run", data={"target": "https://blog.example.test"})
+    res = client.post(f"/engagements/{blog}/modules/wpscan/run",
+                      data={"target": "https://blog.example.test", "opt_update": "no"})
     assert res.status_code == 400
     ok = client.get(f"/engagements/{blog}/modules/wpscan/preview",
                     params={"target": "https://blog.example.test", "opt_update": "yes"}).json()
@@ -121,7 +124,7 @@ def test_wpscan_production_defaults(client):
     preview = client.get(f"/engagements/{eid}/modules/wpscan/preview",
                          params={"target": "https://blog.example.test", "reset": "1"}).json()
     assert preview["production"]
-    for part in ("--enumerate vp,vt,u", "--detection-mode passive", "--throttle 500"):
+    for part in ("--enumerate p,t,u", "--detection-mode passive", "--plugins-detection passive", "--throttle 500"):
         assert part in preview["command"]
 
 
@@ -293,3 +296,18 @@ def test_pipx_install_with_inject_from_tool_check(client, monkeypatch):
         registry._modules.pop("needy", None)
         (Path(os.environ["FAKE_INSTALL_DIR"]) / "needy").unlink(missing_ok=True)
         toolcheck.clear_cache()
+
+
+def test_wpscan_enumeration_off(client, blog):
+    preview = client.get(f"/engagements/{blog}/modules/wpscan/preview",
+                         params={"target": "https://blog.example.test", "opt_enumerate": "off"}).json()
+    parts = preview["command"].split()
+    assert "--enumerate" not in parts and "--plugins-detection" not in parts and "--themes-detection" not in parts
+    assert "--detection-mode" in parts
+
+
+def test_wpscan_default_needs_no_token():
+    from modules.wpscan import MOST, module
+    opts = {o.name: o for o in module.options()}
+    assert opts["enumerate"].default == MOST and opts["update"].default == "yes"
+    assert not {"vp", "vt"} & set(MOST.split(","))   # vulnerable-only lists are empty without a token

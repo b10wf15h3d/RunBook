@@ -38,7 +38,7 @@ HELP = """stand-in help
 -sc -title -server -cl -location -ip -probe -td -fr -fhr -proxy, -http-proxy -ss -system-chrome -esb -ehb -srd
 --script -j, --json -t, --timeout --skip-rate-test # ssh-audit v0.0-fake
 +[no]cmd +[no]all +[no]comments +[no]question +[no]answer +timeout=### +tries=###
---url --format --output --enumerate --detection-mode --plugins-detection --throttle --disable-tls-checks --proxy
+--url --format --output --enumerate --detection-mode --plugins-detection --themes-detection --throttle --disable-tls-checks --proxy
 --number --threads --hide-progressbar --no-report --enumerate-components --random-agent
 -type, -pt
 """
