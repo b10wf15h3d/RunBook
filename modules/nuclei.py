@@ -45,6 +45,7 @@ class NucleiModule(Module):
     target_type = "url"
     supports_proxy = True
     order = 35
+    web_family = "vuln"
     apt_package = "nuclei"
     expected_flags = ("-u", "-tags", "-as", "-s", "-etags", "-rl", "-ni", "-proxy", "-duc", "-jle")
 

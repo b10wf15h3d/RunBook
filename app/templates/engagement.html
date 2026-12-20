@@ -5,7 +5,7 @@
   {% set m = p.module %}
   <div class="card panel" id="panel-{{ p.key }}" data-module="{{ m.id }}" data-panel="{{ p.key }}" data-subset="{{ p.subset }}" data-engagement="{{ engagement.id }}">
     <div class="panel-title-row"><div class="panel-title">{% if p.icon %}<svg class="svc-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ p.icon|safe }}</svg> {% endif %}{{ m.name }}{% if p.subset == 'services' and not sectioned %} <span class="muted small">· non-web TLS services</span>{% endif %}</div>
-      {% if sectioned and p.status %}<span class="pill {{ 'pill-ok' if p.runs else 'pill-neutral' }} panel-status" data-live="status-{{ p.key }}">{{ p.status }}</span>{% endif %}</div>
+      {% if sectioned and p.status %}<span class="pill pill-{{ p.status_style or ('ok' if p.runs else 'neutral') }} panel-status" data-live="status-{{ p.key }}">{{ p.status }}</span>{% endif %}</div>
     <div class="muted small">{{ m.description }}</div>
     {% set installed = m.installed() %}
     <div class="note note-danger not-installed" {% if installed %}hidden{% endif %}>{{ m.name }} isn't installed ({{ m.binary }} isn't on PATH), so it can't run yet. <a href="/tools">Install it from Tool check</a>, then reload this page.</div>
@@ -124,6 +124,41 @@
       <button class="button small-button svc-show-missing" type="button">Show them</button>
     </div>
     {% endif %}
+    </div>
+  </div>
+  {% elif g.web_sections %}
+  {% set wx = g.web_sections %}
+  <div class="svc-sections web-sections" data-anything-found="0">
+    <div class="svc-overview">
+      <span class="muted small" data-live="web-overview">{{ wx.targets }} web target{{ '' if wx.targets == 1 else 's' }} in scope. <strong>{{ wx.runs_done }} of {{ wx.runs_total }}</strong> tool run{{ '' if wx.runs_total == 1 else 's' }} done, counting each tool once per target.</span>
+      <span class="spacer"></span>
+      <span class="muted small">Click a section's title to collapse it</span>
+    </div>
+    <div class="svc-grid">
+    {% for sec in wx.sections %}
+    {% set fam = sec.family %}
+    <div class="card svc-section" data-section="web-{{ fam.id }}" data-found="{{ '1' if sec.panels else '0' }}">
+      <div class="svc-head">
+        <button class="svc-toggle" type="button" aria-expanded="true">
+          <svg class="svc-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ fam.icon|safe }}</svg>
+          <span class="svc-title">{{ fam.label }}</span>
+          <span class="chev" aria-hidden="true">▾</span>
+        </button>
+        <span class="spacer"></span>
+        <span data-live="badge-web-{{ fam.id }}">{% set b = sec.badge %}{% if b[0] %}<span class="pill pill-{{ b[1] }}">{{ b[0] }}</span>{% endif %}</span>
+      </div>
+      <div class="svc-meta"><span class="muted small">{{ sec.about }}</span>{% for t in sec.target_pills %}<span class="pill pill-neutral mono">{{ t }}</span>{% endfor %}{% if sec.more_targets %}<span class="muted small">+{{ sec.more_targets }} more</span>{% endif %}</div>
+      <div class="svc-body">
+        {% for p in sec.panels %}{{ render_panel(p, True) }}{% endfor %}
+        {% if sec.undetected %}
+        <div class="web-undetected">
+          <strong class="small">Not detected ({{ sec.undetected|length }})</strong>
+          {% for p in sec.undetected %}<span class="muted small" data-undetected="{{ p.module.id }}" title="{{ p.error }}">{{ p.module.name }}: {{ p.undetected_text }}</span>{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
     </div>
   </div>
   {% else %}

@@ -31,6 +31,7 @@ class KatanaModule(Module):
     target_type = "url"
     supports_proxy = True
     order = 15
+    web_family = "crawl"
     apt_package = "katana"
     expected_flags = ("-u", "-d", "-fs", "-cs", "-jc", "-kf", "-hl", "-rl", "-ct", "-proxy", "-duc", "-j", "-o")
 

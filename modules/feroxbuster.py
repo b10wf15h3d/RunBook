@@ -41,6 +41,7 @@ class FeroxbusterModule(Module):
     target_type = "url"
     supports_proxy = True
     order = 40
+    web_family = "crawl"
     apt_package = "feroxbuster"
     expected_flags = ("-u", "-w", "-d", "-s", "-k", "-p", "-o", "--rate-limit", "--json", "--no-state", "--quiet")
 

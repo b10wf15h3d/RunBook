@@ -58,9 +58,13 @@ def blog(client):
 
 def test_cms_modules_wait_for_detection(client, blog):
     page = client.get(f"/engagements/{blog}").text
+    # On a web engagement, CMS scanners with nothing detected are listed in the CMS section, not shown as panels.
+    assert "Run WhatWeb or httpx first. Each CMS scanner is offered where its CMS is detected." in page
     for module_id in CMS_MODULES:
-        p = panel(page, module_id)
-        assert "Run WhatWeb or httpx on your web targets first" in p
+        assert f'data-module="{module_id}"' not in page
+        assert f'data-undetected="{module_id}"' in page
+    assert "WPScan: no WordPress detected by WhatWeb or httpx yet" in page
+    assert "droopescan: no Drupal, SilverStripe or Moodle detected by WhatWeb or httpx yet" in page
     res = client.post(f"/engagements/{blog}/modules/wpscan/run", data={"target": "https://blog.example.test"})
     assert res.status_code == 400 and "Run WhatWeb or httpx" in res.json()["error"]
 
@@ -75,7 +79,8 @@ def test_whatweb_detection_offers_wpscan(client, blog, monkeypatch):
     assert offered == ["https://blog.example.test", "https://blog.example.test/wp"]
     assert "WordPress (WhatWeb)" in panel(page, "wpscan")
     for other in ("droopescan", "joomscan"):
-        assert "Run WhatWeb or httpx on your web targets first" in panel(page, other)
+        assert f'data-undetected="{other}"' in page and f'data-module="{other}"' not in page
+    assert "Detected: WordPress (WhatWeb)" in page
     bad = client.post(f"/engagements/{blog}/modules/wpscan/run", data={"target": "http://blog.example.test"})
     assert bad.status_code == 400
 
@@ -147,7 +152,7 @@ def test_httpx_detection_offers_joomscan_and_droopescan(client, cms_host):
     assert options_of(panel(page, "joomscan")) == ["https://cms.example.test"]
     assert options_of(panel(page, "droopescan")) == ["http://cms.example.test:8080"]
     assert "Joomla (httpx)" in panel(page, "joomscan") and "Drupal (httpx)" in panel(page, "droopescan")
-    assert "Run WhatWeb or httpx" in panel(page, "wpscan")
+    assert 'data-undetected="wpscan"' in page and 'data-module="wpscan"' not in page
 
 
 def test_droopescan_uses_detected_cms_and_proxy(client, cms_host):

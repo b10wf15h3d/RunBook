@@ -17,6 +17,7 @@ class NiktoModule(Module):
     # Nikto can exit non-zero after a completed scan, so 1 is accepted. Output is parsed either way.
     ok_exit_codes = (0, 1)
     order = 30
+    web_family = "vuln"
     apt_package = "nikto"
     expected_flags = ("-h", "-Tuning", "-Pause", "-maxtime", "-Format", "-output", "-ask", "-nointeractive", "-useproxy")
 

@@ -30,6 +30,7 @@ class ShcheckModule(Module):
     supports_proxy = True
     stdout_file = "shcheck.out"
     order = 22
+    web_family = "headers"
     expected_flags = ("-j", "-m", "-i", "-x", "-k", "-d", "--proxy", "--colours", "--no-follow")
 
     def options(self) -> list[Option]:

@@ -145,6 +145,24 @@ def _finished_runs(session: Session, engagement: Engagement) -> set[tuple[str, s
     return runs
 
 
+def _set_status(panel: dict, targets: list[str], finished: set[tuple[str, str]], partial: bool = False) -> None:
+    """Adds "runs" (targets with a finished job), "status" (the panel's badge text) and "status_style".
+    With partial, a panel run on only some of its targets says so and looks partly done."""
+    module = panel["module"]
+    panel["runs"] = sum(1 for t in targets if (module.id, t) in finished)
+    panel["status_style"] = "ok" if panel["runs"] else "neutral"
+    if not targets:
+        panel["status"] = ""
+    elif not panel["runs"]:
+        panel["status"] = "not run"
+    elif len(targets) == 1:
+        panel["status"] = "✓ run"
+    elif partial and panel["runs"] < len(targets):
+        panel["status"], panel["status_style"] = f"run on {panel['runs']} of {len(targets)}", "pending"
+    else:
+        panel["status"] = f"✓ run on {panel['runs']} of {len(targets)}"
+
+
 def infra_sections(session: Session, engagement: Engagement, panels: list[dict]) -> dict:
     """The Infrastructure group as sections. Adds "runs" (targets with a finished job) and "status"
     (text for the panel's badge) to each panel."""
@@ -158,15 +176,7 @@ def infra_sections(session: Session, engagement: Engagement, panels: list[dict])
     for panel in panels:
         module = panel["module"]
         targets = [t for t, _ in panel["targets"] if t != SWEEP_TARGET]
-        panel["runs"] = sum(1 for t in targets if (module.id, t) in finished)
-        if not targets:
-            panel["status"] = ""
-        elif not panel["runs"]:
-            panel["status"] = "not run"
-        elif len(targets) == 1:
-            panel["status"] = "✓ run"
-        else:
-            panel["status"] = f"✓ run on {panel['runs']} of {len(targets)}"
+        _set_status(panel, targets, finished)
         if getattr(module, "family", "") == "sweep":
             panel["icon"] = SWEEP_ICON
             sweep_panels.append(panel)
@@ -218,3 +228,132 @@ def _sweep_findings(session: Session, engagement: Engagement, module_ids: set[st
                                               col(Finding.module).in_(module_ids)))
     kept = [f for f in rows if f.triage != "false_positive"]
     return sorted(kept, key=lambda f: (SEVERITY_RANK.get(f.severity, 9), f.id))
+
+
+# --- Web engagements: the Web group by kind of test ---------------------------------------------
+
+@dataclass(frozen=True)
+class WebFamily:
+    id: str
+    label: str
+    about: str                    # what the section's tools do, shown under its title
+    icon: str
+
+
+WEB_FAMILIES = (
+    WebFamily("fingerprint", "Fingerprinting", "WAF and technology",
+              '<path d="M12 11v4M8 9a4 4 0 0 1 8 0v4a4 4 0 0 1-1 2.6M6 12V9a6 6 0 0 1 11-3.3M6 16c.5 2 1.5 3.5 3 5'
+              'M18 12v1a8 8 0 0 1-1.5 4.7"/>'),
+    WebFamily("crawl", "Crawling and content discovery", "Links, files and hidden paths",
+              '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8 11h6M11 8v6"/>'),
+    WebFamily("headers", "Headers and TLS", "Security headers and TLS configuration",
+              '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>'),
+    WebFamily("vuln", "Vulnerability scanning", "Known issues and misconfigurations",
+              '<path d="M8 2v3M16 2v3M7 8h10a1 1 0 0 1 1 1v3a6 6 0 0 1-12 0V9a1 1 0 0 1 1-1zM3 13h3M18 13h3M4 20l3-2'
+              'M20 20l-3-2"/>'),
+    WebFamily("cms", "CMS", "CMS scanners, offered where WhatWeb or httpx detected their CMS",
+              '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/>'),
+)
+WEB_OTHER = WebFamily("other", "Other tools", "Tools that don't belong to one kind of test",
+                      '<circle cx="12" cy="12" r="9"/>')
+WEB_BY_ID = {f.id: f for f in WEB_FAMILIES}
+TARGET_PILLS = 6          # target pills shown under a section's title before "+N more"
+
+
+def web_family_of(module) -> WebFamily:
+    if getattr(module, "cms", ()):
+        return WEB_BY_ID["cms"]
+    return WEB_BY_ID.get(getattr(module, "web_family", ""), WEB_OTHER)
+
+
+def _short(target: str) -> str:
+    """A web target as a pill shows it: without https:// (http:// is kept, so the two stay apart) and
+    without a trailing slash."""
+    return target.removeprefix("https://").rstrip("/")
+
+
+@dataclass
+class WebSection:
+    family: WebFamily
+    panels: list[dict] = field(default_factory=list)       # panels with targets
+    undetected: list[dict] = field(default_factory=list)   # CMS panels with no detected target yet
+
+    @property
+    def targets(self) -> list[str]:
+        seen: dict[str, None] = {}
+        for p in self.panels:
+            for t, _ in p["targets"]:
+                seen.setdefault(t, None)
+        return list(seen)
+
+    @property
+    def target_pills(self) -> list[str]:
+        return [_short(t) for t in self.targets[:TARGET_PILLS]]
+
+    @property
+    def more_targets(self) -> int:
+        return max(0, len(self.targets) - TARGET_PILLS)
+
+    @property
+    def tools_run(self) -> int:
+        """Tools run on every one of their targets."""
+        return sum(1 for p in self.panels if p["targets"] and p["runs"] == len(p["targets"]))
+
+    @property
+    def started(self) -> bool:
+        return any(p["runs"] for p in self.panels)
+
+    @property
+    def about(self) -> str:
+        if self.family.id != "cms":
+            return self.family.about
+        if not self.panels:
+            return "Run WhatWeb or httpx first. Each CMS scanner is offered where its CMS is detected."
+        # Where is shown by the target pills; this says what was detected and by which tool.
+        found: dict[str, None] = {}
+        for p in self.panels:
+            for note in p.get("cms_notes", {}).values():
+                for one in filter(None, note.split("; ")):     # "WordPress (WhatWeb, httpx)"
+                    found.setdefault(one, None)
+        return "Detected: " + "; ".join(found) if found else self.family.about
+
+    @property
+    def badge(self) -> tuple[str, str]:
+        total, done = len(self.panels), self.tools_run
+        if not total:
+            return ("No CMS detected", "neutral") if self.undetected else ("", "")
+        if done == total:
+            return (f"✓ {done} of {total} tool{'' if total == 1 else 's'} run", "ok")
+        if not self.started:
+            return ("Not run yet", "pending")
+        return (f"{done} of {total} tool{'' if total == 1 else 's'} run", "pending")
+
+
+def web_sections(session: Session, engagement: Engagement, panels: list[dict]) -> dict:
+    """The Web group as sections by kind of test. Adds "runs", "status" and "status_style" to each panel.
+    A CMS scanner with no detected target goes in its section's "Not detected" list instead of a panel."""
+    finished = _finished_runs(session, engagement)
+    sections = {f.id: WebSection(f) for f in WEB_FAMILIES}
+    other = WebSection(WEB_OTHER)
+    for panel in panels:
+        targets = [t for t, _ in panel["targets"]]
+        _set_status(panel, targets, finished, partial=True)
+        sec = sections.get(web_family_of(panel["module"]).id, other)
+        if sec.family.id == "cms" and not targets:
+            from app.core import CMS_LABELS
+            names = [CMS_LABELS.get(c, c) for c in panel["module"].cms]
+            listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+            panel["undetected_text"] = f"no {listed} detected by WhatWeb or httpx yet"
+            sec.undetected.append(panel)
+        else:
+            sec.panels.append(panel)
+    ordered = [s for s in sections.values() if s.panels or s.undetected]
+    if other.panels:
+        ordered.append(other)
+    targets = {t for s in ordered if s.family.id != "cms" for t in s.targets}
+    return {
+        "sections": ordered,
+        "targets": len(targets),
+        "runs_done": sum(min(p["runs"], len(p["targets"])) for s in ordered for p in s.panels),
+        "runs_total": sum(len(p["targets"]) for s in ordered for p in s.panels),
+    }
