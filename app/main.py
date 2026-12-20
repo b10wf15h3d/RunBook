@@ -29,7 +29,7 @@ from app.models import Activity, Engagement, Finding, Job, ScopeEntry, Service
 from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
 from app import export, toolcheck
-from app.sections import infra_sections, web_sections
+from app.sections import infra_services_found, infra_sections, web_sections
 from app.views import findings_view, map_view, services_view, tab_counts
 
 APP_DIR = Path(__file__).resolve().parent
@@ -252,11 +252,18 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
             group["placeholder"] = ("Nmap found web services, but none of them are in scope." if web_found else
                                     "Run Nmap first. Web tools appear here once web services are found.")
             continue
+        if group_id == "infra" and kind == "infra" and not infra_services_found(session, engagement):
+            # Like the Web group: tools that test services Nmap finds wait for Nmap. Tools that take the
+            # scope's own hosts or domains (Mail DNS records) are still shown.
+            group["placeholder"] = ("Nmap found services, but none of them are in scope."
+                                    if infra_services_found(session, engagement, in_scope_only=False) else
+                                    "Run Nmap first. Infrastructure tools appear here once non-web services are found.")
+            modules = [(m, subset) for m, subset in modules if m.target_type != "service" and subset != "services"]
         for module, subset in modules:
             group["panels"].append(_panel(session, engagement, module, subset))
         group["summary"] = [(p["module"].name + (" (TLS services)" if p["subset"] == "services" else ""),
                              _target_summary(engagement, p)) for p in group["panels"]]
-        if group_id == "infra" and kind == "infra":
+        if group_id == "infra" and kind == "infra" and not group["placeholder"]:
             # Infrastructure engagements: one section per kind of service the tools test
             group["sections"] = infra_sections(session, engagement, group["panels"])
         elif group_id == "web" and kind == "web":

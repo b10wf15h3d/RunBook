@@ -310,3 +310,5 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .svc-sweep > .panel { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); column-gap: 12px; row-gap: 6px; }
 .svc-sweep > .panel > :not(label.field) { grid-column: 1 / -1; }
 .panel-title .svc-icon { margin-right: 4px; }
+
+.group-also { margin: 12px 0 8px; }
