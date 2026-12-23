@@ -296,7 +296,7 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .svc-section, .svc-waiting { scroll-margin-top: calc(var(--top, 100px) + 12px); }
 .svc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 0 16px 0 0; min-height: 46px; }
 .svc-toggle { display: flex; align-items: center; gap: 10px; border: none; background: none; padding: 11px 0 11px 16px; font: inherit; color: var(--text); cursor: pointer; text-align: left; }
-.svc-toggle .chev, .tool-toggle .chev { color: var(--text-2); font-size: 12px; width: 12px; flex: none; }
+.svc-toggle .chev { color: var(--text-2); font-size: 12px; width: 12px; flex: none; }
 .svc-icon { width: 18px; height: 18px; fill: none; stroke: var(--accent); color: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .svc-title { font-size: 15px; font-weight: 600; }
 .svc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 16px 10px 38px; }
@@ -316,19 +316,22 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .filter-hide, .filtering .svc-overview, .filtering .svc-missing-box, .filtering .svc-waiting { display: none !important; }
 
 .panel { border-top: 1px solid var(--border); }
-.tool-row { display: grid; grid-template-columns: 210px minmax(110px, auto) minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 16px 8px 0; }
-.tool-toggle { display: flex; align-items: center; gap: 8px; border: none; background: none; padding: 5px 0 5px 38px; font: inherit; color: var(--text); cursor: pointer; text-align: left; }
+.tool-row { display: grid; grid-template-columns: 170px minmax(110px, auto) minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 8px 16px 8px 38px; }
+.tool-name { cursor: pointer; }
+.tool-toggle { display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 126px; }
+.tool-open .tool-toggle svg { transform: rotate(180deg); }
 .tool-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .tool-row .target { width: 100%; min-width: 0; }
 .warn-count { border: none; cursor: pointer; }
+.tool-open .warn-count { display: none; }   /* the warnings themselves are showing */
 /* While a job runs or waits, that replaces the progress badge. */
 .job-live:not([hidden]) ~ [data-live], .panel-status:has(~ .job-live:not([hidden])) { display: none; }
-.tool-body { display: none; flex-direction: column; gap: 8px; padding: 2px 16px 12px 58px; }
+.tool-body { display: none; flex-direction: column; gap: 8px; padding: 0 16px 14px 38px; }
 .tool-open .tool-body { display: flex; }
 .tool-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 12px; }
 .command-row { display: flex; gap: 10px; align-items: flex-start; }
 .command-row .preview { flex: 1; min-width: 0; min-height: 0; }
-.tool-notes { padding: 0 16px 0 58px; }
+.tool-notes { padding: 0 16px 0 38px; }
 .tool-notes > :not([hidden]):not(:empty) { margin: 0 0 10px; }
 .not-applicable { border-top: 1px solid var(--border); padding: 9px 16px 9px 38px; }
 .not-applicable ul { margin: 6px 0 0; padding-left: 20px; }
@@ -340,9 +343,10 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   .nav-label { flex: none; }
 }
 @media (max-width: 700px) {
-  .tool-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .tool-row .target { margin-left: 38px; width: auto; }
-  .tool-body, .tool-notes { padding-left: 38px; }
+  .tool-row { grid-template-columns: minmax(0, 1fr) auto; padding-left: 16px; }
+  .tool-row .target { grid-column: 1 / -1; }
+  .tool-row .tool-toggle { justify-self: start; }
+  .tool-body, .tool-notes { padding-left: 16px; }
   .svc-about { display: none; }
 }
 

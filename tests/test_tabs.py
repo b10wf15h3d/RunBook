@@ -69,6 +69,8 @@ def test_run_tab_has_tools_only(client, infra):
     # Every section starts closed, tools included; Discovery is only open by default until Nmap has run
     assert page.count("svc-section svc-closed") == page.count('class="card svc-section') > 4
     assert "tool-open" not in page and "data-default-open" not in page
+    # Each tool has a labelled button for its options, not just an arrow
+    assert page.count('<span class="tool-toggle-text">Show options</span>') == page.count('class="panel" id="panel-')
     fresh = make_engagement(client, name="Fresh", prod="portal.example.test")
     assert client.get(f"/engagements/{fresh}").text.count("data-default-open") == 1
 

@@ -230,7 +230,6 @@
     const blockedBox = panel.querySelector(".blocked");
     const notInstalled = panel.querySelector(".not-installed");
     const warnCount = panel.querySelector(".warn-count");
-    warnCount.addEventListener("click", () => setTool(panel, !panel.classList.contains("tool-open")));
     // A closed tool still says that it has warnings to read before running it.
     function showWarnCount() {
       const n = warnings.children.length;
@@ -620,9 +619,8 @@
   // --- Run tab: sections, tools, the sidebar and its filter ---------------------------------
   function setTool(panel, open) {
     panel.classList.toggle("tool-open", open);
-    const toggle = panel.querySelector(".tool-toggle");
-    toggle.setAttribute("aria-expanded", open ? "true" : "false");
-    toggle.querySelector(".chev").textContent = open ? "▾" : "▸";
+    panel.querySelector(".tool-toggle").setAttribute("aria-expanded", open ? "true" : "false");
+    panel.querySelector(".tool-toggle-text").textContent = open ? "Hide options" : "Show options";
   }
 
   function RunTab(engagementId) {
@@ -633,12 +631,43 @@
     const key = "runbook-open-" + engagementId;
     const sections = () => [...layout.querySelectorAll(".svc-section")];
     const byId = (id) => document.getElementById("section-" + id);
-    // Which sections are open, kept in the browser for each engagement. Until one is opened or closed,
-    // everything is closed except Discovery, which stays open until Nmap has run.
-    let saved = null;
-    try { saved = JSON.parse(store.get(key)); } catch (e) { /* not ours */ }
-    let opened = new Set(Array.isArray(saved) ? saved
+    const panelsIn = (section) => [...section.querySelectorAll(".panel")];
+    const read = (name) => { try { return JSON.parse(store.get(name)); } catch (e) { return null; } };
+    // Which sections and tools are open, kept in the browser for each engagement. Until something is
+    // opened or closed, everything is closed except Discovery, which stays open until Nmap has run.
+    const saved = read(key);
+    const savedTools = saved && Array.isArray(saved.tools) ? saved.tools : null;
+    let opened = new Set(saved && Array.isArray(saved.sections) ? saved.sections
       : sections().filter((s) => s.dataset.defaultOpen).map((s) => s.dataset.section));
+    const expanded = new Set(savedTools || []);
+    // Tools whose options were hidden one by one. They stay hidden when their section is opened, in
+    // every engagement, until they're shown again.
+    const hiddenKey = "runbook-hidden-tools";
+    const hiddenTools = read(hiddenKey);
+    const hidden = new Set(Array.isArray(hiddenTools) ? hiddenTools : []);
+    // The tools on the page at the last render. With a saved state, those already here keep it.
+    let known = new Set(savedTools ? [...layout.querySelectorAll(".panel")].map((p) => p.dataset.panel) : []);
+
+    function expandTools(section) {
+      panelsIn(section).forEach((p) => {
+        if (hidden.has(p.dataset.panel)) expanded.delete(p.dataset.panel); else expanded.add(p.dataset.panel);
+      });
+    }
+    // A choice about one tool, which is remembered.
+    function toggleTool(panel) {
+      const id = panel.dataset.panel;
+      if (expanded.has(id)) { expanded.delete(id); hidden.add(id); } else { expanded.add(id); hidden.delete(id); }
+      store.set(hiddenKey, JSON.stringify([...hidden]));
+      save();
+    }
+    // Collapse tools lasts until the section is next opened. Expand tools shows hidden ones too.
+    function toggleTools(section) {
+      const ids = panelsIn(section).map((p) => p.dataset.panel);
+      const collapse = ids.some((id) => expanded.has(id));
+      ids.forEach((id) => { if (collapse) expanded.delete(id); else { expanded.add(id); hidden.delete(id); } });
+      store.set(hiddenKey, JSON.stringify([...hidden]));
+      save();
+    }
 
     function show() {
       const text = filter.value.trim().toLowerCase();
@@ -660,14 +689,24 @@
         const toggle = section.querySelector(".svc-toggle");
         toggle.setAttribute("aria-expanded", open ? "true" : "false");
         toggle.querySelector(".chev").textContent = open ? "▾" : "▸";
+        const panels = panelsIn(section);
+        panels.forEach((p) => setTool(p, expanded.has(p.dataset.panel)));
+        const bulk = section.querySelector(".tools-toggle");
+        bulk.hidden = !open || panels.length < 2;
+        bulk.textContent = panels.some((p) => expanded.has(p.dataset.panel)) ? "Collapse tools" : "Expand tools";
         any = any || match;
       });
+      // Tools waiting outside a section (such as Mail DNS records before Nmap has run).
+      layout.querySelectorAll(".svc-waiting .panel").forEach((p) => setTool(p, expanded.has(p.dataset.panel)));
       layout.classList.toggle("filtering", !!text);
       document.getElementById("no-match").hidden = any || !text;
       allBtn.textContent = sections().some((s) => opened.has(s.dataset.section)) ? "Close all" : "Open all";
       allBtn.disabled = !!text;
     }
-    function save() { store.set(key, JSON.stringify([...opened])); show(); }
+    function save() {
+      store.set(key, JSON.stringify({ sections: [...opened], tools: [...expanded] }));
+      show();
+    }
 
     function applyMissing() {
       const hide = store.get("runbook-hide-missing") !== "0";
@@ -680,14 +719,13 @@
     }
     function showMissing() { store.set("runbook-hide-missing", "0"); applyMissing(); }
 
-    // From the sidebar: open that section and close the others.
+    // From the sidebar: open that section, with its tools, and close the others.
     function goTo(id) {
       filter.value = "";
       const section = byId(id);
       if (section && section.classList.contains("svc-section")) {
         opened = new Set([id]);
-        const panels = section.querySelectorAll(".panel");
-        if (panels.length === 1) setTool(panels[0], true);
+        expandTools(section);
       }
       save();
       nav.querySelectorAll("[data-nav]").forEach((a) => {
@@ -704,13 +742,15 @@
       goTo(link.dataset.nav);
     });
     layout.addEventListener("click", (ev) => {
-      const tool = ev.target.closest(".tool-toggle");
-      if (tool) { const panel = tool.closest(".panel"); setTool(panel, !panel.classList.contains("tool-open")); return; }
+      const tool = ev.target.closest(".tool-toggle, .tool-name, .warn-count");
+      if (tool) { toggleTool(tool.closest(".panel")); return; }
+      const bulk = ev.target.closest(".tools-toggle");
+      if (bulk) { toggleTools(bulk.closest(".svc-section")); return; }
       if (ev.target.closest(".svc-show-missing")) { showMissing(); return; }
       const toggle = ev.target.closest(".svc-toggle");
       if (!toggle || filter.value.trim()) return;
-      const id = toggle.closest(".svc-section").dataset.section;
-      if (opened.has(id)) opened.delete(id); else opened.add(id);
+      const section = toggle.closest(".svc-section"), id = section.dataset.section;
+      if (opened.has(id)) opened.delete(id); else { opened.add(id); expandTools(section); }
       save();
     });
     layout.addEventListener("change", (ev) => {
@@ -721,6 +761,7 @@
     allBtn.addEventListener("click", () => {
       const all = sections().map((s) => s.dataset.section);
       opened = new Set(all.some((id) => opened.has(id)) ? [] : all);
+      expanded.clear();           // Open all is an overview: each tool on one row
       save();
     });
     filter.addEventListener("input", show);
@@ -729,7 +770,7 @@
       if (ev.key !== "Enter") return;
       ev.preventDefault();
       const first = filter.value.trim() && layout.querySelector(".svc-section:not(.filter-hide) .panel:not(.filter-hide)");
-      if (first) { setTool(first, true); first.querySelector(".tool-toggle").focus(); }
+      if (first) { expanded.add(first.dataset.panel); save(); first.querySelector(".tool-toggle").focus(); }
     });
 
     // Marks the tools, sections and shortcuts with a job running or waiting.
@@ -763,8 +804,9 @@
       if (!panel) return;
       if (panel.closest(".hide-missing") && panel.closest(".svc-missing")) showMissing();
       const section = panel.closest(".svc-section");
-      if (section) { opened.add(section.dataset.section); save(); }
-      setTool(panel, true);
+      if (section) { opened.add(section.dataset.section); expandTools(section); }
+      expanded.add(panel.dataset.panel);
+      save();
       const select = panel.querySelector("select.target"), target = params.get("target");
       if (select && target && [...select.options].some((o) => o.value === target)) {
         select.value = target;
@@ -775,7 +817,14 @@
       setTimeout(() => panel.classList.remove("highlight"), 2500);
     }
 
-    function render() { applyMissing(); show(); }
+    function render() {
+      // A tool that wasn't there before, because Nmap has just found something for it, starts expanded.
+      const now = [...layout.querySelectorAll(".panel")].map((p) => p.dataset.panel);
+      now.forEach((id) => { if (!known.has(id) && !hidden.has(id)) expanded.add(id); });
+      known = new Set(now);
+      applyMissing();
+      show();
+    }
     render();
     return { render, showJobs, openFromLink };
   }
@@ -933,23 +982,17 @@
     bindAuth();
     const runTab = RunTab(engagementId);
 
-    // Panels that are replaced keep the target and options you'd chosen, and stay open if they were.
+    // Panels that are replaced keep the target and options you'd chosen.
     function snapshot(root) {
       const kept = {};
       root.querySelectorAll(".panel").forEach((p) => {
-        kept[p.dataset.panel] = {
-          open: p.classList.contains("tool-open"),
-          values: [...p.querySelectorAll("select")].map((sel) => [sel.name, sel.value]),
-        };
+        kept[p.dataset.panel] = [...p.querySelectorAll("select")].map((sel) => [sel.name, sel.value]);
       });
       return kept;
     }
     function restore(root, kept) {
       root.querySelectorAll(".panel").forEach((p) => {
-        const was = kept[p.dataset.panel];
-        if (!was) return;
-        setTool(p, was.open);
-        was.values.forEach(([name, value]) => {
+        (kept[p.dataset.panel] || []).forEach(([name, value]) => {
           const sel = p.querySelector('select[name="' + name + '"]');
           if (sel && [...sel.options].some((o) => o.value === value)) sel.value = value;
         });

@@ -4,13 +4,14 @@
 {% block dock %}{% include "_dock.html" %}{% endblock %}
 {% block wrap_class %} wrap-run{% endblock %}
 {% block content %}
-{# One tool: a row with its state, target and Run, which opens to its options and command. #}
+{# One tool: a row with its state, target and Run, above its options and command. Opening a section
+   shows them for each of its tools; "Hide options" collapses a tool to its row (app.js). #}
 {% macro render_panel(p) %}
   {% set m = p.module %}
   {% set installed = m.installed() %}
   <div class="panel" id="panel-{{ p.key }}" data-module="{{ m.id }}" data-panel="{{ p.key }}" data-subset="{{ p.subset }}" data-engagement="{{ engagement.id }}" data-name="{{ m.name }}">
     <div class="tool-row">
-      <button class="tool-toggle" type="button" aria-expanded="false" aria-controls="body-{{ p.key }}"><span class="chev" aria-hidden="true">▸</span><span class="panel-title">{{ m.name }}</span></button>
+      <span class="tool-name panel-title">{{ m.name }}</span>
       <span class="tool-state">{% if p.status %}<span class="pill pill-{{ p.status_style or 'neutral' }} panel-status" data-live="status-{{ p.key }}">{{ p.status }}</span>{% endif %}<span class="pill job-live" hidden></span>
         <button class="pill pill-pending warn-count" type="button" hidden></button></span>
       {% if not p.error %}
@@ -19,6 +20,9 @@
         <option value="{{ value }}">{{ p.labels.get(value, value) }}{{ ' (prod)' if prod else '' }}{{ ' · ' + target_notes[value] if value in target_notes else '' }}{{ ' · ' + p.cms_notes[value] if p.cms_notes.get(value) else '' }}</option>
         {% endfor %}
       </select>
+      {% endif %}
+      <button class="button tool-toggle" type="button" aria-expanded="false" aria-controls="body-{{ p.key }}"><span class="tool-toggle-text">Show options</span><span class="sr-only"> for {{ m.name }}</span><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      {% if not p.error %}
       <button class="button run" type="button"
         {% if not installed %}disabled title="{{ m.name }} isn't installed"{% elif p.prepared.blocked %}disabled title="{{ p.prepared.blocked[0] }}"{% endif %}>Run</button>
       {% endif %}
@@ -93,6 +97,7 @@
     </button>
     <span class="muted small svc-about">{{ about }}</span>
     <span class="spacer"></span>
+    <button class="button small-button tools-toggle" type="button" hidden>Collapse tools</button>
     <span class="pill job-live" hidden></span>
     {{ caller() }}
   </div>
