@@ -648,6 +648,8 @@
     // The tools on the page at the last render. With a saved state, those already here keep it.
     let known = new Set(savedTools ? [...layout.querySelectorAll(".panel")].map((p) => p.dataset.panel) : []);
 
+    const allOpen = () => sections().every((s) => opened.has(s.dataset.section));
+
     function expandTools(section) {
       panelsIn(section).forEach((p) => {
         if (hidden.has(p.dataset.panel)) expanded.delete(p.dataset.panel); else expanded.add(p.dataset.panel);
@@ -700,7 +702,7 @@
       layout.querySelectorAll(".svc-waiting .panel").forEach((p) => setTool(p, expanded.has(p.dataset.panel)));
       layout.classList.toggle("filtering", !!text);
       document.getElementById("no-match").hidden = any || !text;
-      allBtn.textContent = sections().some((s) => opened.has(s.dataset.section)) ? "Close all" : "Open all";
+      allBtn.textContent = allOpen() ? "Close all" : "Open all";
       allBtn.disabled = !!text;
     }
     function save() {
@@ -719,18 +721,25 @@
     }
     function showMissing() { store.set("runbook-hide-missing", "0"); applyMissing(); }
 
-    // From the sidebar: open that section, with its tools, and close the others.
+    // Opens one section, with its tools, and closes the others, so the page stays short.
+    function openOnly(section) {
+      opened = new Set([section.dataset.section]);
+      expandTools(section);
+    }
+    function markCurrent(id) {
+      nav.querySelectorAll("[data-nav]").forEach((a) => {
+        if (a.dataset.nav === id) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
+      });
+    }
+    // From the sidebar.
     function goTo(id) {
       filter.value = "";
       const section = byId(id);
       if (section && section.classList.contains("svc-section")) {
-        opened = new Set([id]);
-        expandTools(section);
+        openOnly(section);
       }
       save();
-      nav.querySelectorAll("[data-nav]").forEach((a) => {
-        if (a.dataset.nav === id) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
-      });
+      markCurrent(id);
       if (section) section.scrollIntoView({ block: "start" });
     }
 
@@ -750,8 +759,13 @@
       const toggle = ev.target.closest(".svc-toggle");
       if (!toggle || filter.value.trim()) return;
       const section = toggle.closest(".svc-section"), id = section.dataset.section;
-      if (opened.has(id)) opened.delete(id); else { opened.add(id); expandTools(section); }
+      if (opened.has(id)) { opened.delete(id); save(); return; }
+      // Closing a long section above this one would move the page, so keep this heading where it was clicked.
+      const before = section.getBoundingClientRect().top;
+      openOnly(section);
       save();
+      markCurrent(id);
+      window.scrollBy(0, section.getBoundingClientRect().top - before);
     });
     layout.addEventListener("change", (ev) => {
       if (!ev.target.classList.contains("svc-hide-missing")) return;
@@ -759,9 +773,11 @@
       applyMissing();
     });
     allBtn.addEventListener("click", () => {
-      const all = sections().map((s) => s.dataset.section);
-      opened = new Set(all.some((id) => opened.has(id)) ? [] : all);
-      expanded.clear();           // Open all is an overview: each tool on one row
+      const open = !allOpen();
+      opened = new Set(open ? sections().map((s) => s.dataset.section) : []);
+      // Every tool too, even hidden ones. Those are hidden again when their section is next opened by itself.
+      if (open) sections().forEach((s) => panelsIn(s).forEach((p) => expanded.add(p.dataset.panel)));
+      markCurrent("");
       save();
     });
     filter.addEventListener("input", show);
@@ -804,7 +820,7 @@
       if (!panel) return;
       if (panel.closest(".hide-missing") && panel.closest(".svc-missing")) showMissing();
       const section = panel.closest(".svc-section");
-      if (section) { opened.add(section.dataset.section); expandTools(section); }
+      if (section) { openOnly(section); markCurrent(section.dataset.section); }
       expanded.add(panel.dataset.panel);
       save();
       const select = panel.querySelector("select.target"), target = params.get("target");

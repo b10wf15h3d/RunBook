@@ -271,7 +271,7 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .button.run:hover:not(:disabled) { background: #124b84; }
 .wrap-run { max-width: 1680px; }
 .run-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
-.run-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.run-main { overflow-anchor: none; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .run-nav { position: sticky; top: calc(var(--top, 100px) + 16px); max-height: calc(100vh - var(--top, 100px) - var(--dock, 0px) - 32px);
            overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px; }
 .run-nav input { width: 100%; }
