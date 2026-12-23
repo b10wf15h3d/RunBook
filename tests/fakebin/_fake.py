@@ -42,6 +42,8 @@ HELP = """stand-in help
 --number --threads --hide-progressbar --no-report --enumerate-components --random-agent
 -type, -pt
 -H -cos --dont-scan -Add-header --header --headers
+-silent -all -nc
+-v -A -As -oJ -R -G -P -O
 """
 
 

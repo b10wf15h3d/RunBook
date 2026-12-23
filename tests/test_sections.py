@@ -74,7 +74,8 @@ def test_sections_follow_what_nmap_found(client):
     assert "Not run yet" in remote and "not run" in remote
     assert "Nmap found 3 kinds of service." in group and "<strong>0 of 7</strong> tools run" in group
     # Kinds of service Nmap didn't find are summarised, with a hint for UDP ones
-    assert "Not found by Nmap" in group and "Databases" in group and "Management: run Nmap UDP" in group
+    assert "Not found by Nmap" in group and "Databases" in group
+    assert "Management (SNMP): run Nmap UDP" in group
 
 
 def test_progress_badges_after_jobs(client):

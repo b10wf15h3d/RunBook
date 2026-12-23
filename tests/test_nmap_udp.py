@@ -148,7 +148,6 @@ def test_udp_and_syn_blocked_without_capabilities(client, no_caps):
 
 def test_tool_check_offers_set_capabilities(client, no_caps, normal_user, monkeypatch):
     monkeypatch.setattr(toolcheck, "raw_sockets_available", lambda: False)
-    monkeypatch.setattr(toolcheck, "sudo_nmap_available", lambda: False)
     page = client.get("/tools?refresh=1").text
     assert "Nmap SYN and UDP scans" in page and "has no raw socket capabilities" in page
     assert 'action="/tools/install/nmap-capabilities"' in page and ">Set capabilities</button>" in page
