@@ -1,0 +1,9 @@
+# Force LF line endings for all text files so scripts work on Linux
+# regardless of the local git core.autocrlf setting.
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.html text eol=lf
+*.toml text eol=lf
+*.txt text eol=lf
+*.md text eol=lf
