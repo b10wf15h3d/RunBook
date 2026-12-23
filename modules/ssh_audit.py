@@ -17,13 +17,10 @@ as "using broken SHA-1 hash algorithm" is one finding rather than one per algori
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
-from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
-
-ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 CATEGORIES = (("kex", "key exchange"), ("key", "host key"), ("enc", "cipher"), ("mac", "MAC"))
 
 
@@ -87,7 +84,7 @@ class SshAuditModule(Module):
         return ["ssh-audit", "-h"]
 
     def parse(self, folder: Path, target: str) -> ParseResult:
-        text = ANSI_RE.sub("", self.read_text(folder, self.stdout_file))
+        text = strip_ansi(self.read_text(folder, self.stdout_file))
         start = text.find("{")
         if start < 0:
             error = next((line.strip() for line in text.splitlines() if "[exception]" in line or "error" in line.lower()),

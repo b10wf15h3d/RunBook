@@ -17,14 +17,7 @@ import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
-from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
-
-ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-
-
-def _strip_ansi(text: str) -> str:
-    """Remove ANSI escape sequences from nxc's coloured output."""
-    return ANSI_RE.sub("", text)
+from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
 
 class NetexecFtpModule(Module):
@@ -74,7 +67,7 @@ class NetexecFtpModule(Module):
         if not out_path.exists():
             raise ParseError("nxc FTP output file not found")
 
-        raw = _strip_ansi(out_path.read_text(errors="replace"))
+        raw = strip_ansi(out_path.read_text(errors="replace"))
         lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
         if not lines:
             raise ParseError("nxc FTP produced no output")
@@ -128,7 +121,7 @@ class NetexecFtpModule(Module):
                                "Check the raw output.", findings)
 
         summary = "Anonymous FTP login allowed" if anon_found else "Anonymous FTP login denied"
-        return ParseResult("success", summary, findings)
+        return ParseResult("ok", summary, findings)
 
 
 module = NetexecFtpModule()

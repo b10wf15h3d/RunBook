@@ -886,5 +886,30 @@
     });
   }
 
-  window.RunBook = { initEngagement, initJob, initTab: initTabPage, initFindings, ansiToHtml };
+  // --- screenshots page ---------------------------------------------------------
+  function filterShots() {
+    const text = document.getElementById("shot-filter").value.toLowerCase();
+    const status = document.getElementById("shot-status").value;
+    let visible = 0;
+    document.querySelectorAll("#shot-grid .shot").forEach((el) => {
+      const url = (el.dataset.url || "").toLowerCase();
+      const title = (el.dataset.title || "").toLowerCase();
+      const st = el.dataset.status || "";
+      const matchText = !text || url.includes(text) || title.includes(text) || st.includes(text);
+      const matchStatus = !status || st === status;
+      const show = matchText && matchStatus;
+      el.style.display = show ? "" : "none";
+      if (show) visible++;
+    });
+    const total = document.querySelectorAll("#shot-grid .shot").length;
+    const countEl = document.getElementById("shot-count");
+    countEl.textContent = text || status ? visible + " of " + total : "";
+  }
+
+  function resizeShots() {
+    const size = document.getElementById("shot-size").value;
+    document.getElementById("shot-grid").style.gridTemplateColumns = "repeat(auto-fill, minmax(" + size + "px, 1fr))";
+  }
+
+  window.RunBook = { initEngagement, initJob, initTab: initTabPage, initFindings, ansiToHtml, filterShots, resizeShots };
 })();

@@ -656,3 +656,36 @@ def test_wafw00f_detection_warns_other_web_modules(client):
                for w in after["warnings"])
     other = client.get(f"/engagements/{eid}/modules/nikto/preview", params={"target": "http://portal.example.test"}).json()
     assert not any("WAF" in w for w in other["warnings"])     # only for the target wafw00f checked
+
+
+@pytest.mark.parametrize("headers", [{"Origin": "https://evil.example"}, {"Origin": "null"},
+                                     {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}])
+def test_csrf_middleware_covers_all_post_routes(client, headers):
+    """CSRF protection applies to every POST endpoint, not just backups."""
+    eid = make_engagement(client, name="CSRF check")
+    # Module run endpoint
+    assert client.post(f"/engagements/{eid}/modules/nmap/run",
+                       data={"target": "portal.example.test"}, headers=headers).status_code == 403
+    # Job stop
+    assert client.post("/jobs/9999/stop", headers=headers).status_code == 403
+    # Stop all
+    assert client.post("/stop-all", headers=headers).status_code == 403
+    # Finding triage
+    assert client.post(f"/findings/9999", data={"triage": "confirmed"}, headers=headers).status_code == 403
+    # Tool install
+    assert client.post("/tools/install/nmap", headers=headers).status_code == 403
+
+
+def test_csrf_allows_same_origin_posts(client):
+    """Same-origin requests pass the CSRF check."""
+    headers = {"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"}
+    # GET endpoints still work without origin headers (baseline sanity)
+    assert client.get("/").status_code == 200
+    # Same-origin POST to create engagement should work
+    res = client.post("/engagements", data={
+        "name": "Same-origin test", "client": "Test", "kind": "web",
+        "start_date": (TODAY - timedelta(days=1)).isoformat(),
+        "end_date": (TODAY + timedelta(days=3)).isoformat(),
+        "prod": "example.test", "nonprod": ""
+    }, headers=headers, follow_redirects=False)
+    assert res.status_code == 303

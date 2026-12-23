@@ -34,6 +34,7 @@ from app.scope import ScopeError, check_target, engagement_status, in_scope, nor
 from app import auth, backup, export, toolcheck
 from app.sections import infra_services_found, infra_sections, web_sections
 from app.views import findings_view, map_view, services_view, tab_counts
+from modules.httpx import HttpxModule
 
 APP_DIR = Path(__file__).resolve().parent
 TRIAGE = {"new": "New", "confirmed": "Confirmed", "false_positive": "False positive",
@@ -522,8 +523,6 @@ def screenshots_page(engagement_id: int, request: Request, session: Session = De
                 continue
             if not isinstance(item, dict) or item.get("failed"):
                 continue
-            # Find screenshot file
-            from modules.httpx import HttpxModule
             shot_path = HttpxModule.screenshot_file(folder, item)
             if not shot_path:
                 continue
@@ -647,7 +646,7 @@ def app_activity_page(request: Request, session: Session = Depends(get_session))
 
 # --- backups --------------------------------------------------------------------
 
-def same_origin(request: Request) -> None:
+def _check_origin(request: Request) -> None:
     """Accept a request only from RunBook's own pages. RunBook has no login, so without this any web page
     open in the same browser could send a form to it through the tunnel. Browsers mark where a request
     came from with Sec-Fetch-Site, and Origin on every POST; requests without either (curl, scripts on
@@ -660,6 +659,30 @@ def same_origin(request: Request) -> None:
         host = request.headers.get("host", "")
         if origin in ("null", "") or origin.split("://", 1)[-1] != host:
             raise HTTPException(403, "Refused: this request didn't come from a RunBook page")
+
+
+@app.middleware("http")
+async def csrf_middleware(request: Request, call_next):
+    """Check origin on every state-changing request, not just backups."""
+    if request.method in ("POST", "PUT", "DELETE", "PATCH"):
+        try:
+            _check_origin(request)
+        except HTTPException as exc:
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    return await call_next(request)
+
+
+CSP = "default-src 'self'; style-src 'self'; script-src 'self' 'unsafe-inline'"
+
+
+@app.middleware("http")
+async def csp_middleware(request: Request, call_next):
+    """Set Content-Security-Policy on HTML responses for defence in depth."""
+    response = await call_next(request)
+    ct = response.headers.get("content-type", "")
+    if "text/html" in ct:
+        response.headers["Content-Security-Policy"] = CSP
+    return response
 
 
 def _active_jobs(session: Session) -> list[Job]:
@@ -686,7 +709,7 @@ def backups_page(request: Request, session: Session = Depends(get_session)):
     return _backups_page(request, session)
 
 
-@app.post("/backups", dependencies=[Depends(same_origin)])
+@app.post("/backups")
 def create_backup_route(contents: str = Form("full"), include_auth: str = Form("")):
     if contents not in ("full", "database"):
         raise HTTPException(400, "Unknown backup contents")
@@ -706,7 +729,7 @@ def create_backup_route(contents: str = Form("full"), include_auth: str = Form("
     return RedirectResponse(f"/backups?created={quote(made.name)}", status_code=303)
 
 
-@app.post("/backups/upload", dependencies=[Depends(same_origin)])
+@app.post("/backups/upload")
 async def upload_backup(request: Request):
     """Receive a backup zip from the browser as the raw request body, streamed to disk, then check it.
     It's kept only if it passes every check. Uploading never restores."""
@@ -756,7 +779,7 @@ def download_backup(name: str):
     return FileResponse(path, media_type="application/zip", filename=path.name)
 
 
-@app.post("/backups/{name}/verify", dependencies=[Depends(same_origin)])
+@app.post("/backups/{name}/verify")
 def verify_backup_route(name: str):
     try:
         ok, reason = backup.verify_and_record(name)
@@ -783,7 +806,7 @@ def restore_preview(name: str, request: Request, session: Session = Depends(get_
                          confirm_error=request.query_params.get("confirm_error", ""))
 
 
-@app.post("/backups/{name}/restore", dependencies=[Depends(same_origin)])
+@app.post("/backups/{name}/restore")
 def restore_backup_route(name: str, confirm: str = Form("")):
     if confirm.strip().lower() != "restore":
         return RedirectResponse(f"/backups/{quote(name)}/restore?confirm_error=1", status_code=303)
@@ -794,7 +817,7 @@ def restore_backup_route(name: str, confirm: str = Form("")):
     return RedirectResponse(f"/backups?restored={quote(name)}", status_code=303)
 
 
-@app.post("/backups/{name}/delete", dependencies=[Depends(same_origin)])
+@app.post("/backups/{name}/delete")
 def delete_backup_route(name: str):
     try:
         backup.delete(name)

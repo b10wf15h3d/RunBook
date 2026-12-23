@@ -4,75 +4,50 @@
 {% block content %}
 {% include "_tabs.html" %}
 
-<section class="card" style="margin-top: 16px;">
+<section class="card shots-head">
   <div class="row card-head">
     <span class="panel-title">Screenshots</span>
     <span class="muted">{{ screenshots|length }} screenshot{{ 's' if screenshots|length != 1 else '' }} from httpx</span>
   </div>
 
   {% if screenshots %}
-  <div style="margin: 8px 0 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+  <div class="shots-toolbar">
     <input type="text" id="shot-filter" class="text-input" placeholder="Filter by URL, title or status…"
-           style="max-width: 400px;" oninput="filterShots()">
-    <label class="muted" style="font-size: 13px;">
-      <select id="shot-status" class="text-input" style="width: auto;" onchange="filterShots()">
+           oninput="RunBook.filterShots()">
+    <label class="muted">
+      <select id="shot-status" class="text-input" onchange="RunBook.filterShots()">
         <option value="">All statuses</option>
         {% for code in status_codes %}<option value="{{ code }}">{{ code }}</option>{% endfor %}
       </select>
     </label>
-    <label class="muted" style="font-size: 13px;">
-      <select id="shot-size" class="text-input" style="width: auto;" onchange="resizeShots()">
+    <label class="muted">
+      <select id="shot-size" class="text-input" onchange="RunBook.resizeShots()">
         <option value="220">Small</option>
         <option value="320" selected>Medium</option>
         <option value="480">Large</option>
       </select>
     </label>
-    <span class="muted" id="shot-count" style="font-size: 13px;"></span>
+    <span class="muted" id="shot-count"></span>
   </div>
 
-  <div class="shots" id="shot-grid" style="grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));">
+  <div class="shots" id="shot-grid">
     {% for s in screenshots %}
     <a class="shot" href="/jobs/{{ s.job_id }}/files/{{ s.path }}" target="_blank"
        data-url="{{ s.url }}" data-status="{{ s.status }}" data-title="{{ s.title }}">
       <img src="/jobs/{{ s.job_id }}/files/{{ s.path }}" alt="Screenshot of {{ s.url }}" loading="lazy">
-      <span class="mono" style="font-size: 12px; word-break: break-all;">
-        {% if s.status %}<span class="pill pill-{{ 'ok' if s.status < 400 else 'warn' if s.status < 500 else 'danger' }}" style="font-size: 11px;">{{ s.status }}</span>{% endif %}
+      <span class="mono">
+        {% if s.status %}<span class="pill pill-{{ 'ok' if s.status < 400 else 'warn' if s.status < 500 else 'danger' }} shot-status">{{ s.status }}</span>{% endif %}
         {{ s.url }}
       </span>
-      {% if s.title %}<span class="muted" style="font-size: 12px;">{{ s.title }}</span>{% endif %}
-      {% if s.tech %}<span class="muted" style="font-size: 11px;">{{ s.tech }}</span>{% endif %}
+      {% if s.title %}<span class="muted shot-title">{{ s.title }}</span>{% endif %}
+      {% if s.tech %}<span class="muted shot-tech">{{ s.tech }}</span>{% endif %}
     </a>
     {% endfor %}
   </div>
   {% else %}
-  <p class="muted" style="padding: 24px 0;">
+  <p class="muted shots-empty">
     No screenshots yet. Run httpx with the <strong>Screenshots</strong> option set to <strong>On</strong> to capture web service screenshots.
   </p>
   {% endif %}
 </section>
-
-<script>
-function filterShots() {
-  const text = document.getElementById('shot-filter').value.toLowerCase();
-  const status = document.getElementById('shot-status').value;
-  let visible = 0;
-  document.querySelectorAll('#shot-grid .shot').forEach(el => {
-    const url = (el.dataset.url || '').toLowerCase();
-    const title = (el.dataset.title || '').toLowerCase();
-    const st = el.dataset.status || '';
-    const matchText = !text || url.includes(text) || title.includes(text) || st.includes(text);
-    const matchStatus = !status || st === status;
-    const show = matchText && matchStatus;
-    el.style.display = show ? '' : 'none';
-    if (show) visible++;
-  });
-  const total = document.querySelectorAll('#shot-grid .shot').length;
-  const countEl = document.getElementById('shot-count');
-  countEl.textContent = text || status ? `${visible} of ${total}` : '';
-}
-function resizeShots() {
-  const size = document.getElementById('shot-size').value;
-  document.getElementById('shot-grid').style.gridTemplateColumns = `repeat(auto-fill, minmax(${size}px, 1fr))`;
-}
-</script>
 {% endblock %}

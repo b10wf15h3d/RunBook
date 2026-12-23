@@ -22,14 +22,7 @@ import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
-from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
-
-ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-
-
-def _strip_ansi(text: str) -> str:
-    """Remove ANSI escape sequences from nxc's coloured output."""
-    return ANSI_RE.sub("", text)
+from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
 
 class NetexecNfsModule(Module):
@@ -92,7 +85,7 @@ class NetexecNfsModule(Module):
         if not out_path.exists():
             raise ParseError("nxc NFS output file not found")
 
-        raw = _strip_ansi(out_path.read_text(errors="replace"))
+        raw = strip_ansi(out_path.read_text(errors="replace"))
         lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
         if not lines:
             raise ParseError("nxc NFS produced no output")
@@ -204,7 +197,7 @@ class NetexecNfsModule(Module):
         elif versions:
             parts.append(f"NFS {versions}")
         summary = "; ".join(parts) if parts else f"{len(findings)} finding(s)"
-        return ParseResult("success", summary, findings)
+        return ParseResult("ok", summary, findings)
 
 
 module = NetexecNfsModule()

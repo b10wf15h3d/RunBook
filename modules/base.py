@@ -25,6 +25,15 @@ class ParseError(Exception):
     """Raised by a parser that cannot read the tool's output. The job is shown as 'parse failed'."""
 
 
+# Shared ANSI escape sequence handling, used by modules that parse coloured terminal output.
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def strip_ansi(text: str) -> str:
+    """Remove ANSI escape sequences from coloured terminal output."""
+    return ANSI_RE.sub("", text)
+
+
 @dataclass
 class Choice:
     value: str

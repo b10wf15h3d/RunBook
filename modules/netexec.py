@@ -22,9 +22,7 @@ import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
-from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
-
-ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
 # Vulnerability modules and their severities.
 VULN_MODULES = {
@@ -33,11 +31,6 @@ VULN_MODULES = {
     "smbghost": ("SMBGhost (CVE-2020-0796)", "critical"),
     "coerce_plus": ("Coerce vulnerabilities", "high"),
 }
-
-
-def _strip_ansi(text: str) -> str:
-    """Remove ANSI escape sequences from nxc's coloured output."""
-    return ANSI_RE.sub("", text)
 
 
 def _parse_banner(line: str) -> dict[str, str]:
@@ -151,7 +144,7 @@ class NetexecModule(Module):
         if not out_path.exists():
             raise ParseError("nxc output file not found")
 
-        raw = _strip_ansi(out_path.read_text(errors="replace"))
+        raw = strip_ansi(out_path.read_text(errors="replace"))
         lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
         if not lines:
             raise ParseError("nxc produced no output")
@@ -254,7 +247,7 @@ class NetexecModule(Module):
 
         n_findings = len(findings)
         summary = f"NetExec produced {n_findings} finding{'s' if n_findings != 1 else ''}"
-        return ParseResult(status="success", summary=summary, findings=findings)
+        return ParseResult(status="ok", summary=summary, findings=findings)
 
     # ------------------------------------------------------------------
     # Sub-parsers

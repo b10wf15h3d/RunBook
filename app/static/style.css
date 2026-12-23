@@ -369,3 +369,17 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .backup-upload-help { margin: 0 0 10px; }
 .backup-progress { width: 100%; margin-top: 10px; }
 #upload-error { white-space: normal; margin-top: 10px; }
+
+/* Screenshots tab */
+.shots-head { margin-top: 16px; }
+.shots-toolbar { margin: 8px 0 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.shots-toolbar .text-input { width: auto; }
+.shots-toolbar #shot-filter { max-width: 400px; }
+.shots-toolbar label { font-size: 13px; }
+#shot-count { font-size: 13px; }
+#shot-grid { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.shot .mono { font-size: 12px; word-break: break-all; }
+.shot .shot-status { font-size: 11px; }
+.shot .shot-title { font-size: 12px; }
+.shot .shot-tech { font-size: 11px; }
+.shots-empty { padding: 24px 0; }
