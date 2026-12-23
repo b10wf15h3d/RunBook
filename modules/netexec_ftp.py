@@ -69,8 +69,7 @@ class NetexecFtpModule(Module):
         cmd += ["--timeout", opts["timeout"]]
         return cmd
 
-    def parse(self, folder: Path, target: str, opts: dict[str, str],
-              ctx: Context) -> ParseResult:
+    def parse(self, folder: Path, target: str) -> ParseResult:
         out_path = folder / self.stdout_file
         if not out_path.exists():
             raise ParseError("nxc FTP output file not found")

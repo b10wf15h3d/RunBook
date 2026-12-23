@@ -126,8 +126,27 @@ class NetexecModule(Module):
         cmd += ["--timeout", opts["timeout"]]
         return cmd
 
-    def parse(self, folder: Path, target: str, opts: dict[str, str],
-              ctx: Context) -> ParseResult:
+    @staticmethod
+    def _infer_checks(folder: Path) -> str:
+        """Recover the checks option from the saved command line."""
+        cmd_path = folder / "command.txt"
+        if cmd_path.exists():
+            cmd = cmd_path.read_text(errors="replace")
+            if "-M " in cmd:
+                for name in ("zerologon", "printnightmare", "smbghost", "coerce_plus"):
+                    if name in cmd:
+                        return name.replace("_plus", "")
+            if "--shares" in cmd and "--users" in cmd:
+                return "enum-all"
+            if "--shares" in cmd:
+                return "shares"
+            if "--users" in cmd:
+                return "users"
+            if "--pass-pol" in cmd:
+                return "pass-pol"
+        return "enum-all"
+
+    def parse(self, folder: Path, target: str) -> ParseResult:
         out_path = folder / self.stdout_file
         if not out_path.exists():
             raise ParseError("nxc output file not found")
@@ -138,7 +157,7 @@ class NetexecModule(Module):
             raise ParseError("nxc produced no output")
 
         findings: list[FindingData] = []
-        checks = opts["checks"]
+        checks = self._infer_checks(folder)
         banner_info: dict[str, str] = {}
 
         for line in lines:
