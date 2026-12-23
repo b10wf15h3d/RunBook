@@ -54,7 +54,8 @@ def issue_id(index: int) -> str:
 
 
 def _finding_dict(f: Finding, jobs: dict[int, Job]) -> dict:
-    return {"finding_id": f.id, "severity": f.severity, "title": f.title, "target": f.target, "tool": tool_name(f.module),
+    return {"finding_id": f.id, "severity": f.rated_severity, "tool_severity": f.severity, "title": f.title,
+            "target": f.target, "tool": tool_name(f.module),
             "module": f.module, "job_id": f.job_id, "triage": f.triage, "notes": f.notes, "raw_file": f.raw_file,
             "evidence_path": evidence_path(jobs.get(f.job_id), f.raw_file), "created_at": f.created_at.isoformat(),
             "detail": f.detail}
@@ -66,7 +67,8 @@ def findings_json(session: Session, engagement: Engagement) -> dict:
         "engagement": engagement_info(session, engagement),
         "exported_at": datetime.now().isoformat(timespec="seconds"),
         "issues": [{
-            "issue_id": issue_id(n), "title": i.title, "severity": i.severity, "triage": i.triage,
+            "issue_id": issue_id(n), "title": i.title, "severity": i.severity, "tool_severity": i.tool_severity,
+            "triage": i.triage,
             "targets": i.targets, "tools": [tool_name(m) for m in i.modules], "notes": i.notes,
             "findings": [_finding_dict(f, jobs) for f in i.findings],
         } for n, i in enumerate(issues, 1)],
@@ -85,11 +87,12 @@ def _csv(rows: list[list]) -> str:
 def issues_csv(session: Session, engagement: Engagement) -> str:
     """One row per issue (duplicates merged)."""
     issues, jobs = engagement_issues(session, engagement)
-    rows = [["issue_id", "severity", "title", "triage", "targets", "tools", "finding_ids", "notes", "evidence"]]
+    rows = [["issue_id", "severity", "title", "triage", "targets", "tools", "finding_ids", "notes", "evidence",
+             "tool_severity"]]
     for n, i in enumerate(issues, 1):
         rows.append([issue_id(n), i.severity, i.title, TRIAGE.get(i.triage, i.triage), "\n".join(i.targets),
                      ", ".join(tool_name(m) for m in i.modules), ", ".join(str(x) for x in i.ids), i.notes,
-                     "\n".join(evidence_path(jobs.get(j), raw) for j, raw in i.sources)])
+                     "\n".join(evidence_path(jobs.get(j), raw) for j, raw in i.sources), i.tool_severity])
     return _csv(rows)
 
 
@@ -97,13 +100,13 @@ def findings_csv(session: Session, engagement: Engagement) -> str:
     """One row per finding, with the issue it's merged into."""
     issues, jobs = engagement_issues(session, engagement)
     rows = [["issue_id", "issue_title", "issue_severity", "finding_id", "severity", "title", "target", "tool", "job_id",
-             "triage", "notes", "raw_file", "evidence_path", "created_at", "detail"]]
+             "triage", "notes", "raw_file", "evidence_path", "created_at", "detail", "tool_severity"]]
     for n, i in enumerate(issues, 1):
         for f in i.findings:
             d = _finding_dict(f, jobs)
-            rows.append([issue_id(n), i.title, i.severity, f.id, f.severity, f.title, f.target, d["tool"], f.job_id,
+            rows.append([issue_id(n), i.title, i.severity, f.id, f.rated_severity, f.title, f.target, d["tool"], f.job_id,
                          TRIAGE.get(f.triage, f.triage), f.notes, f.raw_file, d["evidence_path"], d["created_at"],
-                         f.detail])
+                         f.detail, f.severity])
     return _csv(rows)
 
 
@@ -220,6 +223,7 @@ def build_zip(session: Session, engagement: Engagement, include_evidence: bool =
                 "findings/findings.csv  one row per finding, with the issue it's merged into",
                 "findings/findings.json issues with every source finding",
                 "findings/findings.md   issues as Markdown, for a report (false positives and info left out)",
+                "                       severity is your rating where you set one; tool_severity is the tool's own",
                 "jobs.csv               every job: tool, target, command, status and evidence folder",
                 "activity.csv           the engagement's activity log",
                 ("evidence/<tool>/<job>/ each job's raw evidence, unmodified" if include_evidence else

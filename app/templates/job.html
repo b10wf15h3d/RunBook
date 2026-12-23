@@ -73,7 +73,7 @@
     <tbody>
     {% for f in findings %}
     <tr>
-      <td><span class="pill sev-{{ f.severity }}">{{ f.severity }}</span></td>
+      <td><span class="pill sev-{{ f.rated_severity }}">{{ f.rated_severity }}</span>{% if f.rated_severity != f.severity %}<br><span class="muted small">Tool said {{ f.severity }}</span>{% endif %}</td>
       <td><details><summary>{{ f.title }}</summary><pre class="detail">{{ f.detail }}</pre></details>
         {% if f.after_session_expired %}<span class="pill pill-pending" title="Reported at {{ f.found_at.strftime('%H:%M:%S') }}, after the session was last confirmed logged in">after session expired · {{ f.found_at.strftime('%H:%M') }}</span>{% endif %}</td>
       <td class="mono">{{ f.target }}</td>

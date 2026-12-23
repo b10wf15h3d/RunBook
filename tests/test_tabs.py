@@ -184,9 +184,70 @@ def test_findings_filters(client, infra):
     search = client.get(f"/engagements/{infra}/findings", params={"sev": "unrated,info", "q": "sha-1"}).text
     assert "using broken SHA-1" in search and "Open port" not in search
     grouped = client.get(f"/engagements/{infra}/findings").text
-    assert '<tr class="grouprow">' in grouped and '<span class="mono">127.0.0.1</span>' in grouped
+    assert 'class="group-row"' in grouped and '<strong class="mono">127.0.0.1</strong>' in grouped
     flat = client.get(f"/engagements/{infra}/findings", params={"group": "0"}).text
-    assert '<tr class="grouprow">' not in flat
+    assert 'class="group-row"' not in flat
+
+
+@pytest.fixture
+def rated(client):
+    """Two hosts: a.example.test has only unrated findings, z.example.test a high one and an info one."""
+    eid = make_engagement(client, name="Rating", prod="", nonprod="a.example.test\nz.example.test")
+    with session_scope() as session:
+        for host, title, severity in (("a", "First", "unrated"), ("a", "Second", "unrated"),
+                                      ("z", "Bad", "high"), ("z", "Note", "info")):
+            session.add(Finding(engagement_id=eid, job_id=1, module="nikto", target=f"https://{host}.example.test",
+                                title=title, severity=severity))
+        session.commit()
+        ids = {f.title: f.id for f in session.exec(select(Finding).where(Finding.engagement_id == eid))}
+    return eid, ids
+
+
+def test_worst_target_comes_first(client, rated):
+    eid, ids = rated
+    hosts = lambda: re.findall(r'<strong class="mono">([^<]+)</strong>', client.get(f"/engagements/{eid}/findings").text)
+    assert hosts() == ["z.example.test", "a.example.test"]
+    client.post(f"/findings/{ids['Second']}", data={"severity": "critical"})
+    assert hosts() == ["a.example.test", "z.example.test"]            # your rating counts
+    page = client.get(f"/engagements/{eid}/findings").text
+    assert page.index("Second</summary>") < page.index("First</summary>")
+
+
+def test_rating_a_finding(client, rated):
+    eid, ids = rated
+    counts = lambda: client.get(f"/engagements/{eid}/status").json()["counts"]
+    assert (counts()["findings"], counts()["unrated"]) == (4, 2)
+    res = client.post(f"/findings/{ids['First']}", data={"severity": "medium"})
+    assert res.json()["severity"] == "medium" and counts()["unrated"] == 1
+    page = client.get(f"/engagements/{eid}/findings", params={"sev": "medium"}).text
+    assert "First</summary>" in page and "Second</summary>" not in page and "Tool said unrated" in page
+    with session_scope() as session:
+        assert session.get(Finding, ids["First"]).severity == "unrated"        # the tool's rating is kept
+    assert "severity unrated -&gt; medium" in client.get(f"/engagements/{eid}/activity").text
+    # Exports use your rating and keep the tool's beside it
+    data = client.get(f"/engagements/{eid}/findings.json").json()
+    first = next(i for i in data["issues"] if i["title"] == "First")
+    assert (first["severity"], first["tool_severity"]) == ("medium", "unrated")
+    assert (first["findings"][0]["severity"], first["findings"][0]["tool_severity"]) == ("medium", "unrated")
+    for name in ("issues.csv", "findings.csv"):
+        text = client.get(f"/engagements/{eid}/{name}").text
+        assert text.splitlines()[0].endswith(",tool_severity") and "medium" in text
+    # Back to the tool's
+    assert client.post(f"/findings/{ids['First']}", data={"severity": "tool"}).json()["severity"] == "unrated"
+    assert counts()["unrated"] == 2
+    assert client.post(f"/findings/{ids['First']}", data={"severity": "awful"}).status_code == 400
+    # Several at once
+    both = f"{ids['First']},{ids['Second']}"
+    res = client.post(f"/engagements/{eid}/findings/bulk", data={"ids": both, "severity": "low"})
+    assert res.json() == {"ok": True, "changed": 0, "rated": 2, "noted": 0} and counts()["unrated"] == 0
+    assert client.post(f"/engagements/{eid}/findings/bulk", data={"ids": both, "severity": "awful"}).status_code == 400
+    assert "Severity of 2 finding(s) set to low" in client.get(f"/engagements/{eid}/activity").text
+
+
+def test_tab_and_page_count_the_same_issues(client, infra):
+    counts = client.get(f"/engagements/{infra}/status").json()["counts"]
+    page = client.get(f"/engagements/{infra}/findings").text
+    assert counts["findings"] == int(re.search(r"Showing \d+ of (\d+) issue", page)[1])
 
 
 def test_bulk_triage(client, infra):
@@ -194,7 +255,7 @@ def test_bulk_triage(client, infra):
         ids = list(session.exec(select(Finding.id).where(Finding.engagement_id == infra,
                                                          Finding.severity == "unrated").limit(2)))
     res = client.post(f"/engagements/{infra}/findings/bulk", data={"ids": ",".join(map(str, ids)), "triage": "confirmed"})
-    assert res.json() == {"ok": True, "changed": 2, "noted": 0}
+    assert res.json() == {"ok": True, "changed": 2, "rated": 0, "noted": 0}
     page = client.get(f"/engagements/{infra}/findings", params={"triage": "confirmed"}).text
     assert len(re.findall(r'class="pick" value="(\d+)"', page)) == 2
     log = client.get(f"/engagements/{infra}/activity").text

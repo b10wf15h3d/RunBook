@@ -154,10 +154,20 @@ class Issue:
         return len(self.findings) > 1
 
     @property
+    def _counted(self) -> list[Finding]:
+        """The sources that count towards the severity: not the ones marked false positive."""
+        return [f for f in self.findings if f.triage != "false_positive"] or self.findings
+
+    @property
     def severity(self) -> str:
-        """The highest severity any source gave it, ignoring sources marked false positive."""
-        counted = [f for f in self.findings if f.triage != "false_positive"] or self.findings
-        return min((f.severity for f in counted), key=lambda s: SEVERITY_RANK.get(s, 9))
+        """Your rating if you've set one (so a later run of a tool doesn't change it), else the tools'."""
+        ratings = [f.rating for f in self._counted if f.rating]
+        return min(ratings, key=lambda s: SEVERITY_RANK.get(s, 9)) if ratings else self.tool_severity
+
+    @property
+    def tool_severity(self) -> str:
+        """The highest severity any tool gave it."""
+        return min((f.severity for f in self._counted), key=lambda s: SEVERITY_RANK.get(s, 9))
 
     @property
     def triage(self) -> str:

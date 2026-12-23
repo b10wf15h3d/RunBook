@@ -185,7 +185,7 @@
         {% if not sec.panels and sec.swept %}
         <div class="svc-swept" data-live="swept-{{ fam.id }}">
           <span class="muted small">No dedicated RunBook tool yet. The Nuclei (network) sweep covered these services{% if not sec.sweep_findings_total %} and found nothing at low severity or above{% endif %}.</span>
-          {% for f in sec.sweep_findings %}<span class="small"><span class="pill sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.title }} · <span class="mono">{{ f.target }}</span></span>{% endfor %}
+          {% for f in sec.sweep_findings %}<span class="small"><span class="pill sev-{{ f.rated_severity }}">{{ f.rated_severity }}</span> {{ f.title }} · <span class="mono">{{ f.target }}</span></span>{% endfor %}
           {% if sec.sweep_findings_total %}<a class="small" href="/engagements/{{ engagement.id }}/findings?module=nuclei-network&amp;sev=critical,high,medium,low,unrated,info">See {{ 'all ' + sec.sweep_findings_total|string + ' ' if sec.sweep_findings_total > sec.sweep_findings|length else 'these ' }}findings</a>{% endif %}
         </div>
         {% elif not sec.panels %}<div class="note svc-no-tool">RunBook has no tool for these yet.{% if sx.sweep %} Run the Nuclei (network) sweep above to check them.{% endif %} What Nmap's default scripts found is on the <a href="/engagements/{{ engagement.id }}/services">Services</a> tab.</div>{% endif %}

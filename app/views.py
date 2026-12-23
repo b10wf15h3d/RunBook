@@ -14,19 +14,37 @@ from app.models import Engagement, Finding, Job, Service
 from app.registry import all_modules
 from app.scope import ScopeError, in_scope, parse_target, service_target
 
-SEVERITIES = ("unrated", "critical", "high", "medium", "low", "info")
-DEFAULT_SEVERITIES = ("unrated", "critical", "high", "medium", "low")   # info is hidden until asked for
+SEVERITIES = ("critical", "high", "medium", "low", "unrated", "info")
+DEFAULT_SEVERITIES = ("critical", "high", "medium", "low", "unrated")   # info is hidden until asked for
 SEVERITY_ORDER = {s: i for i, s in enumerate(("critical", "high", "medium", "low", "unrated", "info"))}
+
+
+_issue_counts: dict[int, tuple[int, tuple[int, int]]] = {}    # engagement: (what it was counted from, counts)
+
+
+def issue_counts(session: Session, engagement_id: int, rows: list) -> tuple[int, int]:
+    """(issues, issues left to rate), with duplicates merged as on the Findings tab. Every open tab asks every
+    two seconds, so findings are only merged again when one is added, removed, triaged or rated (rows)."""
+    seen = hash(tuple(tuple(r) for r in rows))
+    cached = _issue_counts.get(engagement_id)
+    if cached and cached[0] == seen:
+        return cached[1]
+    issues = merge_findings(list(session.exec(select(Finding).where(Finding.engagement_id == engagement_id)
+                                              .order_by(col(Finding.id)))))
+    counts = len(issues), sum(1 for i in issues if i.severity == "unrated" and i.triage != "false_positive")
+    _issue_counts[engagement_id] = (seen, counts)
+    return counts
 
 
 def tab_counts(session: Session, engagement_id: int) -> dict:
     """Counts for the tab bar, also returned by the status endpoint so the tabs update live."""
-    findings = list(session.exec(select(Finding.id, Finding.severity, Finding.triage)
+    findings = list(session.exec(select(Finding.id, Finding.triage, Finding.rating, Finding.created_at)
                                  .where(Finding.engagement_id == engagement_id)))
+    issues, unrated = issue_counts(session, engagement_id, findings)
     services = list(session.exec(select(Service.id).where(Service.engagement_id == engagement_id)))
     return {
-        "findings": len(findings),
-        "unrated": sum(1 for _, sev, triage in findings if sev == "unrated" and triage != "false_positive"),
+        "findings": issues,
+        "unrated": unrated,
         "services": len(services),
         "jobs": session.exec(select(func.count(Job.id)).where(Job.engagement_id == engagement_id)).one(),
         "latest_finding": max((f[0] for f in findings), default=0),
@@ -155,14 +173,16 @@ def findings_view(session: Session, engagement: Engagement, args: dict) -> dict:
              and (not module or module in i.modules)
              and (not target_host or any(host_of(f.target) == target_host for f in i.findings))
              and (not query or query in i.text.lower())]
-    shown.sort(key=lambda i: (host_of(i.findings[0].target) if group else "", SEVERITY_ORDER.get(i.severity, 9),
-                              i.findings[0].module, i.findings[0].target, i.findings[0].id))
-    groups: list[tuple[str, list]] = []
+    rank = lambda i: SEVERITY_ORDER.get(i.severity, 9)
+    shown.sort(key=lambda i: (rank(i), i.findings[0].module, i.findings[0].target, i.findings[0].id))
+    by_host: dict[str, list] = {}
     for issue in shown:
-        key = host_of(issue.findings[0].target) if group else ""
-        if not groups or groups[-1][0] != key:
-            groups.append((key, []))
-        groups[-1][1].append(issue)
+        by_host.setdefault(host_of(issue.findings[0].target) if group else "", []).append(issue)
+    # The target with the worst issue first, then the one with more issues that bad
+    order = sorted(by_host.items(), key=lambda g: (rank(g[1][0]), -sum(rank(i) == rank(g[1][0]) for i in g[1]), g[0]))
+    groups = [{"host": host, "issues": items,
+               "counts": [(s, n) for s in SEVERITIES if (n := sum(1 for i in items if i.severity == s))]}
+              for host, items in order]
 
     def link(**changes) -> str:
         """This page's address with some filters changed."""
@@ -242,7 +262,7 @@ def map_view(session: Session, engagement: Engagement) -> dict:
         opened = _OPEN_PORT.match(f.title) if f.module in ("nmap", "nmap-udp") else None
         if opened:   # Nmap's "Open port 2121/tcp: ftp" findings carry the port's script output
             scripts[(host, int(opened[1]), opened[2])] = script_names(f.detail)
-        if f.severity == "info" or f.triage == "false_positive":
+        if f.rated_severity == "info" or f.triage == "false_positive":
             continue
         key = (host, port, proto if port is not None else "")
         issues[key] = issues.get(key, 0) + 1

@@ -73,6 +73,31 @@
     };
   }
 
+  // Shows that a change on the Findings tab was saved, then brings the counts up to date. The rows stay
+  // where they are, so you don't lose your place; they're sorted again when the page or a filter changes.
+  let savedTimer, afterSave = null;
+  function saved(message) {
+    const status = document.getElementById("save-status");
+    if (status) {
+      status.textContent = message;
+      clearTimeout(savedTimer);
+      savedTimer = setTimeout(() => { status.textContent = ""; }, 3000);
+    }
+    if (afterSave) afterSave();
+  }
+  function showTriage(sel, value) {
+    const mixed = sel.querySelector("option[disabled]");
+    if (mixed) mixed.remove();
+    sel.value = value;
+  }
+  // value: a severity, or "tool" for the tool's own.
+  function showSeverity(sel, value) {
+    sel.value = value === "tool" ? sel.dataset.tool : value;
+    sel.dataset.saved = sel.value;
+    sel.className = "severity sev-" + sel.value;
+    sel.parentElement.querySelector(".tool-said").hidden = sel.value === sel.dataset.tool;
+  }
+
   // --- triage -------------------------------------------------------------------
   function bindTriage(root) {
     // A merged issue (data-ids) saves on every one of its findings at once, through the bulk endpoint.
@@ -85,15 +110,24 @@
       : post("/findings/" + el.dataset.id, data);
     root.querySelectorAll("select.triage").forEach((sel) => {
       sel.addEventListener("change", () => save(sel, { triage: sel.value }).then(() => {
-        const mixed = sel.querySelector("option[disabled]");
-        if (mixed) mixed.remove();
+        showTriage(sel, sel.value);
+        saved("✓ Saved");
       }).catch((e) => alert(e.message)));
+    });
+    root.querySelectorAll("select.severity").forEach((sel) => {
+      sel.dataset.saved = sel.value;
+      const rate = (value) => save(sel, { severity: value }).then(() => {
+        showSeverity(sel, value);
+        saved("✓ Saved");
+      }).catch((e) => { showSeverity(sel, sel.dataset.saved); alert(e.message); });
+      sel.addEventListener("change", () => rate(sel.value));
+      sel.parentElement.querySelector(".severity-reset").addEventListener("click", () => rate("tool"));
     });
     root.querySelectorAll("input.notes").forEach((inp) => {
       let last = inp.value;
       inp.addEventListener("change", () => {
         if (inp.value === last) return;
-        save(inp, { notes: inp.value }).then(() => { last = inp.value; }).catch((e) => alert(e.message));
+        save(inp, { notes: inp.value }).then(() => { last = inp.value; saved("✓ Note saved"); }).catch((e) => alert(e.message));
       });
     });
     root.querySelectorAll("button.copy-md").forEach((btn) => {
@@ -581,32 +615,48 @@
     } catch (e) { /* try again on the next change */ }
   }
 
-  // --- Findings tab: bulk triage ----------------------------------------------------
+  // --- Findings tab: rating and triage of several findings at once --------------------
   let bulkEngagement = null;
   function bindBulk(root) {
     const bar = root.querySelector("#bulk-bar");
     if (!bar) return;
     const picks = () => [...root.querySelectorAll("input.pick")];
-    const chosen = () => picks().filter((c) => c.checked).map((c) => c.value);
+    const chosen = () => picks().filter((c) => c.checked);
+    const groups = [...root.querySelectorAll(".finding-group")];
     const update = () => {
       const n = chosen().length;
       bar.hidden = n === 0;
       root.querySelector("#bulk-count").textContent = n;
-      const all = root.querySelector("#select-all");
-      if (all) all.checked = n > 0 && n === picks().length;
+      picks().forEach((c) => c.closest("tr").classList.toggle("picked", c.checked));
+      groups.forEach((g) => {
+        const all = [...g.querySelectorAll("input.pick")], on = all.filter((c) => c.checked).length;
+        const box = g.querySelector(".select-group");
+        box.checked = on > 0 && on === all.length;
+        box.indeterminate = on > 0 && on < all.length;
+      });
     };
     picks().forEach((c) => c.addEventListener("change", update));
-    const all = root.querySelector("#select-all");
-    if (all) all.addEventListener("change", () => { picks().forEach((c) => { c.checked = all.checked; }); update(); });
-    root.querySelector("#bulk-clear").addEventListener("click", () => { picks().forEach((c) => { c.checked = false; }); update(); });
-    bar.querySelectorAll("[data-triage]").forEach((btn) => btn.addEventListener("click", async () => {
-      const ids = chosen();
-      if (!ids.length) return;
-      try {
-        await post("/engagements/" + bulkEngagement + "/findings/bulk", { ids: ids.join(","), triage: btn.dataset.triage });
-        location.reload();
-      } catch (e) { alert(e.message); }
+    groups.forEach((g) => g.querySelector(".select-group").addEventListener("change", (ev) => {
+      g.querySelectorAll("input.pick").forEach((c) => { c.checked = ev.target.checked; });
+      update();
     }));
+    root.querySelector("#bulk-clear").addEventListener("click", () => { picks().forEach((c) => { c.checked = false; }); update(); });
+    const apply = (id, field, show) => {
+      const sel = root.querySelector(id);
+      sel.addEventListener("change", async () => {
+        const boxes = chosen(), value = sel.value, label = sel.options[sel.selectedIndex].text;
+        sel.value = "";
+        if (!value || !boxes.length) return;
+        try {
+          await post("/engagements/" + bulkEngagement + "/findings/bulk", { ids: boxes.map((c) => c.value).join(","), [field]: value });
+          boxes.forEach((c) => show(c.closest("tr").querySelector("select." + field), value));
+          saved("✓ " + boxes.length + " set to " + label);
+        } catch (e) { alert(e.message); }
+      });
+    };
+    apply("#bulk-severity", "severity", showSeverity);
+    apply("#bulk-triage", "triage", showTriage);
+    update();
   }
 
   function initFindings(engagementId) {
@@ -614,6 +664,36 @@
     bindTriage(document);
     bindBulk(document);
     autoSubmit(document.getElementById("finding-filters"));
+    let touched = false;          // once you've changed something, a job ending doesn't reorder the rows
+    const tab = initTab(engagementId, { onEnded: () => {
+      const busy = touched || document.querySelector("input.pick:checked, .findings details[open]");
+      if (busy) document.getElementById("findings-changed").hidden = false;
+      else refreshContent();
+    } });
+    let seq = 0;
+    afterSave = async () => {
+      touched = true;
+      const mine = ++seq;
+      tab.poll();
+      try {
+        const res = await fetch(location.pathname + location.search);
+        const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        if (mine !== seq) return;
+        document.querySelectorAll("#refreshable [data-live]").forEach((el) => {
+          const fresh = doc.querySelector('[data-live="' + CSS.escape(el.dataset.live) + '"]');
+          if (fresh) el.innerHTML = fresh.innerHTML;
+        });
+      } catch (e) { /* the counts catch up on the next change */ }
+    };
+    document.addEventListener("click", (ev) => {
+      if (ev.target.id === "findings-reload") location.reload();
+      const menu = document.getElementById("export-menu");
+      if (menu.open && (!menu.contains(ev.target) || ev.target.closest(".menu-item"))) menu.open = false;
+    });
+    document.addEventListener("keydown", (ev) => {
+      const menu = document.getElementById("export-menu");
+      if (ev.key === "Escape" && menu.open) { menu.open = false; menu.querySelector("summary").focus(); }
+    });
   }
 
   // --- Run tab: sections, tools, the sidebar and its filter ---------------------------------

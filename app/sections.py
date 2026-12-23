@@ -252,7 +252,7 @@ def _sweep_findings(session: Session, engagement: Engagement, module_ids: set[st
     rows = session.exec(select(Finding).where(Finding.engagement_id == engagement.id,
                                               col(Finding.module).in_(module_ids)))
     kept = [f for f in rows if f.triage != "false_positive"]
-    return sorted(kept, key=lambda f: (SEVERITY_RANK.get(f.severity, 9), f.id))
+    return sorted(kept, key=lambda f: (SEVERITY_RANK.get(f.rated_severity, 9), f.id))
 
 
 # --- Web engagements: the Web group by kind of test ---------------------------------------------

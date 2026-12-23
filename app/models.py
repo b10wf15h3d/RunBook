@@ -114,7 +114,8 @@ class Finding(SQLModel, table=True):
     module: str
     target: str
     title: str
-    severity: str = "info"   # critical, high, medium, low, info, unrated
+    severity: str = "info"   # the tool's rating: critical, high, medium, low, info, unrated. Never changed.
+    rating: str = ""         # your rating, one of the same values; empty: the tool's applies
     detail: str = ""
     raw_file: str = ""       # file in the job folder this finding came from
     triage: str = "new"      # new, confirmed, false_positive, needs_manual
@@ -122,6 +123,11 @@ class Finding(SQLModel, table=True):
     created_at: NaiveDatetime = Field(default_factory=datetime.now)
     found_at: NaiveDatetime | None = None   # when the tool reported it, for tools that say
     after_session_expired: bool = False     # reported after the job's session was found expired
+
+    @property
+    def rated_severity(self) -> str:
+        """The severity to show, sort and count by: your rating if you've set one, else the tool's."""
+        return self.rating or self.severity
 
 
 class Activity(SQLModel, table=True):

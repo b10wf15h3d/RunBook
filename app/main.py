@@ -33,7 +33,7 @@ from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
 from app import auth, backup, export, toolcheck
 from app.sections import infra_services_found, infra_sections, plain_section, sidebar, web_sections
-from app.views import findings_view, map_view, services_view, tab_counts
+from app.views import SEVERITIES, findings_view, map_view, services_view, tab_counts
 from modules.httpx import HttpxModule
 
 APP_DIR = Path(__file__).resolve().parent
@@ -82,7 +82,7 @@ def filesize(size: int | float) -> str:
 
 
 templates.env.filters["filesize"] = filesize
-templates.env.globals.update(TRIAGE=TRIAGE, engagement_status=engagement_status, ENGAGEMENT_TYPES=ENGAGEMENT_TYPES,
+templates.env.globals.update(TRIAGE=TRIAGE, SEVERITIES=SEVERITIES, engagement_status=engagement_status, ENGAGEMENT_TYPES=ENGAGEMENT_TYPES,
                              engagement_type=engagement_type, asset=asset)
 
 
@@ -979,7 +979,7 @@ def job_page(job_id: int, request: Request, session: Session = Depends(get_sessi
         files = sorted(p.name for p in folder.iterdir() if p.is_file())
         screenshots = sorted(p.relative_to(folder).as_posix() for p in folder.glob("*/screenshot/**/*.png"))
     findings = list(session.exec(select(Finding).where(Finding.job_id == job_id)))
-    findings.sort(key=lambda f: (SEVERITY_ORDER.get(f.severity, 9), f.id))
+    findings.sort(key=lambda f: (SEVERITY_ORDER.get(f.rated_severity, 9), f.id))
     checks = []
     if job.folder and (Path(job.folder) / "session-checks.jsonl").is_file():
         for line in (Path(job.folder) / "session-checks.jsonl").read_text(encoding="utf-8").splitlines():
@@ -1185,26 +1185,39 @@ def install_tool(package: str):
 
 # --- findings ------------------------------------------------------------------
 
+def _rating(severity: str) -> str:
+    """A rating to store: a severity, or "tool" to go back to the tool's own."""
+    if severity == "tool":
+        return ""
+    if severity not in SEVERITIES:
+        raise HTTPException(400, "Unknown severity")
+    return severity
+
+
 @app.post("/engagements/{engagement_id}/findings/bulk")
-def bulk_triage(engagement_id: int, ids: str = Form(""), triage: str = Form(""), notes: str | None = Form(None),
-                session: Session = Depends(get_session)):
-    """Set the triage state, the notes, or both, of several findings of one engagement at once: the
-    findings ticked on the Findings tab, or every source of a merged issue."""
+def bulk_update(engagement_id: int, ids: str = Form(""), triage: str = Form(""), notes: str | None = Form(None),
+                severity: str = Form(""), session: Session = Depends(get_session)):
+    """Set the triage state, your severity rating or the notes of several findings of one engagement at once:
+    the findings ticked on the Findings tab, or every source of a merged issue."""
     get_engagement(session, engagement_id)
     if triage and triage not in TRIAGE:
         raise HTTPException(400, "Unknown triage state")
-    if not triage and notes is None:
+    rating = _rating(severity) if severity else None
+    if not triage and notes is None and rating is None:
         raise HTTPException(400, "Nothing to change")
     wanted = {int(i) for i in ids.split(",") if i.strip().isdigit()}
     findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement_id,
                                                        col(Finding.id).in_(wanted)))) if wanted else []
     if len(findings) != len(wanted):
         raise HTTPException(400, "Some of those findings don't belong to this engagement")
-    changed, noted = [], []
+    changed, rated, noted = [], [], []
     for finding in findings:
         if triage and finding.triage != triage:
             changed.append(f"#{finding.id} {finding.triage} -> {triage}")
             finding.triage = triage
+        if rating is not None and finding.rating != rating:
+            before, finding.rating = finding.rated_severity, rating
+            rated.append(f"#{finding.id} {before} -> {finding.rated_severity}")
         if notes is not None and finding.notes != notes:
             noted.append(f"#{finding.id}")
             finding.notes = notes
@@ -1213,15 +1226,18 @@ def bulk_triage(engagement_id: int, ids: str = Form(""), triage: str = Form(""),
     if changed:
         log_activity(session, engagement_id, "findings updated",
                      f"Bulk triage of {len(changed)} finding(s) to {TRIAGE[triage]}: {', '.join(changed)}")
+    if rated:
+        log_activity(session, engagement_id, "findings updated",
+                     f"Severity of {len(rated)} finding(s) set to {rating or 'the tool rating'}: {', '.join(rated)}")
     if noted:
         log_activity(session, engagement_id, "findings updated",
                      f"Notes set on {len(noted)} finding(s): {', '.join(noted)}")
-    return {"ok": True, "changed": len(changed), "noted": len(noted)}
+    return {"ok": True, "changed": len(changed), "rated": len(rated), "noted": len(noted)}
 
 
 @app.post("/findings/{finding_id}")
 def update_finding(finding_id: int, triage: str | None = Form(None), notes: str | None = Form(None),
-                   session: Session = Depends(get_session)):
+                   severity: str = Form(""), session: Session = Depends(get_session)):
     finding = session.get(Finding, finding_id)
     if not finding:
         raise HTTPException(404, "Finding not found")
@@ -1232,6 +1248,9 @@ def update_finding(finding_id: int, triage: str | None = Form(None), notes: str 
         if triage != finding.triage:
             changes.append(f"triage {finding.triage} -> {triage}")
             finding.triage = triage
+    if severity and (rating := _rating(severity)) != finding.rating:
+        before, finding.rating = finding.rated_severity, rating
+        changes.append(f"severity {before} -> {finding.rated_severity}" + ("" if rating else " (the tool's rating)"))
     if notes is not None and notes != finding.notes:
         finding.notes = notes
         changes.append("notes updated")
@@ -1240,4 +1259,4 @@ def update_finding(finding_id: int, triage: str | None = Form(None), notes: str 
     if changes:
         log_activity(session, finding.engagement_id, "finding updated",
                      f"Finding #{finding.id} ({finding.title[:80]}): {', '.join(changes)}")
-    return {"ok": True, "triage": finding.triage}
+    return {"ok": True, "triage": finding.triage, "severity": finding.rated_severity}

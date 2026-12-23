@@ -112,7 +112,7 @@ def ids_of(eid):
 
 def test_findings_tab_merges_by_default(client, merged):
     page = client.get(f"/engagements/{merged}/findings", params={"sev": "critical,high,medium,low,unrated,info"}).text
-    assert "Showing 2 of 2 (5 findings, 3 merged as duplicates)" in page
+    assert "Showing 2 of 2 issues (5 findings, 3 merged as duplicates)" in page
     assert ">4 sources</span>" in page and 'class="merged"' in page
     ids = ",".join(map(str, ids_of(merged)[:4]))
     assert f'class="pick" value="{ids}"' in page and f'data-ids="{ids}"' in page
@@ -127,7 +127,7 @@ def test_triage_and_notes_on_a_merged_issue_apply_to_every_source(client, merged
     ids = ids_of(merged)[:4]
     res = client.post(f"/engagements/{merged}/findings/bulk",
                       data={"ids": ",".join(map(str, ids)), "triage": "confirmed", "notes": "Seen in Burp too"})
-    assert res.json() == {"ok": True, "changed": 4, "noted": 4}
+    assert res.json() == {"ok": True, "changed": 4, "rated": 0, "noted": 4}
     with session_scope() as session:
         rows = list(session.exec(select(Finding).where(Finding.engagement_id == merged)))
     assert {(f.triage, f.notes) for f in rows if f.id in ids} == {("confirmed", "Seen in Burp too")}
@@ -143,6 +143,17 @@ def test_triage_and_notes_on_a_merged_issue_apply_to_every_source(client, merged
                           params={"sev": "critical,high,medium,low,unrated,info", "triage": "needs_manual"}).text
     assert "Showing 1 of 2" in filtered
     assert client.post(f"/engagements/{merged}/findings/bulk", data={"ids": str(ids[0])}).status_code == 400
+
+
+def test_your_rating_wins_over_every_tool():
+    issue = merge_findings([F("shcheck", "Missing security header: Strict-Transport-Security", rating="medium"),
+                            F("testssl", "HSTS: not offered", severity="low")])[0]
+    assert (issue.severity, issue.tool_severity) == ("medium", "low")
+    # A later run adds a source with the tool's own rating: yours still applies, even when it's lower
+    issue.findings.append(F("testssl", "HSTS: not offered", severity="critical", job_id=9))
+    assert (issue.severity, issue.tool_severity) == ("medium", "critical")
+    issue.findings[0].triage = "false_positive"            # a false positive's rating doesn't count
+    assert issue.severity == "critical"
 
 
 def test_copy_as_markdown(client, merged):
