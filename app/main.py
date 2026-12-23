@@ -497,6 +497,63 @@ def findings_page(engagement_id: int, request: Request, session: Session = Depen
                 **findings_view(session, engagement, dict(request.query_params)))
 
 
+@app.get("/engagements/{engagement_id}/screenshots")
+def screenshots_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
+    engagement = get_engagement(session, engagement_id)
+    # Collect all httpx screenshots across all jobs for this engagement
+    jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement_id,
+                                               Job.module == "httpx")))
+    screenshots = []
+    status_codes_set: set[int] = set()
+    for job in jobs:
+        if not job.folder or not Path(job.folder).is_dir():
+            continue
+        folder = Path(job.folder)
+        jsonl = folder / "httpx.jsonl"
+        if not jsonl.exists():
+            continue
+        for line in jsonl.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(item, dict) or item.get("failed"):
+                continue
+            # Find screenshot file
+            from modules.httpx import HttpxModule
+            shot_path = HttpxModule.screenshot_file(folder, item)
+            if not shot_path:
+                continue
+            status = item.get("status_code")
+            if status:
+                status_codes_set.add(int(status))
+            tech = item.get("tech") or []
+            screenshots.append({
+                "job_id": job.id,
+                "path": shot_path,
+                "url": item.get("url") or item.get("input", ""),
+                "status": status,
+                "title": str(item.get("title") or ""),
+                "tech": ", ".join(str(t) for t in tech),
+                "server": str(item.get("webserver") or ""),
+            })
+    # Sort by URL, then by job ID (most recent first for same URL)
+    screenshots.sort(key=lambda s: (s["url"], -s["job_id"]))
+    # Deduplicate: keep the most recent screenshot per URL
+    seen_urls: set[str] = set()
+    deduped = []
+    for s in screenshots:
+        if s["url"] not in seen_urls:
+            seen_urls.add(s["url"])
+            deduped.append(s)
+    return page(request, "screenshots.html", engagement=engagement, engagements=all_engagements(session),
+                tab="screenshots", counts=tab_counts(session, engagement_id),
+                screenshots=deduped, status_codes=sorted(status_codes_set))
+
+
 def _target_summary(engagement, panel: dict) -> str:
     """For a collapsed group: what each tool is offered, e.g. "2 SSH services"."""
     module, n = panel["module"], len([t for t, _ in panel["targets"] if t != SWEEP_TARGET])
