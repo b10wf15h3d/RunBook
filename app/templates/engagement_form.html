@@ -57,4 +57,21 @@
     </div>
   </form>
 </section>
+{% if engagement %}
+<section class="card danger-zone" id="delete">
+  <details {% if delete_error %}open{% endif %}>
+    <summary>Delete engagement</summary>
+    {% if delete_error == 'name' %}<div class="alert alert-danger">The name you typed didn't match. Nothing was deleted.</div>{% endif %}
+    {% if delete_error == 'active' %}<div class="alert alert-danger">This engagement has a queued or running job. Stop it first. Nothing was deleted.</div>{% endif %}
+    <form method="post" action="/engagements/{{ engagement.id }}/delete">
+      <p class="muted small">This removes the engagement from RunBook: its scope, {{ job_count }} job record{{ '' if job_count == 1 else 's' }}, findings and triage notes, discovered services and activity log. It can't be undone.</p>
+      <label><input type="checkbox" name="delete_evidence" value="1">
+        <span>Also delete the raw evidence on disk: the job folders RunBook created under <span class="mono">{{ evidence_root }}</span>. Leave this unticked to keep the evidence, for example until it's archived under your retention policy.</span></label>
+      <label class="stack">Type the engagement name to confirm: <strong>{{ engagement.name }}</strong>
+        <input name="confirm_name" autocomplete="off" spellcheck="false" aria-label="Engagement name"></label>
+      <div><button class="button danger" type="submit">Delete engagement</button></div>
+    </form>
+  </details>
+</section>
+{% endif %}
 {% endblock %}

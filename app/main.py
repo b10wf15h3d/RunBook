@@ -145,11 +145,18 @@ def new_engagement(request: Request):
     return page(request, "engagement_form.html", engagement=None, values=_form_values(None, []), errors=[])
 
 
+def _edit_page(request: Request, session: Session, engagement: Engagement, values: dict, errors: list[str]):
+    """The Edit page: the engagement's details, and Delete engagement below them."""
+    jobs = session.exec(select(func.count(Job.id)).where(Job.engagement_id == engagement.id)).one()
+    return page(request, "engagement_form.html", engagement=engagement, values=values, errors=errors,
+                job_count=jobs, evidence_root=engagement_folder(engagement),
+                delete_error=request.query_params.get("delete_error", ""))
+
+
 @app.get("/engagements/{engagement_id}/edit")
 def edit_engagement(engagement_id: int, request: Request, session: Session = Depends(get_session)):
     engagement = get_engagement(session, engagement_id)
-    values = _form_values(engagement, scope_entries(session, engagement_id))
-    return page(request, "engagement_form.html", engagement=engagement, values=values, errors=[])
+    return _edit_page(request, session, engagement, _form_values(engagement, scope_entries(session, engagement_id)), [])
 
 
 def _parse_scope(text: str, production: bool, errors: list[str]) -> list[tuple[str, bool]]:
@@ -209,7 +216,9 @@ def save_engagement(request: Request, engagement_id: int | None = None,
             errors.append(f"{value} is listed more than once")
         seen.add(value)
     if errors:
-        return page(request, "engagement_form.html", engagement=engagement, values=values, errors=errors)
+        if engagement:
+            return _edit_page(request, session, engagement, values, errors)
+        return page(request, "engagement_form.html", engagement=None, values=values, errors=errors)
 
     created = engagement is None
     old_kind = None if created else engagement_type(engagement)
@@ -293,8 +302,6 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
                 nmap_done=("nmap", "finished") in statuses, load_errors=load_errors, today=date.today(),
                 target_notes=service_notes(session, engagement_id), tab="run",
                 counts=tab_counts(session, engagement_id),
-                job_count=len(statuses), evidence_root=engagement_folder(engagement),
-                delete_error=request.query_params.get("delete_error", ""),
                 auth_profiles=_auth_rows(session, engagement), auth_urls=web_url_choices(session, engagement),
                 AUTH=auth)
 
@@ -595,10 +602,10 @@ def delete_engagement_route(engagement_id: int, confirm_name: str = Form(""), de
     engagement = get_engagement(session, engagement_id)
 
     def back(error: str) -> RedirectResponse:
-        # Return to wherever the delete was started: the engagements list or the engagement page.
+        # Return to wherever the delete was started: the engagements list or the Edit page.
         if return_to == "index":
             return RedirectResponse(f"/?delete_error={error}&engagement={engagement_id}", status_code=303)
-        return RedirectResponse(f"/engagements/{engagement_id}?delete_error={error}#delete", status_code=303)
+        return RedirectResponse(f"/engagements/{engagement_id}/edit?delete_error={error}#delete", status_code=303)
 
     if confirm_name.strip() != engagement.name:
         return back("name")

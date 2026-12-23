@@ -224,7 +224,9 @@ def test_delete_engagement_keeps_evidence_by_default(client):
     assert folder.is_dir()
 
     wrong = client.post(f"/engagements/{eid}/delete", data={"confirm_name": "delete me"}, follow_redirects=False)
-    assert "delete_error=name" in wrong.headers["location"]
+    assert wrong.headers["location"] == f"/engagements/{eid}/edit?delete_error=name#delete"
+    page = client.get(wrong.headers["location"]).text
+    assert "<details open>" in page and "The name you typed didn't match. Nothing was deleted." in page
     assert client.get(f"/engagements/{eid}").status_code == 200
 
     ok = client.post(f"/engagements/{eid}/delete", data={"confirm_name": "Delete me"}, follow_redirects=True)
@@ -232,6 +234,20 @@ def test_delete_engagement_keeps_evidence_by_default(client):
     assert client.get(f"/engagements/{eid}").status_code == 404
     assert client.get(f"/jobs/{res['job_id']}").status_code == 404
     assert folder.is_dir()
+
+
+def test_delete_engagement_is_on_the_edit_page_only(client):
+    eid = make_engagement(client, name="Where is delete")
+    edit = client.get(f"/engagements/{eid}/edit").text
+    assert 'id="delete"' in edit and f'action="/engagements/{eid}/delete"' in edit and "0 job records" in edit
+    assert "<details open>" not in edit                       # closed until it's wanted
+    for path in ("", "/jobs", "/findings"):
+        assert f"/engagements/{eid}/delete" not in client.get(f"/engagements/{eid}{path}").text
+    assert 'id="delete"' not in client.get("/engagements/new").text       # nothing to delete yet
+    # Still there when a save is refused
+    refused = client.post(f"/engagements/{eid}", data={"name": "Where is delete", "start_date": "2026-02-01",
+                                                       "end_date": "2026-01-01", "kind": "web", "prod": "a.example.test"})
+    assert "Fix these before saving" in refused.text and 'id="delete"' in refused.text
 
 
 def test_delete_engagement_with_evidence_only_removes_job_folders(client):

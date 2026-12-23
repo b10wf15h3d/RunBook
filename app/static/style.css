@@ -123,6 +123,7 @@ summary { cursor: pointer; }
 .icon-button svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Delete engagement */
+.danger-zone { scroll-margin-top: 70px; }
 .danger-zone summary { color: var(--danger); font-weight: 600; }
 .danger-zone form { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; max-width: 640px; }
 .danger-zone label { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text-2); }
