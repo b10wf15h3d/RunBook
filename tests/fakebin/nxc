@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Stand-in nxc (netexec) for the tests.  NetExec modules have no version_command or help_command,
-so this only needs to exist on PATH for them to be detected as installed."""
+"""Stand-in nxc (netexec) for the tests.  Existing NetExec modules have no version_command,
+but NetExec WinRM does, so this handles --version and help too."""
 import sys
 
-print("nxc stand-in: no action taken")
+if "--version" in sys.argv:
+    print("nxc 0.0-fake (RunBook test stand-in)")
+elif "-h" in sys.argv or "--help" in sys.argv:
+    print("stand-in help")
+    print("  winrm  -u username -p password --timeout seconds")
+    print("  smb    -u username -p password --shares --users --pass-pol")
 sys.exit(0)
