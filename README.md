@@ -23,10 +23,18 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
 - **Browser notifications** when a job ends, when a job finds critical or high findings, and when the queue is empty (see [Notifications](#notifications)).
 - **Export** the engagement as a zip with a SHA-256 manifest, the findings as CSV, JSON or Markdown, or one issue as Markdown for your report (see [Exporting](#exporting)).
 - **Backups** of RunBook's database and evidence from the **Backups** page, linked from the engagements list, which also says how long ago the last backup was. Restoring checks the backup first and saves the current state before changing anything (see [Backups](#backups)).
-- **Engagement tabs.** Each engagement has four tabs, with a tab bar showing the number of services, findings and unrated findings, a dot when something arrived since you last looked, and the running job with a Stop button:
-  - **Run**: the tools, grouped under Discovery, Infrastructure and Web, then the live output and the Jobs list. Click a group's heading to collapse it; a collapsed group lists what each tool is offered, and your browser remembers which groups are collapsed. Jobs shows the latest 10 (with *Show all*) and can be filtered by status. On an infrastructure engagement, the Infrastructure group is split into sections by kind of service: Remote access, Mail, TLS services, Databases, Management, Name and time, VPN, File sharing and Directory (see [Infrastructure sections](#infrastructure-sections)). On a web application engagement, the Web group is split into sections by kind of test (see [Web sections](#web-sections)).
+- **Engagement tabs.** Each engagement has six tabs, with a tab bar showing the number of jobs, services, findings and unrated findings, a dot when something arrived since you last looked, and a green dot on Jobs while a job runs:
+  - **Run**: the tools, in sections that start closed. Discovery starts open until Nmap has run.
+    - **Sidebar.** Lists every section with its progress, such as *1/2*. Click one to open it and close the others. Type in *Filter tools* to find a tool by name; Enter opens the first match, and Escape clears it.
+    - **Tools.** Each tool is one row with its state, target and Run. Click its name for its options, the exact command and *Run on all*. A closed row still shows why a tool can't run and how many warnings it has, and pointing at Run shows the command.
+    - **Not applicable.** Tools with nothing to test are listed on one line at the end of their section; click it for the reasons. They don't count towards progress.
+    - Your browser remembers which sections are open for each engagement. *Open all* and *Close all* are next to the scope. The *Authentication* button opens the profiles.
+    - On an infrastructure engagement, the Infrastructure group is split by kind of service (see [Infrastructure sections](#infrastructure-sections)). On a web application engagement, the Web group is split by kind of test (see [Web sections](#web-sections)).
+  - **Jobs**: the running job's command and full output, the queue (*Remove* takes a waiting job off it, and never stops one that has started), and the history. History shows the latest 10 (with *Show all*) and can be filtered by status.
+  - **The terminal** is docked at the bottom of every other tab. It opens when you press Run. *Minimise* shrinks it to one line showing the job, its running time and the queue, and it then stays that way for later jobs until you press *Show output*. Drag its top edge to resize it, or use the up and down arrow keys on it.
   - **Services**: what Nmap and httpx found, grouped by host, with filters (TCP or UDP, in scope only, web only, identified only, and a search). *Run a tool on it* opens the Run tab with that tool and service selected; nothing runs until you press Run. Web services show their httpx screenshot.
   - **Map**: in-scope hosts and their open ports as a spider diagram: the scope in the middle, hosts around it, and each host's ports around those. Ports are coloured by kind (web service, a service a RunBook tool handles, another identified service, or a dashed `?` guess), UDP links are dashed, and a red badge counts the findings on a port (leaving out *info* and false positives). Click a port for its details, tools and links to Services and Findings; click a host to focus on it (it fans its ports out and the rest fades). Hosts with more than 8 ports start collapsed on maps of four or more hosts: click one to open it. Filters: TCP, UDP, hide `?` guesses, only hosts with issues; *grouped by subnet* clusters hosts by /24 (or by domain for hostnames). Drag to pan, scroll to zoom, and download the map as SVG or PNG for a report. It's drawn in the browser with no external libraries, so it works offline.
+  - **Screenshots**: the latest httpx screenshot of each web service, with filters by address, title and status.
   - **Findings**: filter by severity (*info* is hidden until you ask for it), triage state, tool and target, search, and group by target. *Merge duplicates* (on by default) shows the same issue from several tools or runs as one row. Tick several findings to set their triage state together; bulk changes are recorded in the activity log. Filters are kept in the page address, so a filtered view survives a reload and can be bookmarked. The export buttons are at the top of this tab.
 - **Activity logs.** Each engagement has its own log of scope changes, jobs and triage changes, as an evidence trail. App-wide events (tool installs, deleted engagements, Stop everything) go to a separate **App activity** page, linked from the engagements list and the Tool check page, so one client's log never mentions another engagement.
 - **Deleting an engagement.** Use the **Delete** button next to the engagement on the engagements list, or open *Delete engagement* at the bottom of the engagement page. Either way, type the engagement's name to confirm. This removes its scope, jobs, findings, notes, discovered services and activity log from RunBook. Raw evidence on disk is **kept** unless you tick the box to delete it. Even then, only the job folders RunBook created are removed, never other files in the results folder. Deleting is refused while one of the engagement's jobs is queued or running. An "engagement deleted" entry is kept on the App activity page.
@@ -119,14 +127,14 @@ sudo rm /etc/sudoers.d/runbook-installs
 4. Run **wafw00f** against a web target before the heavier tools. If it finds a WAF, the other web modules show a warning for that target.
 5. Run **Katana**, **WhatWeb**, **shcheck**, **Web checks**, **testssl.sh**, **Nikto**, **Nuclei**, **Feroxbuster** and **ffuf** against the web targets. Check each command preview first. Run Web checks after Katana, so it checks the endpoints Katana found as well as the target page.
 6. If WhatWeb or httpx detected WordPress, Drupal, SilverStripe, Moodle or Joomla on a target, run **WPScan**, **droopescan** or **JoomScan** on it. Their dropdowns list only the targets where the CMS was detected, and say which tool detected it.
-7. To test as a logged-in user, add an authentication profile in the **Authentication** card under the scope bar, then pick it in the panels you want to run authenticated (see [Authentication profiles](#authentication-profiles)).
+7. To test as a logged-in user, add an authentication profile with the **Authentication** button next to the scope, then pick it in the panels you want to run authenticated (see [Authentication profiles](#authentication-profiles)).
 8. Triage the findings on the **Findings** tab, and use the evidence links to check them against the raw output. Export them for your report from the top of that tab.
 
 On an **External infrastructure** engagement, run Nmap with service detection on (and *All ports* if services may be on unusual ports). The Infrastructure tools are then offered the services Nmap identified, and the Web tools the web services it found, plus any URLs in scope. Use **Run on all** to cover every discovered service of a kind.
 
 ### Engagement types
 
-Choose the type when you create the engagement. Tools are grouped under headings on the engagement page:
+Choose the type when you create the engagement. Tools are grouped on the Run tab:
 
 | Type | Groups shown | Web tools are offered |
 |---|---|---|
@@ -143,14 +151,14 @@ Choose the type when you create the engagement. Tools are grouped under headings
 
 On an External infrastructure engagement, the Infrastructure group shows one section per kind of service, each holding the tools that test it. The tool panels are the same as everywhere else, with the same targets, options, command preview and Run buttons.
 
-- **What Nmap found.** Each section's header shows how many in-scope services Nmap found and on how many hosts, with a pill for each port, such as `22/tcp ssh ×2`. Sections where Nmap found something come first. Databases and Management are marked *Open to the internet* when Nmap reached one.
-- **What's been tested.** Each tool says whether it has run, and on how many of its targets (*✓ run on 2 of 3*). Each section shows how many of its tools have run (*1 of 2 tools run*, *Not run yet*, *✓ 2 of 2 tools run*), and the line above the sections gives the total. These update as jobs finish, without reloading the page or resetting the options you've chosen.
+- **What Nmap found.** Each section's header shows how many in-scope services Nmap found and on how many hosts. Open it for a pill for each port, such as `22/tcp ssh ×2`. Sections where Nmap found something come first. Databases and Management are marked *Open to the internet* when Nmap reached one.
+- **What's been tested.** Each tool says whether it has run, and on how many of its targets (*✓ run on 2 of 3*). Each section shows how many of its tools have run (*1 of 2 tools run*, *Not run yet*, *✓ 2 of 2 tools run*), and the line above the sections gives the total. Only tools with something to test are counted. These update as jobs finish, without reloading the page or resetting the options you've chosen.
 - **What Nmap didn't find.** Kinds of service Nmap found nothing for are listed in a dashed box at the end, with a hint to run Nmap UDP where that's how they're usually found. Untick *Hide what Nmap didn't find* (or press *Show them*) to show their sections and tools as well.
 - **Found, but no tool yet.** If Nmap found services that no RunBook tool tests yet, such as a database, the section still appears, with a pointer to the Services tab for what Nmap's default scripts found.
-- **Collapsing.** Click a section's name to collapse it to its header. Your browser remembers which sections are collapsed, and whether to hide what Nmap didn't find.
+- **Opening.** Click a section's name to open or close it. Your browser remembers which are open, and whether to hide what Nmap didn't find.
 - **Before Nmap.** Until Nmap finds an in-scope non-web service, the group says *Run Nmap first* (or that what Nmap found is out of scope), as the Web group does on infrastructure engagements, and the tools that test services are hidden. Tools that take the scope's own domains, such as Mail DNS records, are shown below the message. The sections appear by themselves when Nmap finishes.
 
-**Nuclei (network)** sits above the sections. It's offered *All N discovered non-web services*, which sweeps every identified non-web TCP service in one job, or any one of them. Each section the sweep covered shows a blue *Nuclei ✓* pill. A section with no dedicated RunBook tool (such as Databases or File sharing) shows what the sweep found on its services, most severe first, with a link to those findings. See [the Nuclei (network) notes](#notes-on-the-tools).
+**Nuclei (network)** has its own section, *All services*, above the others. It's offered *All N discovered non-web services*, which sweeps every identified non-web TCP service in one job, or any one of them. Each section the sweep covered shows a blue *Nuclei ✓* pill. A section with no dedicated RunBook tool (such as Databases or File sharing) shows what the sweep found on its services, most severe first, with a link to those findings. See [the Nuclei (network) notes](#notes-on-the-tools).
 
 TLS services are found by testssl.sh's own rule (identified TLS or STARTTLS services that aren't web services), so a service can appear in two sections, such as SMTP with STARTTLS in Mail and in TLS services. A module chooses its section with `family` (see `modules/README.md`).
 
@@ -158,10 +166,9 @@ TLS services are found by testssl.sh's own rule (identified TLS or STARTTLS serv
 
 On a Web application engagement, the Web group shows one section per kind of test: **Fingerprinting** (wafw00f, WhatWeb), **Crawling and content discovery** (Katana, Feroxbuster, ffuf), **Headers, cookies and TLS** (Web checks, shcheck, testssl.sh), **Vulnerability scanning** (Nikto, Nuclei) and **CMS** (WPScan, droopescan, JoomScan). The tool panels are the same as everywhere else. Discovery stays above the sections.
 
-- **Targets.** Each section's header shows its in-scope web targets as pills (`https://` is left off; `http://` is kept so the two stay apart), up to six and then *+N more*.
+- **Targets.** Each open section shows its in-scope web targets as pills (`https://` is left off; `http://` is kept so the two stay apart), up to six and then *+N more*.
 - **What's been tested.** Each tool says how many of its targets it has run on: *✓ run on 2 of 2* when done, *run on 1 of 2* (amber) when partly done. A section counts a tool as run once it has run on every target (*1 of 2 tools run*, *Not run yet*, *✓ 2 of 2 tools run*). The line above gives the total in tool runs, counting each tool once per target, such as *7 of 19 tool runs done*. These update as jobs finish, without reloading the page or resetting the options you've chosen.
 - **CMS.** The section says what was detected and by which tool, such as *Detected: WordPress (WhatWeb, httpx)*, and shows the scanners for it on the sites where it was found. Scanners whose CMS hasn't been detected are listed in a dashed *Not detected* box instead of as panels. Until anything is detected, the section says to run WhatWeb or httpx first.
-- **Collapsing.** Click a section's name to collapse it. Your browser remembers which sections are collapsed.
 
 A module chooses its section with `web_family`; CMS scanners go in CMS automatically (see `modules/README.md`). Infrastructure engagements are unchanged.
 
@@ -190,7 +197,7 @@ No DNS lookups are made, so a hostname never matches an IP entry. If port scanni
 
 ## Authentication profiles
 
-Web tools run unauthenticated unless you choose otherwise. To test as a logged-in user, add a profile in the **Authentication** card on the Run tab, then pick it in a tool's **Authentication** dropdown.
+Web tools run unauthenticated unless you choose otherwise. To test as a logged-in user, add a profile with the **Authentication** button on the Run tab, then pick it in a tool's **Authentication** dropdown.
 
 - **Always off by default.** Every panel's Authentication dropdown starts at *None (unauthenticated)*, including after a reload or a change of target. Your choice isn't remembered between runs, *Run on all* is always unauthenticated, and there's no setting for a default profile.
 - **Applies to one in-scope URL.** A profile is offered to web tools on that URL and the paths beneath it, never to other hosts.

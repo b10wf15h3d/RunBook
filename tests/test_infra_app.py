@@ -24,7 +24,7 @@ def client():
 
 def panel(page: str, key: str) -> str:
     """A panel by its key: the module id, or e.g. testssl:services for testssl.sh's TLS services panel."""
-    return page.split(f'data-panel="{key}"', 1)[1].split('class="card panel"', 1)[0]
+    return page.split(f'data-panel="{key}"', 1)[1].split('class="panel"', 1)[0]
 
 
 def offered(page: str, module_id: str) -> list[str]:
@@ -55,8 +55,8 @@ def test_service_modules_before_nmap(client):
     assert "Run Nmap first. Infrastructure tools appear here once non-web services are found." in infra_group
     for module_id in ("ssh-audit", "smtp", "nuclei-network", "testssl"):   # testssl's TLS services panel too
         assert f'data-module="{module_id}"' not in infra_group
-    assert 'data-module="mail-dns"' in infra_group and "These don't need Nmap" in infra_group
-    assert "Add the mail domain" in panel(page, "mail-dns")     # 127.0.0.1 isn't a domain
+    assert 'data-module="mail-dns"' in infra_group
+    assert "Add the mail domain" in infra_group     # 127.0.0.1 isn't a domain
     assert "svc-section" not in infra_group
     res = client.post(f"/engagements/{eid}/modules/ssh-audit/run", data={"target": "127.0.0.1:22"})
     assert res.status_code == 400 and "Run Nmap first" in res.json()["error"]
@@ -106,9 +106,9 @@ def test_port_number_guesses_are_not_used(client):
         session.add(Service(engagement_id=eid, job_id=0, host="127.0.0.1", port=22, name="ssh", method="table"))
         session.commit()
     page = client.get(f"/engagements/{eid}").text
-    assert offered(page, "ssh-audit") == []
+    assert 'data-panel="ssh-audit"' not in page and 'class="na-tool" data-module="ssh-audit"' in page
     assert "Nmap named 1 port(s) ssh from the port number only. Run Nmap with service detection on" \
-        in panel(page, "ssh-audit")
+        in page
 
 
 def test_ssh_audit_job(client):
@@ -212,7 +212,7 @@ def test_run_on_all_web_services_on_infra(client):
     # testssl.sh's Web panel has the two HTTPS services; its TLS panel has none (SSH isn't TLS)
     assert offered(page, "testssl:web") == ["https://portal.example.test", "https://portal.example.test:8443"]
     assert "Run on all 2 web targets" in panel(page, "testssl:web")
-    assert "No TLS services discovered yet" in panel(page, "testssl:services")
+    assert 'data-panel="testssl:services"' not in page and "No TLS services discovered yet" in page
     res = client.post(f"/engagements/{eid}/modules/whatweb/run-all", data={"expected_count": "3"}).json()
     assert len(res["job_ids"]) == 3
     for job_id in res["job_ids"]:

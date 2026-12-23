@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Services · {{ engagement.name }} · RunBook{% endblock %}
+{% block tabs %}{% include "_tabs.html" %}{% endblock %}
+{% block dock %}{% include "_dock.html" %}{% endblock %}
 {% block content %}
-{% include "_tabs.html" %}
 <div id="refreshable">
 <section class="card table-card">
   <form class="filters" method="get" id="service-filters">

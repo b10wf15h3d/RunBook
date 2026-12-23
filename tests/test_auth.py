@@ -187,7 +187,7 @@ def test_every_auth_panel_starts_unauthenticated(client, site):
         start = page.find(f'data-module="{module.id}"')
         if start < 0:
             continue
-        panel = page[start:page.find('class="card panel"', start + 10)]
+        panel = page[start:page.find('class="panel"', start + 10)]
         if module.supports_auth:
             assert '<select name="auth" class="auth">' in panel, module.id
             assert '<option value="" selected>None (unauthenticated)</option>' in panel, module.id

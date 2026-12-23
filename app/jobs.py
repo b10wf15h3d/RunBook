@@ -105,20 +105,24 @@ class JobRunner:
         with self._lock:
             self._output.clear()
 
-    def stop(self, job_id: int) -> bool:
+    def remove(self, job_id: int) -> bool:
+        """Take a job off the queue. Never touches a job that has started, even a moment ago."""
         with session_scope() as session:
             job = session.get(Job, job_id)
-            if not job or job.status not in ACTIVE:
+            if not job:
                 return False
-            if job.status == "queued":
-                # Only succeeds if the worker hasn't claimed the job in the meantime.
-                claimed = session.exec(update(Job).where(Job.id == job_id, Job.status == "queued").values(
-                    status="stopped", finished_at=datetime.now(),
-                    summary="Removed from the queue before it started")).rowcount
-                session.commit()
-                if claimed:
-                    log_activity(session, job.engagement_id, "job stopped", f"Job #{job_id} removed from queue")
-                    return True
+            # Only succeeds if the worker hasn't claimed the job in the meantime.
+            claimed = session.exec(update(Job).where(Job.id == job_id, Job.status == "queued").values(
+                status="stopped", finished_at=datetime.now(),
+                summary="Removed from the queue before it started")).rowcount
+            session.commit()
+            if claimed:
+                log_activity(session, job.engagement_id, "job stopped", f"Job #{job_id} removed from queue")
+            return bool(claimed)
+
+    def stop(self, job_id: int) -> bool:
+        if self.remove(job_id):
+            return True
         with self._lock:
             if self._current == job_id:
                 # Also covers the moments before the tool starts (e.g. while recording its version):

@@ -52,6 +52,8 @@
         this.close();
         el.innerHTML = "";
         source = new EventSource("/jobs/" + jobId + "/stream");
+        // The stream always starts from the first line, so start afresh when the browser reconnects.
+        source.onopen = () => { el.innerHTML = ""; };
         source.onmessage = (ev) => {
           const div = document.createElement("div");
           div.innerHTML = ansiToHtml(JSON.parse(ev.data)) || "&nbsp;";
@@ -66,6 +68,7 @@
         });
         source.onerror = () => { /* the browser reconnects automatically */ };
       },
+      isPaused() { return paused; },
       close() { if (source) { source.close(); source = null; } },
     };
   }
@@ -226,6 +229,16 @@
     const warnings = panel.querySelector(".warnings");
     const blockedBox = panel.querySelector(".blocked");
     const notInstalled = panel.querySelector(".not-installed");
+    const warnCount = panel.querySelector(".warn-count");
+    warnCount.addEventListener("click", () => setTool(panel, !panel.classList.contains("tool-open")));
+    // A closed tool still says that it has warnings to read before running it.
+    function showWarnCount() {
+      const n = warnings.children.length;
+      warnCount.hidden = !n;
+      warnCount.textContent = "⚠ " + n + " warning" + (n === 1 ? "" : "s");
+    }
+    // The exact command is one hover away while the tool is closed.
+    function showRunTitle(reason) { runBtn.title = reason || "Runs: " + preview.textContent; }
     const canRun = () => blockedBox.children.length === 0 && notInstalled.hidden;
     const scopeState = panel.querySelector(".scope-state");
     const runBtn = panel.querySelector(".run");
@@ -250,7 +263,7 @@
         choices.map((c) => '<option value="' + esc(c.id) + '">' + esc(c.label) + "</option>").join("");
       authSel.value = keep;
       authSel.closest(".auth-field").hidden = choices.length === 0;
-      const title = panel.querySelector(".panel-title");
+      const title = panel.querySelector(".tool-state");
       let badge = title.querySelector(".auth-badge");
       if (keep) {
         if (!badge) { badge = document.createElement("span"); badge.className = "pill pill-accent auth-badge"; title.append(" ", badge); }
@@ -278,11 +291,12 @@
         preview.textContent = data.command;
         showAuthChoices(data.auth_choices, data.auth);
         warnings.innerHTML = data.warnings.map((w) => '<div class="note">' + esc(w) + "</div>").join("");
+        showWarnCount();
         blockedBox.innerHTML = data.blocked.map((b) => '<div class="note note-danger">' + esc(b) + "</div>").join("");
         scopeState.textContent = data.allowed ? "" : data.reason;
         notInstalled.hidden = data.installed;
         runBtn.disabled = !canRun();
-        runBtn.title = !data.installed ? "Not installed" : (data.blocked.length ? data.blocked[0] : "");
+        showRunTitle(!data.installed ? "Not installed" : data.blocked[0]);
         const all = panel.querySelector(".run-all");
         if (all) all.disabled = !canRun();
       } catch (e) {
@@ -296,7 +310,7 @@
       const btn = ev.target.closest(".run-all");
       if (!btn || btn.disabled) return;
       const count = btn.dataset.count;
-      const name = panel.querySelector(".panel-title").firstChild.textContent.trim();
+      const name = panel.dataset.name;
       if (!confirm("Queue " + count + " " + name + " jobs, one per service? They run one at a time.")) return;
       runError.textContent = "";
       btn.disabled = true;
@@ -351,35 +365,156 @@
       }
     });
 
+    showWarnCount();
     refresh(false);
   }
 
-  // --- tab bar: counts, "new" dots and the running job strip (every engagement tab) ------
+  // --- the running job: status, output and Stop, in the dock or on the Jobs tab ------------
   const store = {
     get(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
     set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* storage unavailable */ } },
   };
 
-  function elapsed(iso) {
-    const secs = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  function duration(secs) {
     const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
     return (h ? h + "h " : "") + (h || m ? m + "m " : "") + s + "s";
   }
 
-  // Calls onChange() when the engagement's newest job changes (a job queued or finished).
-  function initTab(engagementId, onChange) {
+  function LiveJob() {
+    const $ = (id) => document.getElementById(id);
+    const out = $("live-output");
+    if (!out) return null;
+    const dock = $("dock");           // null on the Jobs tab, whose terminal is always open
+    const title = $("live-title"), status = $("live-status"), note = $("live-queue");
+    const stopBtn = $("live-stop"), pauseBtn = $("live-pause");
+    const consoleView = Console(out, pauseBtn);
+    let job = null;          // the job shown
+    let attached = null;     // the job whose output is in the terminal
+    let ended = false;       // whether that output is complete
+    let open = !dock;
+
+    function attach() {
+      // Browsers allow only a few open connections to one site, so output is streamed only while
+      // it can be seen. RunBook keeps it, so nothing is missed.
+      if (!open || !job || document.hidden || job.status === "queued" || attached === job.id) return;
+      const id = attached = job.id;
+      ended = false;
+      consoleView.attach(id, (end) => {
+        ended = true;
+        if (end.summary) {
+          const div = document.createElement("div");
+          div.className = end.parse_status === "failed" || end.parse_status === "empty" ? "a-33" : "a-92";
+          div.textContent = "── " + end.status + ": " + end.summary;
+          out.appendChild(div);
+          if (!consoleView.isPaused()) out.scrollTop = out.scrollHeight;
+        }
+      });
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) attach();
+      else if (attached !== null && !ended && !consoleView.isPaused()) { consoleView.close(); attached = null; }
+    });
+    stopBtn.addEventListener("click", async () => {
+      if (!job) return;
+      try { await post("/jobs/" + job.id + "/stop"); } catch (e) { alert(e.message); }
+    });
+
+    // The dock: one line when closed. Closing it is remembered, so it then stays closed for later jobs.
+    let height = parseInt(store.get("runbook-dock-height") || "210", 10) || 210;
+    const grip = $("dock-grip"), toggle = $("dock-toggle");
+    function resize(to) {
+      height = Math.round(Math.min(Math.max(to, 80), window.innerHeight * 0.7));
+      // Set through the DOM: the page's content policy doesn't allow style attributes.
+      out.style.height = height + "px";
+      grip.setAttribute("aria-valuemin", "80");
+      grip.setAttribute("aria-valuemax", String(Math.round(window.innerHeight * 0.7)));
+      grip.setAttribute("aria-valuenow", String(height));
+    }
+    function setOpen(on) {
+      open = on;
+      out.hidden = grip.hidden = pauseBtn.hidden = !on;
+      toggle.textContent = on ? "Minimise" : "Show output";
+      toggle.setAttribute("aria-expanded", on ? "true" : "false");
+      if (on) { resize(height); attach(); out.scrollTop = out.scrollHeight; }
+      else if (attached !== null && !ended) { consoleView.close(); attached = null; }
+    }
+    const wanted = () => store.get("runbook-dock") !== "closed";
+    if (dock) {
+      toggle.addEventListener("click", () => { store.set("runbook-dock", open ? "closed" : "open"); setOpen(!open); });
+      grip.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        const from = ev.clientY, start = height;
+        const move = (e) => resize(start + from - e.clientY);
+        const done = () => {
+          grip.removeEventListener("pointermove", move);
+          store.set("runbook-dock-height", height);
+        };
+        grip.setPointerCapture(ev.pointerId);
+        grip.addEventListener("pointermove", move);
+        grip.addEventListener("lostpointercapture", done, { once: true });
+      });
+      grip.addEventListener("keydown", (ev) => {
+        const step = { ArrowUp: 24, ArrowDown: -24 }[ev.key];
+        if (!step) return;
+        ev.preventDefault();
+        resize(height + step);
+        store.set("runbook-dock-height", height);
+      });
+      // Keep the end of the page clear of the dock.
+      new ResizeObserver(() => {
+        document.documentElement.style.setProperty("--dock", dock.offsetHeight + "px");
+      }).observe(dock);
+    }
+
+    let first = true;
+    return {
+      openForRun() { if (dock && !open && wanted()) setOpen(true); },
+      update(data) {
+        const latest = data.running || (data.latest && data.latest.status !== "queued" ? data.latest : null) || (job ? null : data.latest);
+        if (latest) job = latest;
+        if (!job) return;
+        if (dock) dock.hidden = false;
+        const running = job.status === "running";
+        title.textContent = "Job #" + job.id + " · " + job.module + " · " + job.target;
+        status.hidden = false;
+        status.textContent = job.status;
+        status.className = "pill status-" + job.status;
+        stopBtn.hidden = !(running || job.status === "queued");
+        const parts = [];
+        if (running && job.elapsed !== null) parts.push(duration(Math.max(0, job.elapsed)));
+        if (!running && job.summary && dock) parts.push(job.summary);
+        if (data.queued.length) parts.push(data.queued.length + " queued");
+        note.textContent = parts.join(" · ");
+        note.title = note.textContent;
+        const command = $("live-command"), details = $("live-details");
+        if (command) command.textContent = job.command;
+        if (details) { details.hidden = false; details.href = "/jobs/" + job.id; }
+        // A page opened while a job runs shows its output, unless the dock was closed by hand.
+        if (first && dock && running && wanted()) setOpen(true);
+        first = false;
+        attach();
+      },
+    };
+  }
+
+  // --- tab bar: counts, "new" dots and the running job (every engagement tab) ------
+  // onEnded() runs when a job ends, onStatus(data) on every update, onQueue() when any job changes state.
+  function initTab(engagementId, { onEnded, onStatus, onQueue } = {}) {
     const bar = document.getElementById("tabbar");
-    if (!bar) return;
+    if (!bar) return null;
     const tab = bar.dataset.tab;
     const seenKey = (what) => "runbook-seen-" + what + "-" + engagementId;
-    const strip = document.getElementById("jobstrip");
-    const stripText = strip.querySelector(".jobstrip-text");
-    const live = strip.querySelector(".live");
-    const stopBtn = document.getElementById("jobstrip-stop");
-    let running = null;
-    let lastLatest;
+    const live = LiveJob();
+    let lastEnded, lastQueue;
+
+    // Sticky parts of the page sit below the top bar and tabs, which can wrap onto more lines.
+    const pageTop = document.getElementById("page-top");
+    new ResizeObserver(() => {
+      document.documentElement.style.setProperty("--top", pageTop.offsetHeight + "px");
+    }).observe(pageTop);
 
     function showCounts(counts) {
+      bar.querySelector('[data-count="jobs"]').textContent = counts.jobs;
       bar.querySelector('[data-count="services"]').textContent = counts.services;
       bar.querySelector('[data-count="findings"]').textContent = counts.findings;
       const unrated = bar.querySelector('[data-count="unrated"]');
@@ -397,43 +532,25 @@
     if (store.get(seenKey("findings")) === null) store.set(seenKey("findings"), bar.dataset.latestFinding);
     if (store.get(seenKey("services")) === null) store.set(seenKey("services"), bar.dataset.latestService);
 
-    stopBtn.addEventListener("click", async () => {
-      if (!running) return;
-      try { await post("/jobs/" + running.id + "/stop"); } catch (e) { alert(e.message); }
-    });
-
-    function showJob(data) {
-      running = data.running;
-      live.hidden = !running;
-      stopBtn.hidden = !running;
-      if (running) {
-        stripText.className = "jobstrip-text";
-        stripText.innerHTML = "";
-        const link = document.createElement("a");
-        link.href = "/jobs/" + running.id;
-        link.innerHTML = "<strong>Job #" + running.id + "</strong>";
-        stripText.append(link, " " + running.module + " on " + running.target +
-          (running.started_at ? " · running " + elapsed(running.started_at) : "") +
-          (data.queued.length ? " · " + data.queued.length + " queued" : ""));
-      } else {
-        stripText.className = "jobstrip-text muted";
-        stripText.textContent = data.queued.length ? data.queued.length + " job(s) queued" : "No job running";
-      }
-    }
-
     async function poll() {
       try {
         const res = await fetch("/engagements/" + engagementId + "/status");
+        if (!res.ok) return;
         const data = await res.json();
         showCounts(data.counts);
-        showJob(data);
-        const newest = data.latest ? data.latest.id + ":" + data.latest.status : null;
-        if (lastLatest !== undefined && newest !== lastLatest && onChange) onChange(data);
-        lastLatest = newest;
+        document.getElementById("tab-live").hidden = !data.running;
+        if (live) live.update(data);
+        if (onStatus) onStatus(data);
+        const queue = [data.ended, data.running ? data.running.id : "", ...data.queued.map((j) => j.id)].join(",");
+        if (lastQueue !== undefined && queue !== lastQueue && onQueue) onQueue();
+        if (lastEnded !== undefined && data.ended !== lastEnded && onEnded) onEnded();
+        lastQueue = queue;
+        lastEnded = data.ended;
       } catch (e) { /* RunBook may be restarting */ }
     }
     poll();
     setInterval(poll, 2000);
+    return { poll, openForRun: () => { if (live) live.openForRun(); } };
   }
 
   // Filters on the Services and Findings tabs apply as soon as they change.
@@ -500,97 +617,167 @@
     autoSubmit(document.getElementById("finding-filters"));
   }
 
-  // --- Run tab: collapsible tool groups, and opening a tool from the Services tab ------
-  function initGroups() {
-    document.querySelectorAll(".panel-group").forEach((group) => {
-      const toggle = group.querySelector(".group-toggle");
-      if (!toggle) return;
-      const key = "runbook-group-" + group.dataset.group;
-      const set = (open) => {
+  // --- Run tab: sections, tools, the sidebar and its filter ---------------------------------
+  function setTool(panel, open) {
+    panel.classList.toggle("tool-open", open);
+    const toggle = panel.querySelector(".tool-toggle");
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    toggle.querySelector(".chev").textContent = open ? "▾" : "▸";
+  }
+
+  function RunTab(engagementId) {
+    const layout = document.getElementById("run-layout");
+    const nav = document.getElementById("run-nav-list");
+    const filter = document.getElementById("tool-filter");
+    const allBtn = document.getElementById("toggle-all");
+    const key = "runbook-open-" + engagementId;
+    const sections = () => [...layout.querySelectorAll(".svc-section")];
+    const byId = (id) => document.getElementById("section-" + id);
+    // Which sections are open, kept in the browser for each engagement. Until one is opened or closed,
+    // everything is closed except Discovery, which stays open until Nmap has run.
+    let saved = null;
+    try { saved = JSON.parse(store.get(key)); } catch (e) { /* not ours */ }
+    let opened = new Set(Array.isArray(saved) ? saved
+      : sections().filter((s) => s.dataset.defaultOpen).map((s) => s.dataset.section));
+
+    function show() {
+      const text = filter.value.trim().toLowerCase();
+      let any = false;
+      sections().forEach((section) => {
+        const own = section.querySelector(".svc-title").textContent.toLowerCase().includes(text);
+        let hits = 0;
+        section.querySelectorAll(".panel").forEach((p) => {
+          const hit = !text || own || p.dataset.name.toLowerCase().includes(text);
+          p.classList.toggle("filter-hide", !hit);
+          if (hit) hits++;
+        });
+        const idle = [...section.querySelectorAll(".na-tool")].some((n) => n.dataset.name.toLowerCase().includes(text));
+        const match = !text || own || hits > 0 || idle;
+        section.classList.toggle("filter-hide", !match);
+        section.classList.toggle("filter-show", !!text && match);
+        const open = text ? match : opened.has(section.dataset.section);
+        section.classList.toggle("svc-closed", !open);
+        const toggle = section.querySelector(".svc-toggle");
         toggle.setAttribute("aria-expanded", open ? "true" : "false");
         toggle.querySelector(".chev").textContent = open ? "▾" : "▸";
-        group.classList.toggle("collapsed-group", !open);
-        const summary = group.querySelector(".group-summary");
-        if (summary) summary.hidden = open;
-      };
-      set(store.get(key) !== "closed");
-      if (!toggle.dataset.bound) {
-        toggle.dataset.bound = "1";
-        toggle.addEventListener("click", () => {
-          const open = toggle.getAttribute("aria-expanded") !== "true";
-          store.set(key, open ? "open" : "closed");
-          set(open);
-        });
-      }
-    });
-  }
-
-  // Infrastructure engagements: the Infrastructure group's sections by kind of service.
-  // "Hide what Nmap didn't find" and each section's open or closed state are kept in the browser.
-  function initSections() {
-    document.querySelectorAll(".svc-sections").forEach((box) => {
-      const anything = box.dataset.anythingFound === "1";
-      const hide = box.querySelector(".svc-hide-missing");
-      const apply = (on) => {
-        box.classList.toggle("hide-missing", anything && on);
-        if (hide) hide.checked = on;
-      };
-      apply(store.get("runbook-hide-missing") !== "0");
-      if (hide && !hide.dataset.bound) {
-        hide.dataset.bound = "1";
-        hide.addEventListener("change", () => { store.set("runbook-hide-missing", hide.checked ? "1" : "0"); apply(hide.checked); });
-      }
-      const show = box.querySelector(".svc-show-missing");
-      if (show && !show.dataset.bound) {
-        show.dataset.bound = "1";
-        show.addEventListener("click", () => { store.set("runbook-hide-missing", "0"); apply(false); });
-      }
-      box.querySelectorAll(".svc-section").forEach((section) => {
-        const toggle = section.querySelector(".svc-toggle");
-        const key = "runbook-svc-" + section.dataset.section;
-        const set = (open) => {
-          section.classList.toggle("svc-closed", !open);
-          toggle.setAttribute("aria-expanded", open ? "true" : "false");
-          toggle.querySelector(".chev").textContent = open ? "▾" : "▸";
-        };
-        set(store.get(key) !== "closed");
-        if (!toggle.dataset.bound) {
-          toggle.dataset.bound = "1";
-          toggle.addEventListener("click", () => {
-            const open = toggle.getAttribute("aria-expanded") !== "true";
-            store.set(key, open ? "open" : "closed");
-            set(open);
-          });
-        }
+        any = any || match;
       });
-    });
-  }
+      layout.classList.toggle("filtering", !!text);
+      document.getElementById("no-match").hidden = any || !text;
+      allBtn.textContent = sections().some((s) => opened.has(s.dataset.section)) ? "Close all" : "Open all";
+      allBtn.disabled = !!text;
+    }
+    function save() { store.set(key, JSON.stringify([...opened])); show(); }
 
-  function openFromLink() {
-    const params = new URLSearchParams(location.search);
-    const key = params.get("tool"), target = params.get("target");
-    if (!key) return;
-    const panel = document.getElementById("panel-" + key);
-    if (!panel) return;
-    const group = panel.closest(".panel-group");
-    const toggle = group && group.querySelector(".group-toggle");
-    if (toggle && toggle.getAttribute("aria-expanded") !== "true") toggle.click();
-    // A panel in a hidden or closed section is shown first.
-    const box = panel.closest(".svc-sections");
-    if (box && box.classList.contains("hide-missing") && panel.closest(".svc-missing")) {
-      const show = box.querySelector(".svc-show-missing");
-      if (show) show.click();
+    function applyMissing() {
+      const hide = store.get("runbook-hide-missing") !== "0";
+      layout.querySelectorAll(".svc-sections").forEach((box) => {
+        const on = hide && box.dataset.anythingFound === "1";
+        box.classList.toggle("hide-missing", on);
+        const check = box.querySelector(".svc-hide-missing");
+        if (check) { check.checked = hide; nav.classList.toggle("hide-missing", on); }
+      });
     }
-    const sectionToggle = panel.closest(".svc-section") && panel.closest(".svc-section").querySelector(".svc-toggle");
-    if (sectionToggle && sectionToggle.getAttribute("aria-expanded") !== "true") sectionToggle.click();
-    const select = panel.querySelector("select.target");
-    if (select && target && [...select.options].some((o) => o.value === target)) {
-      select.value = target;
-      select.dispatchEvent(new Event("change"));
+    function showMissing() { store.set("runbook-hide-missing", "0"); applyMissing(); }
+
+    // From the sidebar: open that section and close the others.
+    function goTo(id) {
+      filter.value = "";
+      const section = byId(id);
+      if (section && section.classList.contains("svc-section")) {
+        opened = new Set([id]);
+        const panels = section.querySelectorAll(".panel");
+        if (panels.length === 1) setTool(panels[0], true);
+      }
+      save();
+      nav.querySelectorAll("[data-nav]").forEach((a) => {
+        if (a.dataset.nav === id) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
+      });
+      if (section) section.scrollIntoView({ block: "start" });
     }
-    panel.classList.add("highlight");
-    panel.scrollIntoView({ block: "center" });
-    setTimeout(() => panel.classList.remove("highlight"), 2500);
+
+    // Delegated, because sections and the sidebar are replaced when Nmap finds something new.
+    nav.addEventListener("click", (ev) => {
+      const link = ev.target.closest("[data-nav]");
+      if (!link) return;
+      ev.preventDefault();
+      goTo(link.dataset.nav);
+    });
+    layout.addEventListener("click", (ev) => {
+      const tool = ev.target.closest(".tool-toggle");
+      if (tool) { const panel = tool.closest(".panel"); setTool(panel, !panel.classList.contains("tool-open")); return; }
+      if (ev.target.closest(".svc-show-missing")) { showMissing(); return; }
+      const toggle = ev.target.closest(".svc-toggle");
+      if (!toggle || filter.value.trim()) return;
+      const id = toggle.closest(".svc-section").dataset.section;
+      if (opened.has(id)) opened.delete(id); else opened.add(id);
+      save();
+    });
+    layout.addEventListener("change", (ev) => {
+      if (!ev.target.classList.contains("svc-hide-missing")) return;
+      store.set("runbook-hide-missing", ev.target.checked ? "1" : "0");
+      applyMissing();
+    });
+    allBtn.addEventListener("click", () => {
+      const all = sections().map((s) => s.dataset.section);
+      opened = new Set(all.some((id) => opened.has(id)) ? [] : all);
+      save();
+    });
+    filter.addEventListener("input", show);
+    filter.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") { filter.value = ""; show(); }
+      if (ev.key !== "Enter") return;
+      ev.preventDefault();
+      const first = filter.value.trim() && layout.querySelector(".svc-section:not(.filter-hide) .panel:not(.filter-hide)");
+      if (first) { setTool(first, true); first.querySelector(".tool-toggle").focus(); }
+    });
+
+    // Marks the tools, sections and shortcuts with a job running or waiting.
+    function showJobs(data) {
+      const jobs = [...data.queued, ...(data.running ? [data.running] : [])];
+      const mark = (pill, state) => {
+        if (!pill) return;
+        pill.hidden = !state;
+        pill.textContent = state || "";
+        pill.className = "pill job-live" + (state ? " status-" + state : "");
+      };
+      const forSection = {};
+      layout.querySelectorAll(".panel").forEach((panel) => {
+        let state = "";
+        const same = layout.querySelectorAll('.panel[data-module="' + panel.dataset.module + '"]').length > 1;
+        const targets = [...panel.querySelectorAll("select.target option")].map((o) => o.value);
+        // testssl.sh can have two panels: the job belongs to the one offering its target.
+        jobs.forEach((j) => { if (j.module_id === panel.dataset.module && (!same || targets.includes(j.target))) state = j.status; });
+        mark(panel.querySelector(".job-live"), state);
+        const section = panel.closest(".svc-section");
+        if (section && state && forSection[section.dataset.section] !== "running") forSection[section.dataset.section] = state;
+      });
+      sections().forEach((s) => mark(s.querySelector(".svc-head .job-live"), forSection[s.dataset.section]));
+      nav.querySelectorAll("[data-nav]").forEach((a) => { a.querySelector(".live").hidden = forSection[a.dataset.nav] !== "running"; });
+    }
+
+    // Opens a tool from the Services tab or the map (?tool=...&target=...).
+    function openFromLink() {
+      const params = new URLSearchParams(location.search);
+      const panel = params.get("tool") && document.getElementById("panel-" + params.get("tool"));
+      if (!panel) return;
+      if (panel.closest(".hide-missing") && panel.closest(".svc-missing")) showMissing();
+      const section = panel.closest(".svc-section");
+      if (section) { opened.add(section.dataset.section); save(); }
+      setTool(panel, true);
+      const select = panel.querySelector("select.target"), target = params.get("target");
+      if (select && target && [...select.options].some((o) => o.value === target)) {
+        select.value = target;
+        select.dispatchEvent(new Event("change"));
+      }
+      panel.classList.add("highlight");
+      panel.scrollIntoView({ block: "center" });
+      setTimeout(() => panel.classList.remove("highlight"), 2500);
+    }
+
+    function render() { applyMissing(); show(); }
+    render();
+    return { render, showJobs, openFromLink };
   }
 
   // --- engagement page ----------------------------------------------------------
@@ -599,6 +786,15 @@
   function bindAuth() {
     const card = document.getElementById("auth");
     if (!card) return;
+    // Closed to one button until it's needed. Saving or checking a profile reloads the page at #auth.
+    const toggle = document.getElementById("auth-toggle");
+    const setCard = (open) => {
+      card.hidden = !open;
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.querySelector(".chev").textContent = open ? "▾" : "▸";
+    };
+    toggle.addEventListener("click", () => setCard(card.hidden));
+    if (location.hash === "#auth") { setCard(true); card.scrollIntoView({ block: "nearest" }); }
     const engagement = card.dataset.engagement;
     const form = document.getElementById("auth-form");
     const result = form.querySelector(".auth-form-result");
@@ -735,48 +931,64 @@
 
   function initEngagement(engagementId) {
     bindAuth();
-    const out = document.getElementById("live-output");
-    const title = document.getElementById("live-title");
-    const status = document.getElementById("live-status");
-    const queueInfo = document.getElementById("live-queue");
-    const stopBtn = document.getElementById("live-stop");
-    const consoleView = Console(out, document.getElementById("live-pause"));
-    let attached = null;
-    let lastLatest; // undefined until the first poll, then the newest job id (or null)
+    const runTab = RunTab(engagementId);
+
+    // Panels that are replaced keep the target and options you'd chosen, and stay open if they were.
+    function snapshot(root) {
+      const kept = {};
+      root.querySelectorAll(".panel").forEach((p) => {
+        kept[p.dataset.panel] = {
+          open: p.classList.contains("tool-open"),
+          values: [...p.querySelectorAll("select")].map((sel) => [sel.name, sel.value]),
+        };
+      });
+      return kept;
+    }
+    function restore(root, kept) {
+      root.querySelectorAll(".panel").forEach((p) => {
+        const was = kept[p.dataset.panel];
+        if (!was) return;
+        setTool(p, was.open);
+        was.values.forEach(([name, value]) => {
+          const sel = p.querySelector('select[name="' + name + '"]');
+          if (sel && [...sel.options].some((o) => o.value === value)) sel.value = value;
+        });
+      });
+    }
 
     async function refreshSections() {
       try {
         const res = await fetch(location.pathname + location.search);
         const doc = new DOMParser().parseFromString(await res.text(), "text/html");
-        const fresh = doc.getElementById("refreshable");
-        const current = document.getElementById("refreshable");
-        if (fresh && current) {
-          const openDetails = new Set([...current.querySelectorAll("details[open] summary")].map((s) => s.textContent));
-          current.innerHTML = fresh.innerHTML;
-          current.querySelectorAll("details summary").forEach((s) => { if (openDetails.has(s.textContent)) s.parentElement.open = true; });
-          bindTriage(current);
-        }
         // A group whose panels changed (for example the Web group on an infrastructure engagement,
         // which appears once Nmap finds web services) is replaced and its panels bound again.
         // Sections count too: a section moves when Nmap first finds its kind of service.
         const signature = (group) => [...group.querySelectorAll(".panel")].map((p) => p.dataset.panel).join(",") +
           "|" + ((group.querySelector(".group-empty") || {}).textContent || "") + "|" +
-          [...group.querySelectorAll(".svc-section")].map((x) => x.dataset.section + x.dataset.found).join(",");
+          [...group.querySelectorAll(".svc-section")].map((x) => x.dataset.section + x.dataset.found).join(",") + "|" +
+          [...group.querySelectorAll(".na-tool")].map((x) => x.dataset.name).join(",");
         doc.querySelectorAll(".panel-group").forEach((freshGroup) => {
           const group = document.querySelector('.panel-group[data-group="' + freshGroup.dataset.group + '"]');
           if (group && signature(group) !== signature(freshGroup)) {
+            const kept = snapshot(group);
             group.innerHTML = freshGroup.innerHTML;
+            restore(group, kept);
             group.querySelectorAll(".panel").forEach((p) => bindPanel(p, onQueued));
-            initGroups();
-            initSections();
           }
         });
         // Progress badges and counts in the sections change as jobs finish: update them in place,
         // without touching the panels (so options you've chosen are kept).
         doc.querySelectorAll("[data-live]").forEach((fresh) => {
           const el = document.querySelector('[data-live="' + fresh.dataset.live + '"]');
-          if (el && el.innerHTML !== fresh.innerHTML) el.innerHTML = fresh.innerHTML;
+          if (!el) return;
+          if (el.innerHTML !== fresh.innerHTML) el.innerHTML = fresh.innerHTML;
+          if (el.className !== fresh.className) el.className = fresh.className;   // a badge's colour
         });
+        const nav = document.getElementById("run-nav-list");
+        const current = nav.querySelector("[aria-current]");
+        nav.innerHTML = doc.getElementById("run-nav-list").innerHTML;
+        const again = current && nav.querySelector('[data-nav="' + current.dataset.nav + '"]');
+        if (again) again.setAttribute("aria-current", "true");
         // Newly discovered services can add targets to the panels, so refresh the target lists too.
         doc.querySelectorAll(".panel").forEach((freshPanel) => {
           const panel = document.querySelector('.panel[data-panel="' + freshPanel.dataset.panel + '"]');
@@ -801,58 +1013,15 @@
           const count = (row) => ((row && row.querySelector(".run-all")) || { dataset: {} }).dataset.count || "";
           if (freshAll && all && count(freshAll) !== count(all)) all.innerHTML = freshAll.innerHTML;
         });
+        runTab.render();
+        tab.poll();
       } catch (e) { /* try again on the next change */ }
     }
 
-    function show(job) {
-      title.textContent = "Job #" + job.id + " · " + job.module + " · " + job.target;
-      status.hidden = false;
-      status.textContent = job.status;
-      status.className = "pill status-" + job.status;
-      stopBtn.hidden = !(job.status === "running" || job.status === "queued");
-      stopBtn.onclick = async () => { try { await post("/jobs/" + job.id + "/stop"); } catch (e) { alert(e.message); } };
-    }
-
-    async function poll() {
-      try {
-        const res = await fetch("/engagements/" + engagementId + "/status");
-        const data = await res.json();
-        queueInfo.textContent = data.queued.length ? "Queue: " + data.queued.length + " waiting" : "";
-        const running = data.running;
-        if (running && attached !== running.id) {
-          attached = running.id;
-          show(running);
-          consoleView.attach(running.id, (end) => {
-            status.textContent = end.status;
-            status.className = "pill status-" + end.status;
-            stopBtn.hidden = true;
-            if (end.summary) {
-              const div = document.createElement("div");
-              div.className = end.parse_status === "failed" || end.parse_status === "empty" ? "a-33" : "a-92";
-              div.textContent = "── " + end.status + ": " + end.summary;
-              out.appendChild(div);
-              out.scrollTop = out.scrollHeight;
-            }
-            refreshSections();
-          });
-        } else if (!running && !attached && data.latest) {
-          attached = data.latest.id;
-          show(data.latest);
-          consoleView.attach(data.latest.id, null);
-        }
-        const newest = data.latest ? data.latest.id : null;
-        if (lastLatest !== undefined && newest !== lastLatest) refreshSections();
-        lastLatest = newest;
-      } catch (e) { /* RunBook may be restarting */ }
-    }
-
-    function onQueued() { setTimeout(poll, 300); }
+    function onQueued() { tab.openForRun(); setTimeout(tab.poll, 300); }
+    const tab = initTab(engagementId, { onEnded: refreshSections, onStatus: runTab.showJobs });
     document.querySelectorAll(".panel").forEach((p) => bindPanel(p, onQueued));
-    initGroups();
-    initSections();
-    openFromLink();
-    initTab(engagementId);
-    bindTriage(document);
+    runTab.openFromLink();
 
     const form = document.getElementById("check-form");
     const result = document.getElementById("check-result");
@@ -864,9 +1033,18 @@
         result.style.color = r.allowed ? "var(--success)" : "var(--danger)";
       } catch (e) { result.textContent = e.message; }
     });
+  }
 
-    poll();
-    setInterval(poll, 2000);
+  // --- Jobs tab: the terminal, the queue and the history --------------------------
+  function initJobs(engagementId) {
+    initTab(engagementId, { onQueue: refreshContent });
+    document.getElementById("refreshable").addEventListener("click", async (ev) => {
+      const btn = ev.target.closest(".queue-remove");
+      if (!btn) return;
+      btn.disabled = true;
+      try { await post("/jobs/" + btn.dataset.id + "/remove"); await refreshContent(); }
+      catch (e) { alert(e.message); await refreshContent(); }
+    });
   }
 
   // --- job page -----------------------------------------------------------------
@@ -881,9 +1059,7 @@
   // Services and Findings tabs: live counts, and fresh content when a job finishes.
   function initTabPage(engagementId, onFinished) {
     autoSubmit(document.getElementById("service-filters"));
-    initTab(engagementId, (data) => {
-      if (data.latest && !["queued", "running"].includes(data.latest.status)) (onFinished || refreshContent)();
-    });
+    initTab(engagementId, { onEnded: onFinished || refreshContent });
   }
 
   // --- screenshots page ---------------------------------------------------------
@@ -911,5 +1087,5 @@
     document.getElementById("shot-grid").style.gridTemplateColumns = "repeat(auto-fill, minmax(" + size + "px, 1fr))";
   }
 
-  window.RunBook = { initEngagement, initJob, initTab: initTabPage, initFindings, ansiToHtml, filterShots, resizeShots };
+  window.RunBook = { initEngagement, initJobs, initJob, initTab: initTabPage, initFindings, ansiToHtml, filterShots, resizeShots };
 })();

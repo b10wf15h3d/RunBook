@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Jobs · {{ engagement.name }} · RunBook{% endblock %}
+{% block tabs %}{% include "_tabs.html" %}{% endblock %}
+{% block content %}
+<section class="card" id="live">
+  <div class="row">
+    <span class="panel-title" id="live-title">No job running</span>
+    <span class="pill pill-neutral" id="live-status" hidden></span>
+    <span class="muted small" id="live-queue"></span>
+    <span class="spacer"></span>
+    <button class="button" id="live-pause" type="button">Pause scroll</button>
+    <a class="button" id="live-details" hidden>Job details</a>
+    <button class="button danger" id="live-stop" type="button" hidden>Stop</button>
+  </div>
+  <div class="mono muted live-command" id="live-command"></div>
+  <pre class="console jobs-console" id="live-output" tabindex="0" aria-label="Job output">Output from the running job appears here.</pre>
+</section>
+
+<div id="refreshable">
+<section class="card table-card">
+  <div class="row card-head"><span class="panel-title">Up next</span>
+    {% if queued %}<span class="pill pill-pending">{{ queued|length }} queued</span>{% endif %}
+    <span class="muted small">Jobs run one at a time{{ ', in this order' if queued|length > 1 }}.{% if not queued %} Nothing is waiting.{% endif %}</span></div>
+  {% if queued %}
+  <table class="table">
+    <thead><tr><th>#</th><th>Module</th><th>Target</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+    {% for j in queued %}
+    <tr>
+      <td><a href="/jobs/{{ j.id }}">{{ j.id }}</a></td>
+      <td>{{ modules[j.module].name if j.module in modules else j.module }}</td>
+      <td class="mono">{{ j.target }}{% if j.auth_name %} <span class="pill pill-accent" title="Runs with this authentication profile">🔒 {{ j.auth_name }}</span>{% endif %}</td>
+      <td class="actions"><button class="button small-button queue-remove" type="button" data-id="{{ j.id }}" aria-label="Remove job {{ j.id }} from the queue">Remove</button></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+<section class="card table-card history" id="history">
+  <div class="row card-head"><span class="panel-title">History</span>
+    {% for key, label in [('', 'All'), ('failed', 'Failed'), ('finished', 'Finished'), ('stopped', 'Stopped')] %}
+    <a class="chip {{ 'on' if jobs_status == key }}" href="?{{ 'jobs=' + key if key }}#history">{{ label }}{% if key == 'failed' and failed_jobs %} ({{ failed_jobs }}){% endif %}</a>
+    {% endfor %}
+    <span class="spacer"></span>
+    {% if jobs_matching > jobs|length %}<span class="muted small">Latest {{ jobs|length }} of {{ jobs_matching }} · <a href="?{{ 'jobs=' + jobs_status + '&' if jobs_status }}all_jobs=1#history">Show all</a></span>
+    {% elif show_all %}<span class="muted small">All {{ jobs_matching }} · <a href="?{{ 'jobs=' + jobs_status if jobs_status }}#history">Show latest 10</a></span>{% endif %}
+  </div>
+  {% if jobs %}
+  <table class="table">
+    <thead><tr><th>#</th><th>Module</th><th>Target</th><th>Status</th><th>Result</th><th>Started</th></tr></thead>
+    <tbody>
+    {% for j in jobs %}
+    <tr>
+      <td><a href="/jobs/{{ j.id }}">{{ j.id }}</a></td>
+      <td>{{ modules[j.module].name if j.module in modules else j.module }}</td>
+      <td class="mono">{{ j.target }}{% if j.auth_name %} <span class="pill pill-accent" title="Ran with this authentication profile">🔒 {{ j.auth_name }}</span>{% endif %}</td>
+      <td><span class="pill status-{{ j.status }}">{{ j.status }}</span>{% if j.session_failed_at %} <span class="pill pill-danger" title="The session expired during the job">session expired</span>{% endif %}</td>
+      <td class="{{ 'warn' if j.parse_status in ('failed', 'empty') else '' }}">{{ j.summary or j.error }}</td>
+      <td class="nowrap">{{ j.started_at.strftime('%d %b %H:%M') if j.started_at else '' }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% elif jobs_total %}<p class="muted pad">No {{ jobs_status }} jobs.</p>
+  {% else %}<p class="muted pad">No jobs have ended yet. Choose a tool on the <a href="/engagements/{{ engagement.id }}">Run</a> tab and press Run.</p>{% endif %}
+</section>
+</div>
+{% endblock %}
+{% block scripts %}<script>RunBook.initJobs({{ engagement.id }});</script>{% endblock %}

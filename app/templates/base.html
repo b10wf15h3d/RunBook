@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="{{ asset('style.css') }}">
 </head>
 <body>
+<div class="page-top" id="page-top">
 <header class="topbar">
   <a class="brand" href="/">RunBook</a>
   {% if engagement and engagements %}
@@ -54,9 +55,12 @@
   {% endif %}
   <button class="button danger" id="stop-all" type="button" title="Stop the running job and clear the queue">Stop everything</button>
 </header>
-<main class="wrap">
+{% block tabs %}{% endblock %}
+</div>
+<main class="wrap{% block wrap_class %}{% endblock %}">
 {% block content %}{% endblock %}
 </main>
+{% block dock %}{% endblock %}
 <script src="{{ asset('app.js') }}"></script>
 <script src="{{ asset('notify.js') }}"></script>
 {% block scripts %}{% endblock %}

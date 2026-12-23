@@ -6,11 +6,11 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, func, select
 
 from app.core import panel_subsets, scope_entries, target_choices
 from app.merge import merge_findings, single_issues
-from app.models import Engagement, Finding, Service
+from app.models import Engagement, Finding, Job, Service
 from app.registry import all_modules
 from app.scope import ScopeError, in_scope, parse_target, service_target
 
@@ -28,6 +28,7 @@ def tab_counts(session: Session, engagement_id: int) -> dict:
         "findings": len(findings),
         "unrated": sum(1 for _, sev, triage in findings if sev == "unrated" and triage != "false_positive"),
         "services": len(services),
+        "jobs": session.exec(select(func.count(Job.id)).where(Job.engagement_id == engagement_id)).one(),
         "latest_finding": max((f[0] for f in findings), default=0),
         "latest_service": max(services, default=0),
     }

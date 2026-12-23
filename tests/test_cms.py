@@ -26,7 +26,7 @@ def client():
 
 
 def panel(page, module_id):
-    return page.split(f'data-module="{module_id}"', 1)[1].split('class="card panel"', 1)[0]
+    return page.split(f'data-module="{module_id}"', 1)[1].split('class="panel"', 1)[0]
 
 
 def options_of(panel_html):

@@ -58,13 +58,34 @@ FAMILIES = (
                                                "globalcatldapssl"}),
            '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/>'),
 )
-SWEEP_ICON = '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'
 OTHER = Family("other", "Other tools", frozenset(), '<circle cx="12" cy="12" r="9"/>')
 BY_ID = {f.id: f for f in FAMILIES}
 
 
 def family_of(module) -> Family:
     return BY_ID.get(getattr(module, "family", ""), OTHER)
+
+
+def applicable(panels: list[dict]) -> list[dict]:
+    """The panels with something to test. The others are listed as "Not applicable" and don't count
+    towards progress, which could otherwise never be complete."""
+    return [p for p in panels if p["targets"]]
+
+
+def progress(panels: list[dict], every_target: bool = False) -> tuple[int, int]:
+    """(tools run, applicable tools). With every_target, a tool counts once it has run on all its targets."""
+    usable = applicable(panels)
+    return sum(1 for p in usable if (p["runs"] == len(p["targets"]) if every_target else p["runs"])), len(usable)
+
+
+def progress_badge(done: int, total: int, started: bool) -> tuple[str, str]:
+    """(text, style) of a section's progress badge: done, partly done or not run."""
+    tools = f"tool{'' if total == 1 else 's'}"
+    if not total:
+        return "Nothing to test yet", "neutral"
+    if done == total:
+        return f"✓ {done} of {total} {tools} run", "ok"
+    return (f"{done} of {total} {tools} run" if started else "Not run yet"), "pending"
 
 
 @dataclass
@@ -95,8 +116,8 @@ class Section:
                 for (port, proto, name), n in sorted(counts.items())]
 
     @property
-    def tools_run(self) -> int:
-        return sum(1 for p in self.panels if p.get("runs"))
+    def progress(self) -> tuple[int, int]:
+        return progress(self.panels)
 
     @property
     def count_text(self) -> str:
@@ -105,15 +126,11 @@ class Section:
 
     @property
     def badge(self) -> tuple[str, str]:
-        """(text, style) of the section's progress badge: done, partly done or not run."""
-        total, done = len(self.panels), self.tools_run
-        if not total:
+        """(text, style) of the section's progress badge."""
+        if not self.panels:
             return ("", "") if self.swept else ("No RunBook tool yet", "neutral")
-        if done == total:
-            return (f"✓ {done} of {total} tool{'' if total == 1 else 's'} run", "ok")
-        if done == 0:
-            return ("Not run yet", "pending")
-        return (f"{done} of {total} tools run", "pending")
+        done, total = self.progress
+        return progress_badge(done, total, done > 0)
 
 
 def _service_rows(session: Session, engagement: Engagement) -> list[Service]:
@@ -186,7 +203,6 @@ def infra_sections(session: Session, engagement: Engagement, panels: list[dict])
         targets = [t for t, _ in panel["targets"] if t != SWEEP_TARGET]
         _set_status(panel, targets, finished)
         if getattr(module, "family", "") == "sweep":
-            panel["icon"] = SWEEP_ICON
             sweep_panels.append(panel)
         else:
             sections.get(family_of(module).id, other).panels.append(panel)
@@ -215,14 +231,15 @@ def infra_sections(session: Session, engagement: Engagement, panels: list[dict])
     if other.panels:
         ordered.append(other)
     not_found = [s for s in sections.values() if not s.found]
-    with_tools = [s for s in ordered if s.panels and (s.found or s.family.id == "other")]
+    counted = [s.progress for s in ordered if s.found or s.family.id == "other"] + [progress(sweep_panels)]
     return {
         "sweep": sweep_panels,
+        "sweep_badge": progress_badge(*progress(sweep_panels), started=False),
         "sections": ordered,
         "not_found": not_found,
         "kinds_found": sum(1 for s in sections.values() if s.found),
-        "tools_run": sum(s.tools_run for s in with_tools) + sum(1 for p in sweep_panels if p.get("runs")),
-        "tools_total": sum(len(s.panels) for s in with_tools) + (len(sweep_panels) if services else 0),
+        "tools_run": sum(done for done, _ in counted),
+        "tools_total": sum(total for _, total in counted),
         "anything_found": bool(services),
     }
 
@@ -303,9 +320,9 @@ class WebSection:
         return max(0, len(self.targets) - TARGET_PILLS)
 
     @property
-    def tools_run(self) -> int:
-        """Tools run on every one of their targets."""
-        return sum(1 for p in self.panels if p["targets"] and p["runs"] == len(p["targets"]))
+    def progress(self) -> tuple[int, int]:
+        """Tools run on every one of their targets, and applicable tools."""
+        return progress(self.panels, every_target=True)
 
     @property
     def started(self) -> bool:
@@ -327,14 +344,10 @@ class WebSection:
 
     @property
     def badge(self) -> tuple[str, str]:
-        total, done = len(self.panels), self.tools_run
-        if not total:
+        if not self.panels:
             return ("No CMS detected", "neutral") if self.undetected else ("", "")
-        if done == total:
-            return (f"✓ {done} of {total} tool{'' if total == 1 else 's'} run", "ok")
-        if not self.started:
-            return ("Not run yet", "pending")
-        return (f"{done} of {total} tool{'' if total == 1 else 's'} run", "pending")
+        done, total = self.progress
+        return progress_badge(done, total, self.started)
 
 
 def web_sections(session: Session, engagement: Engagement, panels: list[dict]) -> dict:
@@ -365,3 +378,37 @@ def web_sections(session: Session, engagement: Engagement, panels: list[dict]) -
         "runs_done": sum(min(p["runs"], len(p["targets"])) for s in ordered for p in s.panels),
         "runs_total": sum(len(p["targets"]) for s in ordered for p in s.panels),
     }
+
+
+# --- Groups shown as a single section, and the sidebar ---------------------------------------------
+
+def plain_section(session: Session, engagement: Engagement, panels: list[dict], web: bool = False) -> dict:
+    """A group that isn't split up (Discovery, and Web on infrastructure engagements): its progress."""
+    finished = _finished_runs(session, engagement)
+    for panel in panels:
+        _set_status(panel, [t for t, _ in panel["targets"]], finished, partial=web)
+    done, total = progress(panels, every_target=web)
+    return {"progress": (done, total), "badge": progress_badge(done, total, any(p["runs"] for p in panels))}
+
+
+def _nav_item(section_id: str, label: str, counts: tuple[int, int], missing: bool = False) -> dict:
+    done, total = counts
+    return {"id": section_id, "label": label, "missing": missing, "text": f"{done}/{total}" if total else "–",
+            "style": "neutral" if not total else "ok" if done == total else "pending"}
+
+
+def sidebar(groups: list[dict]) -> list[dict]:
+    """The Run tab's shortcuts: one per section, in page order, under each group's name."""
+    nav = []
+    for g in groups:
+        if g.get("sections"):
+            sx = g["sections"]
+            items = [_nav_item("all-services", "All services", progress(sx["sweep"]))] if sx["sweep"] else []
+            items += [_nav_item(s.family.id, s.family.label, s.progress, not s.found and s.family.id != "other")
+                      for s in sx["sections"]]
+        elif g.get("web_sections"):
+            items = [_nav_item("web-" + s.family.id, s.family.label, s.progress) for s in g["web_sections"]["sections"]]
+        else:
+            items = [_nav_item("group-" + g["id"], g["label"], g["plain"]["progress"])]
+        nav.append({"label": g["label"] if len(items) > 1 else "", "entries": items})
+    return nav

@@ -1,7 +1,9 @@
-{# Tab bar shared by the engagement's Run, Services and Findings pages. Counts update live (app.js). #}
-<nav class="tabbar" id="tabbar" data-engagement="{{ engagement.id }}" data-tab="{{ tab }}"
+{# Tab bar shared by the engagement's tabs. Counts update live (app.js). #}
+<nav class="tabbar" aria-label="Engagement" id="tabbar" data-engagement="{{ engagement.id }}" data-tab="{{ tab }}"
      data-latest-finding="{{ counts.latest_finding }}" data-latest-service="{{ counts.latest_service }}">
   <a class="tab {{ 'active' if tab == 'run' }}" href="/engagements/{{ engagement.id }}">Run</a>
+  <a class="tab {{ 'active' if tab == 'jobs' }}" href="/engagements/{{ engagement.id }}/jobs">Jobs
+    <span class="live" id="tab-live" hidden title="A job is running"></span><span class="count" data-count="jobs">{{ counts.jobs }}</span></a>
   <a class="tab {{ 'active' if tab == 'services' }}" href="/engagements/{{ engagement.id }}/services">Services
     <span class="count" data-count="services">{{ counts.services }}</span><span class="dot" data-new="services" hidden title="New since you last looked"></span></a>
   <a class="tab {{ 'active' if tab == 'map' }}" href="/engagements/{{ engagement.id }}/map">Map</a>
@@ -10,8 +12,4 @@
     <span class="count" data-count="findings">{{ counts.findings }}</span>
     <span class="count warn" data-count="unrated" {% if not counts.unrated %}hidden{% endif %}><span>{{ counts.unrated }}</span> unrated</span>
     <span class="dot" data-new="findings" hidden title="New since you last looked"></span></a>
-  <span class="jobstrip" id="jobstrip">
-    <span class="live" hidden></span><span class="jobstrip-text muted">No job running</span>
-    <button class="button danger small-button" type="button" id="jobstrip-stop" hidden>Stop</button>
-  </span>
 </nav>

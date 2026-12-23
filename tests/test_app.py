@@ -563,11 +563,11 @@ def test_wordlist_panels_show_options_when_no_wordlists(client, monkeypatch):
     eid = make_engagement(client, name="No wordlists")
     page = client.get(f"/engagements/{eid}").text
     for mid in ("feroxbuster", "ffuf"):
-        panel = page.split(f'data-module="{mid}"', 1)[1].split('class="card panel"', 1)[0]
+        panel = page.split(f'data-module="{mid}"', 1)[1].split('class="panel"', 1)[0]
         assert panel.count("<select") >= 5                       # target and options still shown
         assert '<option value="">None found</option>' in panel
         assert "No wordlists found. Install SecLists" in panel
-        run_button = panel.split('class="button primary run"', 1)[1].split(">", 1)[0]
+        run_button = panel.split('class="button run"', 1)[1].split(">", 1)[0]
         assert "disabled" in run_button
         preview = client.get(f"/engagements/{eid}/modules/{mid}/preview",
                              params={"target": "https://portal.example.test"}).json()
@@ -606,11 +606,11 @@ def uninstalled_module(client):
 def test_not_installed_warning_for_any_module(client, uninstalled_module):
     eid = make_engagement(client, name="Ghost check")
     page = client.get(f"/engagements/{eid}").text
-    panel = page.split('data-module="ghost"', 1)[1].split('class="card panel"', 1)[0]
+    panel = page.split('data-module="ghost"', 1)[1].split('class="panel"', 1)[0]
     assert "Ghost isn't installed (ghost-tool isn't on PATH)" in panel
     assert '<a href="/tools">Install it from Tool check</a>' in panel
     assert panel.count("isn't installed (") == 1                           # one warning, not two
-    run_button = panel.split('class="button primary run"', 1)[1].split(">", 1)[0]
+    run_button = panel.split('class="button run"', 1)[1].split(">", 1)[0]
     assert 'disabled title="Ghost isn\'t installed"' in run_button        # Run disabled
     assert panel.count("<select") == 2                                       # options still shown
     preview = client.get(f"/engagements/{eid}/modules/ghost/preview",
@@ -620,9 +620,9 @@ def test_not_installed_warning_for_any_module(client, uninstalled_module):
     assert res.status_code == 400 and "not installed" in res.json()["error"]
 
     # Installed modules show no warning and Run is enabled
-    whatweb = page.split('data-module="whatweb"', 1)[1].split('class="card panel"', 1)[0]
+    whatweb = page.split('data-module="whatweb"', 1)[1].split('class="panel"', 1)[0]
     assert 'class="note note-danger not-installed" hidden' in whatweb
-    assert 'disabled title=' not in whatweb.split('class="button primary run"', 1)[1].split(">", 1)[0]
+    assert 'disabled title=' not in whatweb.split('class="button run"', 1)[1].split(">", 1)[0]
 
 
 def test_httpx_updates_services_and_web_targets(client):
@@ -637,7 +637,7 @@ def test_httpx_updates_services_and_web_targets(client):
     assert wait_for(client, res["job_id"]) == "finished"
 
     page = client.get(f"/engagements/{eid}").text
-    nikto = page.split('data-module="nikto"', 1)[1].split('class="card panel"', 1)[0]
+    nikto = page.split('data-module="nikto"', 1)[1].split('class="panel"', 1)[0]
     # Port 3000 looked like "ppp" to Nmap; httpx found a web app there, so it's now a web target
     assert "http://portal.example.test:3000 (prod) · HTTP 302 · Grafana</option>" in nikto
     assert "https://portal.example.test (prod) · HTTP 200 · Customer Portal</option>" in nikto

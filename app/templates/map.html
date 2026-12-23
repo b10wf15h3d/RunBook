@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Map · {{ engagement.name }} · RunBook{% endblock %}
+{% block tabs %}{% include "_tabs.html" %}{% endblock %}
+{% block dock %}{% include "_dock.html" %}{% endblock %}
 {% block content %}
-{% include "_tabs.html" %}
 <section class="card table-card">
   <div class="filters" id="map-filters">
     <button class="chip on" type="button" data-proto="tcp" aria-pressed="true">TCP</button>

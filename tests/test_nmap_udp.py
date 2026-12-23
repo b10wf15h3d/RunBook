@@ -134,7 +134,7 @@ def test_udp_job_records_udp_services(client, with_caps):
 def test_udp_and_syn_blocked_without_capabilities(client, no_caps):
     eid = make_engagement(client, name="Infra no caps", nonprod="127.0.0.1", prod="", kind="infra")
     page = client.get(f"/engagements/{eid}").text
-    udp = page.split('data-panel="nmap-udp"', 1)[1].split('class="card panel"', 1)[0]
+    udp = page.split('data-panel="nmap-udp"', 1)[1].split('class="panel"', 1)[0]
     assert "A UDP scan needs raw socket access" in udp and "Tool check page" in udp
     assert 'disabled title="A UDP scan' in udp
     res = client.post(f"/engagements/{eid}/modules/nmap-udp/run", data={"target": "127.0.0.1"})

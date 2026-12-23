@@ -1,0 +1,16 @@
+{# The running job, pinned to the bottom of every engagement tab except Jobs, which has its own terminal.
+   Hidden until the engagement has a job. app.js fills it in. #}
+<section class="dock" id="dock" aria-label="Running job" hidden>
+  <div class="dock-grip" id="dock-grip" role="separator" aria-orientation="horizontal" aria-label="Resize the terminal" tabindex="0" hidden></div>
+  <div class="dock-bar">
+    <span class="pill pill-neutral" id="live-status"></span>
+    <strong class="dock-title" id="live-title"></strong>
+    <span class="dock-note" id="live-queue"></span>
+    <span class="spacer"></span>
+    <button class="button small-button" id="live-pause" type="button" hidden>Pause scroll</button>
+    <a class="button small-button" href="/engagements/{{ engagement.id }}/jobs">Open in Jobs</a>
+    <button class="button small-button danger" id="live-stop" type="button" hidden>Stop</button>
+    <button class="button small-button" id="dock-toggle" type="button" aria-expanded="false" aria-controls="live-output">Show output</button>
+  </div>
+  <pre class="console dock-console" id="live-output" tabindex="0" aria-label="Job output" hidden></pre>
+</section>

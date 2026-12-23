@@ -1,6 +1,7 @@
 """The engagement's Run, Services and Findings tabs."""
 import os
 import re
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -43,26 +44,77 @@ def tab_bar(page):
 
 
 def test_tab_bar_on_every_tab(client, infra):
-    for path, active in (("", "Run"), ("/services", "Services"), ("/findings", "Findings")):
+    for path, active in (("", "Run"), ("/jobs", "Jobs"), ("/services", "Services"), ("/findings", "Findings")):
         bar = tab_bar(client.get(f"/engagements/{infra}{path}").text)
         assert re.search(rf'class="tab active" href="[^"]*">{active}', bar)
-        assert 'data-count="services">8<' in bar and 'id="jobstrip"' in bar
+        assert 'data-count="services">8<' in bar and 'data-count="jobs">2<' in bar
     counts = client.get(f"/engagements/{infra}/status").json()["counts"]
     assert counts["services"] == 8 and counts["unrated"] == 4 and counts["findings"] > counts["unrated"]
     assert f'<span>{counts["unrated"]}</span> unrated' in tab_bar(client.get(f"/engagements/{infra}").text)
 
 
-def test_run_tab_keeps_tools_terminal_and_jobs_only(client, infra):
+def test_terminal_is_docked_on_every_tab_but_jobs(client, infra):
+    for path in ("", "/services", "/map", "/screenshots", "/findings"):
+        page = client.get(f"/engagements/{infra}{path}").text
+        assert 'id="dock"' in page and page.count('id="live-output"') == 1, path
+        assert "RunBook.init" in page, path                      # the script that fills the dock in
+    jobs = client.get(f"/engagements/{infra}/jobs").text
+    assert 'id="dock"' not in jobs and jobs.count('id="live-output"') == 1
+
+
+def test_run_tab_has_tools_only(client, infra):
     page = client.get(f"/engagements/{infra}").text
-    assert 'id="live-output"' in page and '<span class="panel-title">Jobs</span>' in page
-    assert 'class="table findings"' not in page and '<span class="panel-title">Discovered services' not in page
-    assert page.index('id="live-output"') < page.index('<span class="panel-title">Jobs</span>')
-    # A collapsed group lists what each tool is offered
-    infra_group = page.split('data-group="infra"', 1)[1].split('class="panel-group"', 1)[0]
-    assert 'class="group-toggle"' in infra_group
-    assert 'ssh-audit <span class="count">2 SSH services</span>' in infra_group
-    assert 'Mail DNS records <span class="count">none yet</span>' in infra_group
+    assert 'class="table findings"' not in page and "History" not in page
     assert 'id="panel-ssh-audit"' in page and 'id="panel-testssl:services"' in page
+    # Every section starts closed, tools included; Discovery is only open by default until Nmap has run
+    assert page.count("svc-section svc-closed") == page.count('class="card svc-section') > 4
+    assert "tool-open" not in page and "data-default-open" not in page
+    fresh = make_engagement(client, name="Fresh", prod="portal.example.test")
+    assert client.get(f"/engagements/{fresh}").text.count("data-default-open") == 1
+
+
+def test_sidebar_lists_every_section(client, infra):
+    page = client.get(f"/engagements/{infra}").text
+    nav = page.split('id="run-nav-list"', 1)[1].split("</nav>", 1)[0]
+    listed = re.findall(r'data-nav="([^"]+)"', nav)
+    assert listed[:4] == ["group-discovery", "all-services", "remote", "mail"]
+    for name in listed:
+        assert f'id="section-{name}"' in page
+    remote = nav.split('data-nav="remote"', 1)[1].split("</a>", 1)[0]
+    assert "nav-ok" in remote and ">1/1<" in remote              # ssh-audit has run; the rest don't apply
+    assert 'nav-missing" href="#section-databases"' in nav
+
+
+def test_queue_is_listed_and_jobs_can_be_removed(client, monkeypatch):
+    eid = make_engagement(client, name="Queue", prod="portal.example.test")
+    monkeypatch.setenv("FAKE_DELAY", "0.5")
+    monkeypatch.setenv("FAKE_LINES", "20")
+    run = lambda: client.post(f"/engagements/{eid}/modules/whatweb/run",
+                              data={"target": "https://portal.example.test"}).json()["job_id"]
+    first, second, third = run(), run(), run()
+    try:
+        for _ in range(100):
+            status = client.get(f"/engagements/{eid}/status").json()
+            if status["running"]:
+                break
+            time.sleep(0.05)
+        running = status["running"]
+        assert running["id"] == first and running["module_id"] == "whatweb" and running["elapsed"] >= 0
+        assert running["command"].startswith("whatweb ") and status["ended"] == 0
+        queue = client.get(f"/engagements/{eid}/jobs").text.split("Up next", 1)[1].split("History", 1)[0]
+        assert "2 queued" in queue and queue.index(f'data-id="{second}"') < queue.index(f'data-id="{third}"')
+        assert client.post(f"/jobs/{third}/remove").status_code == 200
+        # Remove never stops a job that has already started
+        assert client.post(f"/jobs/{first}/remove").status_code == 409
+        status = client.get(f"/engagements/{eid}/status").json()
+        assert status["running"]["id"] == first and [j["id"] for j in status["queued"]] == [second]
+        assert status["ended"] == 1
+        page = client.get(f"/engagements/{eid}/jobs").text
+        assert "Removed from the queue before it started" in page.split("History", 1)[1]
+    finally:
+        client.post("/stop-all")
+        for job_id in (first, second, third):
+            wait_for(client, job_id)
 
 
 def test_jobs_filter_and_latest_ten(client):
@@ -80,12 +132,12 @@ def test_jobs_filter_and_latest_ten(client):
             wait_for(client, job_id)
     finally:
         os.environ.pop("FAKE_LINES"), os.environ.pop("FAKE_EXIT")
-    page = client.get(f"/engagements/{eid}").text
-    jobs = page.split('<span class="panel-title">Jobs</span>', 1)[1]
+    page = client.get(f"/engagements/{eid}/jobs").text
+    jobs = page.split('<span class="panel-title">History</span>', 1)[1]
     assert jobs.count('<a href="/jobs/') == 10 and "Latest 10 of 12" in jobs and "Failed (1)" in jobs
-    assert client.get(f"/engagements/{eid}?all_jobs=1").text.split('<span class="panel-title">Jobs</span>', 1)[1] \
+    assert client.get(f"/engagements/{eid}/jobs?all_jobs=1").text.split('<span class="panel-title">History</span>', 1)[1] \
         .count('<a href="/jobs/') == 12
-    failed = client.get(f"/engagements/{eid}?jobs=failed").text.split('<span class="panel-title">Jobs</span>', 1)[1]
+    failed = client.get(f"/engagements/{eid}/jobs?jobs=failed").text.split('<span class="panel-title">History</span>', 1)[1]
     assert failed.count('<a href="/jobs/') == 1 and f'href="/jobs/{ids[-1]}"' in failed
 
 

@@ -1,6 +1,6 @@
 {# The Authentication card on the Run tab: profiles web tools can run with, and the form to add or edit one. #}
 {% set LOCK = '<svg class="lock-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>' %}
-<section class="card auth-card" id="auth" data-engagement="{{ engagement.id }}" data-proxy="{{ engagement.proxy }}">
+<section class="card auth-card" id="auth" hidden data-engagement="{{ engagement.id }}" data-proxy="{{ engagement.proxy }}">
   <div class="auth-head">
     <span class="panel-title lock">{{ LOCK|safe }} Authentication</span>
     <span class="muted small">{% if auth_profiles %}{{ auth_profiles|length }} profile{{ '' if auth_profiles|length == 1 else 's' }} · {% endif %}web tools run unauthenticated unless you pick a profile in their panel</span>

@@ -9,7 +9,7 @@ import re
 import shutil
 import sqlite3
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, func, select
 
 from app.config import settings
 from urllib.parse import quote
@@ -32,7 +32,7 @@ from app.models import Activity, AuthProfile, Engagement, Finding, Job, ScopeEnt
 from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
 from app import auth, backup, export, toolcheck
-from app.sections import infra_services_found, infra_sections, web_sections
+from app.sections import infra_services_found, infra_sections, plain_section, sidebar, web_sections
 from app.views import findings_view, map_view, services_view, tab_counts
 from modules.httpx import HttpxModule
 
@@ -256,7 +256,8 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
     web_found, web_in_scope = has_web_services(session, engagement_id)
     groups = []
     for group_id in GROUPS_FOR_TYPE[kind]:
-        group = {"id": group_id, "label": GROUP_LABELS[group_id], "panels": [], "placeholder": ""}
+        group = {"id": group_id, "label": GROUP_LABELS[group_id], "panels": [], "placeholder": "",
+                 "plain": {"progress": (0, 0), "badge": ("", "")}}
         groups.append(group)
         modules = [(m, panel_subsets(engagement, m)[group_id]) for m in all_modules()
                    if group_id in panel_subsets(engagement, m)]
@@ -277,29 +278,22 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
             modules = [(m, subset) for m, subset in modules if m.target_type != "service" and subset != "services"]
         for module, subset in modules:
             group["panels"].append(_panel(session, engagement, module, subset))
-        group["summary"] = [(p["module"].name + (" (TLS services)" if p["subset"] == "services" else ""),
-                             _target_summary(engagement, p)) for p in group["panels"]]
         if group_id == "infra" and kind == "infra" and not group["placeholder"]:
             # Infrastructure engagements: one section per kind of service the tools test
             group["sections"] = infra_sections(session, engagement, group["panels"])
         elif group_id == "web" and kind == "web":
             # Web engagements: one section per kind of test, with progress
             group["web_sections"] = web_sections(session, engagement, group["panels"])
+        else:
+            group["plain"] = plain_section(session, engagement, group["panels"], web=group_id == "web")
 
-    all_jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement_id).order_by(col(Job.id).desc())))
-    jobs_status = request.query_params.get("jobs", "")
-    jobs = [j for j in all_jobs if not jobs_status or jobs_status == "all" or j.status == jobs_status
-            or (jobs_status == "running" and j.status in ACTIVE)]
-    show_all = request.query_params.get("all_jobs") == "1"
-    modules_by_id = {m.id: m for m in all_modules()}
+    statuses = list(session.exec(select(Job.module, Job.status).where(Job.engagement_id == engagement_id)))
     return page(request, "engagement.html", engagement=engagement, engagements=all_engagements(session),
-                entries=entries, groups=groups, jobs=jobs if show_all else jobs[:10], jobs_matching=len(jobs),
-                jobs_total=len(all_jobs), jobs_status=jobs_status, show_all=show_all,
-                failed_jobs=sum(1 for j in all_jobs if j.status == "failed"),
-                modules=modules_by_id, load_errors=load_errors, today=date.today(),
+                entries=entries, groups=groups, nav=sidebar(groups),
+                nmap_done=("nmap", "finished") in statuses, load_errors=load_errors, today=date.today(),
                 target_notes=service_notes(session, engagement_id), tab="run",
                 counts=tab_counts(session, engagement_id),
-                job_count=len(all_jobs), evidence_root=engagement_folder(engagement),
+                job_count=len(statuses), evidence_root=engagement_folder(engagement),
                 delete_error=request.query_params.get("delete_error", ""),
                 auth_profiles=_auth_rows(session, engagement), auth_urls=web_url_choices(session, engagement),
                 AUTH=auth)
@@ -469,6 +463,25 @@ def delete_auth_profile(engagement_id: int, profile_id: int, session: Session = 
     return {"deleted": name}
 
 
+@app.get("/engagements/{engagement_id}/jobs")
+def jobs_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
+    """The Jobs tab: the running job's output, the queue, and the jobs that have ended."""
+    engagement = get_engagement(session, engagement_id)
+    all_jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement_id).order_by(col(Job.id).desc())))
+    ended = [j for j in all_jobs if j.status not in ACTIVE]
+    jobs_status = request.query_params.get("jobs", "")
+    if jobs_status not in ("failed", "finished", "stopped"):
+        jobs_status = ""
+    jobs = [j for j in ended if not jobs_status or j.status == jobs_status]
+    show_all = request.query_params.get("all_jobs") == "1"
+    return page(request, "jobs.html", engagement=engagement, engagements=all_engagements(session), tab="jobs",
+                counts=tab_counts(session, engagement_id), jobs=jobs if show_all else jobs[:10],
+                jobs_matching=len(jobs), jobs_total=len(ended), jobs_status=jobs_status, show_all=show_all,
+                failed_jobs=sum(1 for j in ended if j.status == "failed"),
+                queued=[j for j in reversed(all_jobs) if j.status == "queued"],
+                modules={m.id: m for m in all_modules()})
+
+
 @app.get("/engagements/{engagement_id}/services")
 def services_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
     engagement = get_engagement(session, engagement_id)
@@ -551,20 +564,6 @@ def screenshots_page(engagement_id: int, request: Request, session: Session = De
     return page(request, "screenshots.html", engagement=engagement, engagements=all_engagements(session),
                 tab="screenshots", counts=tab_counts(session, engagement_id),
                 screenshots=deduped, status_codes=sorted(status_codes_set))
-
-
-def _target_summary(engagement, panel: dict) -> str:
-    """For a collapsed group: what each tool is offered, e.g. "2 SSH services"."""
-    module, n = panel["module"], len([t for t, _ in panel["targets"] if t != SWEEP_TARGET])
-    if not n:
-        return "none yet"
-    if module.target_type == "service" or panel["subset"] == "services":
-        noun = f"{module.service_label or 'matching'} service"
-    elif module.target_type == "url":
-        noun = "web target"
-    else:
-        noun = "target"
-    return f"{n} {noun}{'' if n == 1 else 's'}"
 
 
 def _panel(session: Session, engagement: Engagement, module, subset: str = "") -> dict:
@@ -945,13 +944,18 @@ def engagement_jobs_status(engagement_id: int, session: Session = Depends(get_se
         "running": _job_summary(running) if running else None,
         "queued": [_job_summary(j) for j in active if j.status == "queued"],
         "latest": _job_summary(latest) if latest else None,
+        "ended": session.exec(select(func.count(Job.id)).where(Job.engagement_id == engagement_id,
+                                                              col(Job.status).not_in(ACTIVE))).one(),
         "counts": tab_counts(session, engagement_id),
     }
 
 
 def _job_summary(job: Job) -> dict:
     module = get_module(job.module)
-    return {"id": job.id, "module": module.name if module else job.module, "target": job.target,
+    return {"id": job.id, "module": module.name if module else job.module, "module_id": job.module,
+            "target": job.target, "command": command_text(json.loads(job.command or "[]")),
+            # Worked out here, because the browser's clock or time zone can differ from this machine's.
+            "elapsed": int((datetime.now() - job.started_at).total_seconds()) if job.started_at else None,
             "status": job.status, "started_at": job.started_at.isoformat() if job.started_at else None,
             "summary": job.summary, "parse_status": job.parse_status}
 
@@ -1015,6 +1019,14 @@ async def stream_job(job_id: int, request: Request):
 @app.post("/jobs/{job_id}/stop")
 def stop_job(job_id: int):
     return {"stopped": runner.stop(job_id)}
+
+
+@app.post("/jobs/{job_id}/remove")
+def remove_job(job_id: int):
+    """The Jobs tab's Remove: queued jobs only, so it can't stop a job that started since the page loaded."""
+    if not runner.remove(job_id):
+        raise HTTPException(409, "That job is no longer waiting. If it's running, use Stop.")
+    return {"removed": True}
 
 
 @app.post("/stop-all")

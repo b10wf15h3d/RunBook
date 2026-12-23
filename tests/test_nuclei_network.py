@@ -53,9 +53,9 @@ def test_offered_all_services_then_each(client, eid):
     sweep = panel(page, "nuclei-network")
     assert "All 5 discovered non-web services" in sweep
     assert "run-all" not in sweep.split("run-error", 1)[0].replace("run-all-row", "")   # no Run on all button
-    # It sits above the sections, not in one of them
+    # It has a section of its own, before the others
     group = infra_group(page)
-    assert group.index('class="svc-sweep"') < group.index('class="svc-grid"')
+    assert group.index('data-section="all-services"') < group.index('data-section="remote"')
     assert 'data-panel="nuclei-network"' not in section(page, "remote")
 
 
@@ -98,7 +98,7 @@ def test_sweep_job_and_coverage(client, eid):
     assert "✓ run on 5 of 5" in panel(page, "nuclei-network")
     for family in ("remote", "mail", "tls"):
         assert "Nuclei ✓" in section(page, family)
-    assert "<strong>1 of 9</strong> tools run" in infra_group(page)
+    assert "<strong>1 of 4</strong> applicable tools run" in infra_group(page)
 
 
 def test_sweep_findings_shown_in_sections_without_a_tool(client, eid):
@@ -117,9 +117,9 @@ def test_sweep_findings_shown_in_sections_without_a_tool(client, eid):
     page = client.get(f"/engagements/{eid}").text
     databases = section(page, "databases")
     assert "Nuclei ✓" in databases and "No RunBook tool yet" not in databases
-    # databases section now has tool panels (MySQL, PostgreSQL), so sweep findings
-    # are not rendered inline — they are accessible via the main findings page instead
-    assert 'data-panel="mysql"' in databases or 'data-panel="postgresql"' in databases
+    # The section has tools of its own, so sweep findings aren't listed in it: they're on the Findings tab.
+    assert 'data-panel="redis"' in databases
+    assert 'class="na-tool" data-module="mysql"' in databases      # no MySQL service: not applicable
 
 
 def test_scope_is_checked_for_every_service_when_the_job_starts(client):

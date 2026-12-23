@@ -41,7 +41,9 @@ def infra_module(client):
 
 
 def headings(page: str) -> list[str]:
-    return re.findall(r'<h2 class="group-heading"><button[^>]*><span class="chev"[^>]*>[^<]*</span>([^<]+)</button>', page)
+    """Each group's name: the heading above its sections, or its own title when it isn't split up."""
+    return [re.search(r'class="(?:group-heading|svc-title)">([^<]+)<', g)[1]
+            for g in page.split('<section class="panel-group"')[1:]]
 
 
 def group(page: str, group_id: str) -> str:
@@ -101,7 +103,7 @@ def test_infra_engagement_before_nmap(client, infra_module):
     assert headings(page) == ["Discovery", "Infrastructure", "Web"]
     web = group(page, "web")
     assert "Run Nmap first. Web tools appear here once web services are found." in web
-    assert 'class="card panel"' not in web
+    assert 'class="panel"' not in web
     assert 'data-module="banner"' in group(page, "infra")
     assert "External infrastructure" in page
     # Nothing is guessed from in-scope hostnames or IPs
@@ -119,7 +121,7 @@ def test_infra_offers_url_scope_entries_but_guesses_nothing(client):
     page = client.get(f"/engagements/{eid}").text
     web = group(page, "web")
     assert "Run Nmap first" not in web
-    whatweb = web.split('data-module="whatweb"', 1)[1].split('class="card panel"', 1)[0]
+    whatweb = web.split('data-module="whatweb"', 1)[1].split('class="panel"', 1)[0]
     offered = re.findall(r'<option value="([^"]+)">', whatweb.split('class="target"', 1)[1].split("</select>", 1)[0])
     assert offered == ["https://shop.example.test/app"]
     for target in ("https://portal.example.test", "http://192.0.2.20"):
@@ -132,7 +134,7 @@ def test_infra_offers_url_scope_entries_but_guesses_nothing(client):
     res = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
     assert wait_for(client, res["job_id"]) == "finished"
     web = group(client.get(f"/engagements/{eid}").text, "web")
-    whatweb = web.split('data-module="whatweb"', 1)[1].split('class="card panel"', 1)[0]
+    whatweb = web.split('data-module="whatweb"', 1)[1].split('class="panel"', 1)[0]
     offered = re.findall(r'<option value="([^"]+)">', whatweb.split('class="target"', 1)[1].split("</select>", 1)[0])
     assert offered == ["https://shop.example.test/app", "http://portal.example.test", "https://portal.example.test",
                        "https://portal.example.test:8443"]
@@ -146,11 +148,11 @@ def test_infra_web_targets_are_only_discovered_services(client):
     page = client.get(f"/engagements/{eid}").text
     web = group(page, "web")
     assert "Run Nmap first" not in web
-    whatweb = web.split('data-module="whatweb"', 1)[1].split('class="card panel"', 1)[0]
+    whatweb = web.split('data-module="whatweb"', 1)[1].split('class="panel"', 1)[0]
     offered = re.findall(r'<option value="([^"]+)">', whatweb.split('class="target"', 1)[1].split("</select>", 1)[0])
     assert offered == ["http://portal.example.test", "https://portal.example.test", "https://portal.example.test:8443"]
     assert "192.0.2.20" not in web                                 # no guessed http(s):// of in-scope IPs
-    testssl = web.split('data-module="testssl"', 1)[1].split('class="card panel"', 1)[0]
+    testssl = web.split('data-module="testssl"', 1)[1].split('class="panel"', 1)[0]
     assert "https://portal.example.test:8443" in testssl and "http://portal.example.test<" not in testssl
     res = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "http://192.0.2.20"})
     assert res.status_code == 400 and "isn't one of this module's in-scope targets" in res.json()["error"]
@@ -185,7 +187,7 @@ def test_changing_type_keeps_results_and_is_logged(client):
     after = client.get(f"/engagements/{eid}").text
     assert headings(after) == ["Discovery", "Infrastructure", "Web"]
     assert findings_text(client, eid).count('class="triage"') == findings_before   # findings kept
-    assert f'href="/jobs/{res["job_id"]}"' in after                    # jobs kept
+    assert f'href="/jobs/{res["job_id"]}"' in client.get(f"/engagements/{eid}/jobs").text   # jobs kept
     assert "portal.example.test:8443" in services_text(client, eid)              # discovered services kept
     log = client.get(f"/engagements/{eid}/activity").text
     assert "engagement type changed" in log and "Web application to External infrastructure" in log
