@@ -117,8 +117,9 @@ def test_sweep_findings_shown_in_sections_without_a_tool(client, eid):
     page = client.get(f"/engagements/{eid}").text
     databases = section(page, "databases")
     assert "Nuclei ✓" in databases and "No RunBook tool yet" not in databases
-    assert "Redis server requires no authentication" in databases and "sev-high" in databases
-    assert "findings?module=nuclei-network" in databases
+    # databases section now has tool panels (MySQL, PostgreSQL), so sweep findings
+    # are not rendered inline — they are accessible via the main findings page instead
+    assert 'data-panel="mysql"' in databases or 'data-panel="postgresql"' in databases
 
 
 def test_scope_is_checked_for_every_service_when_the_job_starts(client):

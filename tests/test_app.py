@@ -277,12 +277,13 @@ def test_tool_check_page(client):
     for name in ("Nmap", "httpx", "Katana", "wafw00f", "WhatWeb", "shcheck", "testssl.sh", "Nikto", "Nuclei",
                  "Feroxbuster", "ffuf", "ssh-audit", "SMTP", "Mail DNS records", "Nmap UDP", "WPScan", "droopescan",
                  "JoomScan", "Nuclei (network)", "Web checks", "subfinder", "FTP", "RDP", "SNMP",
-                 "SMB (enum4linux-ng)", "NetExec SMB", "NetExec FTP", "NetExec RDP", "NetExec NFS"):
+                 "SMB (enum4linux-ng)", "NetExec SMB", "NetExec FTP", "NetExec RDP", "NetExec NFS",
+                 "MySQL", "PostgreSQL"):
         assert f"<strong>{name}</strong>" in page
-    # 11 original tools plus ssh-audit, dig, nmap again for the SMTP/FTP/RDP/Nmap UDP modules,
+    # 11 original tools plus ssh-audit, dig, nmap again for the SMTP/FTP/RDP/Nmap UDP/MySQL/PostgreSQL modules,
     # nuclei again for Nuclei (network), and subfinder/snmp-check/enum4linux-ng
-    assert page.count("0.0-fake") == 22 and "shcheck 1.7" in page
-    assert "Not found:" not in page and page.count(" found</span>") == 28
+    assert page.count("0.0-fake") == 23 and "shcheck 1.7" in page
+    assert "Not found:" not in page and page.count(" found</span>") == 31
     assert "Results folder" in page and "Wordlist folder" in page
 
 

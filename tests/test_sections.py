@@ -105,8 +105,8 @@ def test_found_services_without_a_tool_get_a_section(client):
     page = client.get(f"/engagements/{eid}").text
     databases = section(page, "databases")
     assert "1 service on 1 host" in databases and "3306/tcp mysql" in databases and "5432" not in databases
-    assert "Open to the internet" in databases and "No RunBook tool yet" in databases
-    assert "RunBook has no tool for these yet" in databases
+    assert "Open to the internet" in databases
+    assert 'data-panel="mysql"' in databases
     assert "161/udp snmp" in section(page, "management")
     assert "Databases" not in infra_group(page).split("Not found by Nmap", 1)[1]
 
