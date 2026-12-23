@@ -29,9 +29,13 @@ def client():
 
 @pytest.fixture
 def no_caps(monkeypatch):
-    """A normal user whose nmap has no capabilities."""
+    """A normal user whose nmap has no capabilities and no sudo access."""
     monkeypatch.setattr(nmap_mod, "raw_sockets_available", lambda: False)
+    monkeypatch.setattr(nmap_mod, "sudo_nmap_available", lambda: False)
+    monkeypatch.setattr(nmap_mod, "nmap_needs_sudo", lambda: False)
     monkeypatch.setattr("modules.nmap_udp.raw_sockets_available", lambda: False)
+    monkeypatch.setattr("modules.nmap_udp.sudo_nmap_available", lambda: False)
+    monkeypatch.setattr("modules.nmap_udp.nmap_needs_sudo", lambda: False)
 
 
 @pytest.fixture
@@ -39,7 +43,9 @@ def with_caps(monkeypatch):
     """nmap has its capabilities. Tests run as whoever runs them, with a stand-in nmap that has none,
     so a test that needs a UDP job to run says so here rather than relying on running as root."""
     monkeypatch.setattr(nmap_mod, "raw_sockets_available", lambda: True)
+    monkeypatch.setattr(nmap_mod, "nmap_needs_sudo", lambda: False)
     monkeypatch.setattr("modules.nmap_udp.raw_sockets_available", lambda: True)
+    monkeypatch.setattr("modules.nmap_udp.nmap_needs_sudo", lambda: False)
 
 
 @pytest.fixture
@@ -47,11 +53,13 @@ def normal_user(monkeypatch):
     monkeypatch.setattr(toolcheck.os, "geteuid", lambda: 1000)
     monkeypatch.setattr(nmap_mod.os, "geteuid", lambda: 1000)
     nmap_mod.clear_raw_cache()
+    nmap_mod.clear_sudo_cache()
     yield
     nmap_mod.clear_raw_cache()
+    nmap_mod.clear_sudo_cache()
 
 
-def test_udp_command():
+def test_udp_command(with_caps):
     prod = nmap_udp.resolve_options({}, production=True)
     assert nmap_udp.build_command("192.0.2.5", prod, Context()) == [
         "nmap", "-sU", "--privileged", "-Pn", "-sV", "--version-light", "-sC", "-T2", "--top-ports", "20", "--open",
@@ -62,7 +70,7 @@ def test_udp_command():
     assert "all" not in {c.value for c in nmap_udp.options()[0].choices}      # no "all ports" for UDP
 
 
-def test_syn_scan_adds_privileged():
+def test_syn_scan_adds_privileged(with_caps):
     opts = nmap.resolve_options({"scan": "sS"}, production=False)
     assert nmap.build_command("h", opts, Context())[:3] == ["nmap", "-sS", "--privileged"]
     opts = nmap.resolve_options({}, production=False)
@@ -127,7 +135,7 @@ def test_udp_and_syn_blocked_without_capabilities(client, no_caps):
     eid = make_engagement(client, name="Infra no caps", nonprod="127.0.0.1", prod="", kind="infra")
     page = client.get(f"/engagements/{eid}").text
     udp = page.split('data-panel="nmap-udp"', 1)[1].split('class="card panel"', 1)[0]
-    assert "A UDP scan needs raw socket access" in udp and "Set capabilities on the Tool check page" in udp
+    assert "A UDP scan needs raw socket access" in udp and "Tool check page" in udp
     assert 'disabled title="A UDP scan' in udp
     res = client.post(f"/engagements/{eid}/modules/nmap-udp/run", data={"target": "127.0.0.1"})
     assert res.status_code == 400 and "needs raw socket access" in res.json()["error"]
@@ -140,6 +148,7 @@ def test_udp_and_syn_blocked_without_capabilities(client, no_caps):
 
 def test_tool_check_offers_set_capabilities(client, no_caps, normal_user, monkeypatch):
     monkeypatch.setattr(toolcheck, "raw_sockets_available", lambda: False)
+    monkeypatch.setattr(toolcheck, "sudo_nmap_available", lambda: False)
     page = client.get("/tools?refresh=1").text
     assert "Nmap SYN and UDP scans" in page and "has no raw socket capabilities" in page
     assert 'action="/tools/install/nmap-capabilities"' in page and ">Set capabilities</button>" in page

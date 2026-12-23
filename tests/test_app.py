@@ -278,10 +278,10 @@ def test_tool_check_page(client):
                  "Feroxbuster", "ffuf", "ssh-audit", "SMTP", "Mail DNS records", "Nmap UDP", "WPScan", "droopescan",
                  "JoomScan", "Nuclei (network)", "Web checks"):
         assert f"<strong>{name}</strong>" in page
-    # 11 tools (WPScan included) plus ssh-audit, dig, nmap again for the SMTP and Nmap UDP modules, and
-    # nuclei again for Nuclei (network)
-    assert page.count("0.0-fake") == 16 and "shcheck 1.7" in page
-    assert "Not found:" not in page and page.count(" found</span>") == 20
+    # 11 tools (WPScan included) plus ssh-audit, dig, nmap again for the SMTP, FTP, RDP and Nmap UDP modules,
+    # and nuclei again for Nuclei (network)
+    assert page.count("0.0-fake") == 18 and "shcheck 1.7" in page
+    assert "Not found:" not in page and page.count(" found</span>") == 22
     assert "Results folder" in page and "Wordlist folder" in page
 
 

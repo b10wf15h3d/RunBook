@@ -98,7 +98,7 @@ def test_sweep_job_and_coverage(client, eid):
     assert "✓ run on 5 of 5" in panel(page, "nuclei-network")
     for family in ("remote", "mail", "tls"):
         assert "Nuclei ✓" in section(page, family)
-    assert "<strong>1 of 5</strong> tools run" in infra_group(page)
+    assert "<strong>1 of 7</strong> tools run" in infra_group(page)
 
 
 def test_sweep_findings_shown_in_sections_without_a_tool(client, eid):

@@ -72,7 +72,7 @@ def test_sections_follow_what_nmap_found(client):
     assert 'data-panel="testssl:services"' in section(page, "tls")
     # Each section reports progress; nothing has run yet
     assert "Not run yet" in remote and "not run" in remote
-    assert "Nmap found 3 kinds of service." in group and "<strong>0 of 5</strong> tools run" in group
+    assert "Nmap found 3 kinds of service." in group and "<strong>0 of 7</strong> tools run" in group
     # Kinds of service Nmap didn't find are summarised, with a hint for UDP ones
     assert "Not found by Nmap" in group and "Databases" in group and "Management: run Nmap UDP" in group
 
@@ -85,9 +85,9 @@ def test_progress_badges_after_jobs(client):
     page = client.get(f"/engagements/{eid}").text
     remote = section(page, "remote")
     assert "✓ run on 1 of 2" in remote          # the panel: one of its two targets done
-    assert "✓ 1 of 1 tool run" in remote         # the section: its only tool has run
+    assert "1 of 3 tools run" in remote            # the section: one of its three tools has run
     assert 'data-live="badge-remote"' in remote and 'data-live="status-ssh-audit"' in remote
-    assert "<strong>1 of 5</strong> tools run" in infra_group(page)
+    assert "<strong>1 of 7</strong> tools run" in infra_group(page)
 
 
 def test_found_services_without_a_tool_get_a_section(client):
