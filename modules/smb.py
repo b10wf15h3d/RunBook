@@ -84,7 +84,7 @@ class SmbModule(Module):
         if opts["rid"] == "on":
             cmd.append("-R")
 
-        cmd += ["-oJ", "enum4linux-ng", "-t", opts["timeout"]]
+        cmd += ["-oJ", "./enum4linux-ng", "-t", opts["timeout"]]
         # enum4linux-ng takes the target as a positional argument (host only, no port)
         # It connects to the standard SMB ports itself
         cmd.append(t.host)
