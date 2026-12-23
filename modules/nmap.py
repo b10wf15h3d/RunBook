@@ -17,10 +17,14 @@ WEB_PORTS = "80,443,8000,8008,8080,8081,8443,8888,9000,9443"
 # SYN (-sS) and UDP (-sU) scans need raw sockets. RunBook runs as a normal user, so nmap is given the
 # capabilities instead (setup.sh or Tool check: setcap CAPABILITIES <nmap>). With them, nmap still
 # refuses these scans unless it's told it's privileged, so those commands include --privileged.
+# When capabilities aren't set (e.g. after an nmap update), RunBook falls back to sudo -n nmap,
+# which works when the sudoers rule from setup.sh --sudo-rule is in place.
 CAPABILITIES = "cap_net_raw,cap_net_admin,cap_net_bind_service+eip"
-RAW_BLOCKED = ("needs raw socket access, which nmap doesn't have. Use Set capabilities on the Tool check page "
-               "(or bash setup.sh). An nmap update removes them, so set them again after updating nmap.")
+RAW_BLOCKED = ("needs raw socket access. Set nmap's capabilities from the Tool check page "
+               "(or bash setup.sh --nmap-caps), or add the sudo rule (bash setup.sh --sudo-rule) "
+               "to let RunBook use sudo for these scans.")
 _raw_cache: dict = {"at": 0.0, "value": None}
+_sudo_cache: dict = {"at": 0.0, "value": None}
 
 # Nmap's default scripts (-sC). Their output is added to each open port's finding. These clear
 # issues also get their own finding, unrated for you to rate. The strings are the scripts' own output.
@@ -66,6 +70,10 @@ def clear_raw_cache() -> None:
     _raw_cache["value"] = None
 
 
+def clear_sudo_cache() -> None:
+    _sudo_cache["value"] = None
+
+
 def raw_sockets_available() -> bool:
     """Can nmap open raw sockets: running as root, or nmap has the capabilities? Cached for 30 seconds."""
     if os.geteuid() == 0:
@@ -82,6 +90,35 @@ def raw_sockets_available() -> bool:
             value = False
     _raw_cache.update(at=time.time(), value=value)
     return value
+
+
+def sudo_nmap_available() -> bool:
+    """Can we run 'sudo -n nmap' without a password? Cached for 30 seconds.
+
+    This is the fallback when nmap's capabilities aren't set (e.g. after an apt upgrade).
+    The sudoers rule from setup.sh --sudo-rule allows passwordless nmap.
+    """
+    if os.geteuid() == 0:
+        return True
+    if _sudo_cache["value"] is not None and time.time() - _sudo_cache["at"] < 30:
+        return _sudo_cache["value"]
+    value = False
+    if shutil.which("sudo") and shutil.which("nmap"):
+        try:
+            # sudo -n -l <cmd> checks whether the user can run <cmd> without a password.
+            result = subprocess.run(["sudo", "-n", "-l", "nmap"],
+                                    capture_output=True, text=True, timeout=10,
+                                    stdin=subprocess.DEVNULL)
+            value = result.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            value = False
+    _sudo_cache.update(at=time.time(), value=value)
+    return value
+
+
+def nmap_needs_sudo() -> bool:
+    """True when nmap lacks capabilities but sudo is available — commands should be prefixed with sudo."""
+    return not raw_sockets_available() and sudo_nmap_available()
 
 
 def _is_web(name: str, tls: bool) -> bool:
@@ -141,8 +178,11 @@ class NmapModule(Module):
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
-        cmd = ["nmap", f"-{opts['scan']}"]
-        if opts["scan"] == "sS":
+        needs_raw = opts["scan"] == "sS"
+        use_sudo = needs_raw and nmap_needs_sudo()
+        cmd = ["sudo", "-n", "nmap"] if use_sudo else ["nmap"]
+        cmd.append(f"-{opts['scan']}")
+        if needs_raw and not use_sudo:
             cmd.append("--privileged")
         if opts["version"] == "on":
             cmd.append("-sV")
@@ -161,7 +201,7 @@ class NmapModule(Module):
         return cmd
 
     def blocked(self, opts: dict[str, str]) -> list[str]:
-        if opts.get("scan") == "sS" and not raw_sockets_available():
+        if opts.get("scan") == "sS" and not raw_sockets_available() and not sudo_nmap_available():
             return ["A SYN scan " + RAW_BLOCKED + " Or use a TCP connect scan."]
         return []
 

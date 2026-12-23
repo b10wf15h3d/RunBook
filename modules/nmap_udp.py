@@ -1,8 +1,10 @@
 """Nmap UDP: UDP port and service discovery, for External infrastructure engagements.
 
-UDP scans need raw sockets. RunBook doesn't use sudo for scans: nmap is given the capabilities it
-needs once (setup.sh or Tool check), and the command includes --privileged so nmap uses them. Until
-then the panel says so and Run is disabled.
+UDP scans need raw sockets. The preferred method is giving nmap the capabilities it needs once
+(setup.sh --nmap-caps or Tool check), so the command includes --privileged and nmap uses them.
+When capabilities aren't set (e.g. after an nmap update), RunBook falls back to sudo -n nmap,
+which works when the sudoers rule from setup.sh --sudo-rule is in place. If neither method is
+available the panel says so and Run is disabled.
 
 UDP is slow (hosts rate-limit the ICMP replies that show a port is closed), so the port choices are
 limited: no "all ports". Production targets default to the top 20 ports and polite timing.
@@ -14,7 +16,8 @@ tools. Ports that replied, or that service detection identified, are recorded as
 from __future__ import annotations
 
 from modules.base import Choice, Context, Option
-from modules.nmap import RAW_BLOCKED, SCRIPTS_OPTION, NmapModule, raw_sockets_available
+from modules.nmap import (RAW_BLOCKED, SCRIPTS_OPTION, NmapModule, nmap_needs_sudo,
+                          raw_sockets_available, sudo_nmap_available)
 
 # DNS, DHCP, TFTP, RPC, NTP, NetBIOS, SNMP, IKE, IPMI, MS-SQL browser, OpenVPN, SSDP, NAT-T, SIP, mDNS, memcached
 COMMON_UDP = "53,67,69,111,123,137,161,500,623,1194,1434,1900,4500,5060,5353,11211"
@@ -52,7 +55,12 @@ class NmapUdpModule(NmapModule):
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
-        cmd = ["nmap", "-sU", "--privileged", "-Pn"]
+        use_sudo = nmap_needs_sudo()
+        cmd = ["sudo", "-n", "nmap"] if use_sudo else ["nmap"]
+        cmd += ["-sU"]
+        if not use_sudo:
+            cmd.append("--privileged")
+        cmd.append("-Pn")
         if opts["version"] != "off":
             cmd.append("-sV")
             if opts["version"] == "light":
@@ -67,7 +75,7 @@ class NmapUdpModule(NmapModule):
         return cmd + ["--open", "-oX", self.xml_file, "-oN", self.text_file, target]
 
     def blocked(self, opts: dict[str, str]) -> list[str]:
-        if not raw_sockets_available():
+        if not raw_sockets_available() and not sudo_nmap_available():
             return ["A UDP scan " + RAW_BLOCKED]
         return []
 

@@ -236,6 +236,7 @@ if [[ -f $RULE ]]; then
   done
   if [[ -n $NMAP_BIN ]]; then
     sudo grep -qF -- "setcap cap_net_raw" "$RULE" 2>/dev/null || rule_state=outdated
+    sudo grep -qF -- "$NMAP_BIN" "$RULE" 2>/dev/null || rule_state=outdated
   fi
   [[ $rule_state == current ]] && ok "sudo rule for Tool check installs ($RULE)"
 fi
@@ -256,6 +257,7 @@ if [[ $rule_state != current ]]; then
     echo "    apt-get update"
     echo "    apt-get install -y <one of: $PACKAGES>"
     [[ -n $NMAP_BIN ]] && echo "    setcap $CAPS $NMAP_BIN   (to restore nmap's capabilities after an update)"
+    [[ -n $NMAP_BIN ]] && echo "    nmap ...                 (fallback for UDP and SYN scans when capabilities aren't set)"
     read -r -p "  $verb the rule? [y/N] " answer
     [[ $answer =~ ^[Yy]$ ]] && add_rule=1
   elif [[ $rule_state == outdated ]]; then
@@ -267,6 +269,8 @@ if [[ $rule_state != current ]]; then
     for p in $PACKAGES; do cmds+=", $apt install -y $p"; done
     # Commas inside a command's arguments must be escaped in sudoers.
     [[ -n $NMAP_BIN ]] && cmds+=", $SETCAP ${CAPS//,/\\,} $NMAP_BIN"
+    # Allow sudo nmap as a fallback for UDP and SYN scans when capabilities aren't set.
+    [[ -n $NMAP_BIN ]] && cmds+=", $NMAP_BIN"
     tmp=$(mktemp)
     echo "$(id -un) ALL=(root) NOPASSWD: $cmds" > "$tmp"
     if sudo visudo -cf "$tmp" >/dev/null; then

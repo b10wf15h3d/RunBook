@@ -28,7 +28,7 @@ from app.db import log_activity, session_scope
 from app.jobs import strip_ansi
 from app.registry import all_modules
 from modules.base import Module
-from modules.nmap import CAPABILITIES, clear_raw_cache, nmap_path, raw_sockets_available
+from modules.nmap import CAPABILITIES, clear_raw_cache, clear_sudo_cache, nmap_path, raw_sockets_available
 
 CACHE_SECONDS = 600
 SECLISTS = "seclists"
@@ -162,17 +162,25 @@ def environment_checks() -> list[EnvCheck]:
 
     if shutil.which("nmap"):
         clear_raw_cache()
+        clear_sudo_cache()
+        from modules.nmap import sudo_nmap_available
         if os.geteuid() == 0:
             checks.append(EnvCheck("Nmap SYN and UDP scans", "ok", "available (running as root)"))
         elif raw_sockets_available():
             checks.append(EnvCheck("Nmap SYN and UDP scans", "ok",
                                    f"available: {nmap_path()} has raw socket capabilities"))
+        elif sudo_nmap_available():
+            checks.append(EnvCheck("Nmap SYN and UDP scans", "ok",
+                                   f"available via sudo (capabilities not set on {nmap_path()}). "
+                                   "Set capabilities for slightly faster startup.",
+                                   install=NMAP_CAPS))
         else:
             checks.append(EnvCheck(
                 "Nmap SYN and UDP scans", "warn",
-                f"not available: {nmap_path()} has no raw socket capabilities, so Nmap UDP and SYN scans can't "
-                "run. TCP connect scans (-sT) still work. Updating nmap removes the capabilities, so set them "
-                "again afterwards.", install=NMAP_CAPS))
+                f"not available: {nmap_path()} has no raw socket capabilities and sudo nmap isn't allowed. "
+                "TCP connect scans (-sT) still work. Run bash setup.sh --sudo-rule to add the sudo rule, "
+                "or bash setup.sh --nmap-caps to set capabilities.",
+                install=NMAP_CAPS))
     return checks
 
 
@@ -323,6 +331,7 @@ class Installer:
                 self.finished = datetime.now()
             clear_cache()
             clear_raw_cache()
+            clear_sudo_cache()
             with session_scope() as session:
                 if package == NMAP_CAPS:
                     log_activity(session, None, "nmap capabilities set" if ok else "setting nmap capabilities failed",
