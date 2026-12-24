@@ -400,6 +400,7 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .dock-title { font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dock-note { font-size: 12px; color: #b9b9b4; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 .dock-bar .button { flex: none; }
+.live-switch { flex: none; max-width: 260px; }
 .dock-console { height: 210px; margin: 0; border-radius: 0; padding: 4px 16px 12px; }
 .live-command { margin-top: 6px; max-height: 60px; overflow-y: auto; }
 .jobs-console { height: 44vh; min-height: 220px; }

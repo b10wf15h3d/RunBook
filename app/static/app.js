@@ -542,12 +542,19 @@
     if (!out || !$("live-title")) return null;     // a job's own page shows that job, not the running one
     const dock = $("dock");           // null on the Jobs tab, whose terminal is always open
     const title = $("live-title"), status = $("live-status"), note = $("live-queue");
-    const stopBtn = $("live-stop"), pauseBtn = $("live-pause");
+    const stopBtn = $("live-stop"), pauseBtn = $("live-pause"), switcher = $("live-switch");
     const consoleView = Console(out, pauseBtn);
     let job = null;          // the job shown
     let attached = null;     // the job whose output is in the terminal
     let ended = false;       // whether that output is complete
     let open = !dock;
+    let pinned = null;       // a running job the user chose to watch; null follows the newest
+    let lastData = null;     // the last status payload, so the switcher can re-render on change
+    // Switch which running job the dock streams. attach() picks up the new job on the next tick.
+    if (switcher) switcher.addEventListener("change", () => {
+      pinned = parseInt(switcher.value, 10);
+      if (lastData) update(lastData);
+    });
 
     function attach() {
       // Browsers allow only a few open connections to one site, so output is streamed only while
@@ -631,43 +638,70 @@
     }
 
     let first = true;
+    function update(data) {
+      lastData = data;
+      const runningList = data.running || [];
+      // A pinned job the user chose wins while it's still running; drop the pin once it ends. Otherwise
+      // keep showing the job already in the dock while it runs, then follow the newest running job,
+      // falling back to the latest ended one.
+      if (pinned != null && !runningList.some((r) => r.id === pinned)) pinned = null;
+      const pinnedJob = pinned != null ? runningList.find((r) => r.id === pinned) : null;
+      const stillRunning = job && runningList.find((r) => r.id === job.id);
+      const latest = pinnedJob || stillRunning || runningList[runningList.length - 1]
+        || (data.latest && data.latest.status !== "queued" ? data.latest : null) || (job ? null : data.latest);
+      if (latest) job = latest;
+      if (!job) return;
+      const running = job.status === "running";
+      if (dock) {
+        const over = !["running", "queued"].includes(job.status) && !data.queued.length;
+        dismiss.hidden = !over;
+        dock.hidden = over && dismissed().includes(job.id);
+      }
+      title.textContent = "Job #" + job.id + " · " + job.module + " · " + job.target;
+      status.hidden = false;
+      status.textContent = job.status;
+      status.className = "pill status-" + job.status;
+      stopBtn.hidden = !(running || job.status === "queued");
+      const parts = [];
+      if (running && job.elapsed !== null) parts.push(duration(Math.max(0, job.elapsed)));
+      if (runningList.length > 1) parts.push(runningList.length + " running");
+      if (!running && job.summary && dock) parts.push(job.summary);
+      if (data.queued.length) parts.push(data.queued.length + " queued");
+      note.textContent = parts.join(" · ");
+      note.title = note.textContent;
+      const command = $("live-command"), details = $("live-details");
+      if (command) command.textContent = job.command;
+      if (details) { details.hidden = false; details.href = "/jobs/" + job.id; }
+      // The switcher: pick which running job to watch, shown only when more than one is running. Rebuild
+      // the options only when the set of running jobs changes, so it doesn't fight the open dropdown.
+      if (switcher) {
+        if (runningList.length > 1) {
+          const ids = runningList.map((r) => r.id).join(",");
+          if (switcher.dataset.ids !== ids) {
+            switcher.textContent = "";
+            for (const r of runningList) {
+              const o = document.createElement("option");
+              o.value = String(r.id);
+              o.textContent = "#" + r.id + " · " + r.module + " · " + r.target;
+              switcher.appendChild(o);
+            }
+            switcher.dataset.ids = ids;
+          }
+          if (running) switcher.value = String(job.id);
+          switcher.hidden = false;
+        } else {
+          switcher.hidden = true;
+          switcher.dataset.ids = "";
+        }
+      }
+      // A page opened while a job runs shows its output, unless the dock was closed by hand.
+      if (first && dock && running && wanted()) setOpen(true);
+      first = false;
+      attach();
+    }
     return {
       openForRun() { if (dock && !open && wanted()) setOpen(true); },
-      update(data) {
-        const runningList = data.running || [];
-        // Keep showing the job already in the dock while it runs; otherwise follow the newest running
-        // job, falling back to the latest ended one.
-        const stillRunning = job && runningList.find((r) => r.id === job.id);
-        const latest = stillRunning || runningList[runningList.length - 1]
-          || (data.latest && data.latest.status !== "queued" ? data.latest : null) || (job ? null : data.latest);
-        if (latest) job = latest;
-        if (!job) return;
-        const running = job.status === "running";
-        if (dock) {
-          const over = !["running", "queued"].includes(job.status) && !data.queued.length;
-          dismiss.hidden = !over;
-          dock.hidden = over && dismissed().includes(job.id);
-        }
-        title.textContent = "Job #" + job.id + " · " + job.module + " · " + job.target;
-        status.hidden = false;
-        status.textContent = job.status;
-        status.className = "pill status-" + job.status;
-        stopBtn.hidden = !(running || job.status === "queued");
-        const parts = [];
-        if (running && job.elapsed !== null) parts.push(duration(Math.max(0, job.elapsed)));
-        if (runningList.length > 1) parts.push(runningList.length + " running");
-        if (!running && job.summary && dock) parts.push(job.summary);
-        if (data.queued.length) parts.push(data.queued.length + " queued");
-        note.textContent = parts.join(" · ");
-        note.title = note.textContent;
-        const command = $("live-command"), details = $("live-details");
-        if (command) command.textContent = job.command;
-        if (details) { details.hidden = false; details.href = "/jobs/" + job.id; }
-        // A page opened while a job runs shows its output, unless the dock was closed by hand.
-        if (first && dock && running && wanted()) setOpen(true);
-        first = false;
-        attach();
-      },
+      update,
     };
   }
 
