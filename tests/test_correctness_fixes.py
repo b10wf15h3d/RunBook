@@ -278,3 +278,63 @@ def test_host_sort_key_orders_ips_numerically():
     hosts = ["10.0.0.10", "10.0.0.2", "example.com", "10.0.0.1", "2001:db8::5", "acme.test"]
     assert sorted(hosts, key=host_sort_key) == [
         "10.0.0.1", "10.0.0.2", "10.0.0.10", "2001:db8::5", "acme.test", "example.com"]
+
+
+# --- Option 8: clean up an orphaned scan on restart --------------------------------
+
+def test_process_matches_guards_against_pid_reuse():
+    import os
+    from app.jobs import _process_matches
+    assert _process_matches(os.getpid(), ["python3"]) is False   # our process isn't a "python3"
+    assert _process_matches(None, ["nmap"]) is False
+    assert _process_matches(2 ** 30, ["nmap"]) is False          # no such pid
+
+
+def test_orphaned_scan_is_stopped_on_restart():
+    """A tool that outlived the previous RunBook process (its recorded pid still alive and matching)
+    is stopped on the next boot, instead of being left hitting the client with no way to stop it."""
+    import json
+    import os
+    import signal
+    import subprocess
+    import time
+    from fastapi.testclient import TestClient
+    from app.db import session_scope
+    from app.jobs import JobRunner, _process_matches
+    from app.main import app
+    from app.models import Job
+    from test_app import make_engagement
+
+    with TestClient(app) as client:
+        eid = make_engagement(client, scope="10.0.0.5", kind="infra", name="orphan")
+        # A stand-in tool in its own process group, exactly as RunBook launches one.
+        child = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        try:
+            with session_scope() as s:
+                job = Job(engagement_id=eid, module="nmap", target="10.0.0.5",
+                          command=json.dumps(["sleep", "30"]), status="running", pid=child.pid)
+                s.add(job); s.commit(); jid = job.id
+            assert _process_matches(child.pid, ["sleep", "30"])
+
+            JobRunner().start()          # simulate the next boot
+            assert child.wait(timeout=5) in (-signal.SIGTERM, -signal.SIGKILL)   # orphan was stopped
+
+            with session_scope() as s:
+                job = s.get(Job, jid)
+                assert job.status == "failed"
+                assert "has been stopped" in job.error
+                assert job.pid is None
+        finally:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+# --- Option 9: single Ctrl+C exit --------------------------------------------------
+
+def test_graceful_shutdown_timeout_is_capped():
+    import inspect
+    import app.__main__ as entry
+    src = inspect.getsource(entry.main)
+    assert "timeout_graceful_shutdown" in src   # so one Ctrl+C exits even with an SSE stream open

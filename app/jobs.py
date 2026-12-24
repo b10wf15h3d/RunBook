@@ -19,6 +19,7 @@ import struct
 import subprocess
 import termios
 import threading
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -43,6 +44,32 @@ SESSION_LOG = "session-checks.jsonl"
 
 def strip_ansi(text: str) -> str:
     return ANSI_RE.sub("", text)
+
+
+def _process_matches(pid: int | None, command: list[str]) -> bool:
+    """Is `pid` a live process that looks like the tool this job launched? Jobs run in their own
+    process group (start_new_session=True), so the job's recorded pid is the group leader. Before
+    killing that group on restart we confirm the program name still matches, so a PID reused by an
+    unrelated process after a crash or reboot is never killed."""
+    if not pid or not command:
+        return False
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            argv = [a.decode("utf-8", "replace") for a in fh.read().split(b"\0") if a]
+    except OSError:
+        return False
+    want = os.path.basename(command[0])
+    return bool(want) and any(os.path.basename(a) == want for a in argv)
+
+
+def _kill_group(pid: int) -> None:
+    """Terminate a process group by its leader pid: SIGTERM, then SIGKILL a moment later."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pid, sig)
+        except OSError:
+            return
+        time.sleep(0.3)
 
 
 def sha256(path: Path) -> str:
@@ -73,8 +100,21 @@ class JobRunner:
             return
         with session_scope() as session:
             for job in session.exec(select(Job).where(Job.status == "running")):
+                command = json.loads(job.command) if job.command else []
+                pid = job.pid
+                if _process_matches(pid, command):
+                    # The tool outlived the previous RunBook process and is still hitting the client
+                    # with no way to stop it from the UI. Stop its process group now.
+                    _kill_group(pid)
+                    job.error = (f"Interrupted: RunBook restarted while this scan was running. The tool "
+                                 f"(PID {pid}) was still active after the restart and has been stopped.")
+                    log_activity(session, job.engagement_id, "orphan scan stopped",
+                                 f"Job #{job.id} ({job.module} on {job.target}): PID {pid} was still running "
+                                 "after a restart and was stopped.")
+                else:
+                    job.error = "Interrupted: RunBook was restarted while this job was running"
                 job.status = "failed"
-                job.error = "Interrupted: RunBook was restarted while this job was running"
+                job.pid = None
                 job.finished_at = datetime.now()
                 session.add(job)
             session.commit()
@@ -100,6 +140,14 @@ class JobRunner:
 
     def resume(self) -> None:
         self._resume.set()
+
+    def shutdown(self) -> None:
+        """Stop the running tool when RunBook itself is shutting down, so a scan doesn't outlive the
+        portal and keep hitting the client. Called from the app's lifespan on exit."""
+        with self._lock:
+            proc = self._proc
+        if proc:
+            self._terminate(proc)
 
     def forget_all(self) -> None:
         """Drop all kept live output, after the database was replaced by a restore."""
@@ -394,6 +442,7 @@ class JobRunner:
             job.status = status
             job.exit_code = exit_code
             job.finished_at = datetime.now()
+            job.pid = None   # the tool has exited; no orphan to clean up
             job.parse_status = parse_status
             job.summary = summary
             if refused:
@@ -436,6 +485,14 @@ class JobRunner:
             self._proc = proc
             if job_id in self._stop_requested:   # Stop pressed while the tool was starting
                 self._terminate(proc)
+        # Record the tool's process-group leader, so an orphan can be found and stopped if RunBook is
+        # restarted while it's still running (start() does this on the next boot).
+        with session_scope() as session:
+            job = session.get(Job, job_id)
+            if job:
+                job.pid = proc.pid
+                session.add(job)
+                session.commit()
 
         pending = b""
         raw = (folder / raw_name).open("wb") if raw_name else None

@@ -52,7 +52,10 @@ async def lifespan(_: FastAPI):
     load_modules()
     settings.results_dir.mkdir(parents=True, exist_ok=True)
     runner.start()
-    yield
+    try:
+        yield
+    finally:
+        runner.shutdown()   # stop the running tool so a scan doesn't outlive the portal
 
 
 app = FastAPI(title="RunBook", lifespan=lifespan)
