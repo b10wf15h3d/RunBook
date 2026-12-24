@@ -158,7 +158,7 @@ def infra_services_found(session: Session, engagement: Engagement, in_scope_only
                         .limit(1)).first() is not None
 
 
-def _finished_runs(session: Session, engagement: Engagement) -> set[tuple[str, str]]:
+def finished_runs(session: Session, engagement: Engagement) -> set[tuple[str, str]]:
     """(module, target) for every finished job. A sweep job counts for each service in its command."""
     from app.core import SWEEP_TARGET, sweep_command_members
     runs = set()
@@ -193,7 +193,7 @@ def infra_sections(session: Session, engagement: Engagement, panels: list[dict])
     (text for the panel's badge) to each panel."""
     from app.core import SWEEP_TARGET
     services = _service_rows(session, engagement)
-    finished = _finished_runs(session, engagement)
+    finished = finished_runs(session, engagement)
     sections = {f.id: Section(f) for f in FAMILIES}
     other = Section(OTHER)
     sweep_panels = []
@@ -353,7 +353,7 @@ class WebSection:
 def web_sections(session: Session, engagement: Engagement, panels: list[dict]) -> dict:
     """The Web group as sections by kind of test. Adds "runs", "status" and "status_style" to each panel.
     A CMS scanner with no detected target goes in its section's "Not detected" list instead of a panel."""
-    finished = _finished_runs(session, engagement)
+    finished = finished_runs(session, engagement)
     sections = {f.id: WebSection(f) for f in WEB_FAMILIES}
     other = WebSection(WEB_OTHER)
     for panel in panels:
@@ -384,7 +384,7 @@ def web_sections(session: Session, engagement: Engagement, panels: list[dict]) -
 
 def plain_section(session: Session, engagement: Engagement, panels: list[dict], web: bool = False) -> dict:
     """A group that isn't split up (Discovery, and Web on infrastructure engagements): its progress."""
-    finished = _finished_runs(session, engagement)
+    finished = finished_runs(session, engagement)
     for panel in panels:
         _set_status(panel, [t for t, _ in panel["targets"]], finished, partial=web)
     done, total = progress(panels, every_target=web)

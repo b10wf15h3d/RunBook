@@ -4,7 +4,13 @@ RunBook is a single-user web portal for the routine checks of a web application 
 
 You set up an engagement with its dates and in-scope targets. Then you run tools one at a time, check each command before it runs, and watch the output live. RunBook keeps the raw output of every job as evidence and parses it into findings you can triage. It handles the repeatable baseline, so you have more time for manual testing.
 
-**Modules:** Nmap, Nmap UDP, httpx, Katana, wafw00f, WhatWeb, shcheck, Web checks (RunBook's own), testssl.sh, Nikto, Nuclei, Feroxbuster and ffuf, the CMS scanners WPScan, droopescan and JoomScan, plus ssh-audit, SMTP (Nmap's SMTP scripts), Mail DNS records (SPF, DKIM, DMARC) and Nuclei (network) for infrastructure tests. Services that Nmap finds become targets for the tools that handle them, and a CMS that WhatWeb or httpx detects makes its scanner available for that site.
+**Tools:**
+
+- **Discovery:** Nmap, Nmap UDP, httpx and subfinder.
+- **Web:** wafw00f, WhatWeb, Katana, Feroxbuster, ffuf, Web checks (RunBook's own), shcheck, testssl.sh, Nikto and Nuclei, and the CMS scanners WPScan, droopescan and JoomScan.
+- **Infrastructure:** ssh-audit, enum4linux-ng, NetExec, snmp-check, dnsrecon, ike-scan, Nuclei's network templates, testssl.sh, mail DNS lookups (SPF, DKIM, DMARC), and Nmap's scripts for SMTP, RDP, VNC, Telnet, FTP, Rsync, databases, LDAP, NTP and IPMI. [Infrastructure tools](#infrastructure-tools) lists each one.
+
+Services that Nmap finds become targets for the tools that handle them, and a CMS that WhatWeb or httpx detects makes its scanner available for that site.
 
 ## What it does
 
@@ -32,12 +38,12 @@ You set up an engagement with its dates and in-scope targets. Then you run tools
     - Your browser remembers which sections are open for each engagement. *Open all* and *Close all* are next to the scope; *Open all* opens every section with all its tools expanded, even ones you've hidden. The *Authentication* button opens the profiles.
     - On an infrastructure engagement, the Infrastructure group is split by kind of service (see [Infrastructure sections](#infrastructure-sections)). On a web application engagement, the Web group is split by kind of test (see [Web sections](#web-sections)).
   - **Jobs**: the running job's command and full output, the queue (*Remove* takes a waiting job off it, and never stops one that has started), and the history. Click a job's number for its own page: its findings, which you can rate and triage there, its output, the command, how long it took, its options and its raw files. History shows the latest 10 (with *Show all*) and can be filtered by status.
-  - **The terminal** is docked at the bottom of every other tab. It opens when you press Run. *Minimise* shrinks it to one line showing the job, its running time and the queue, and it then stays that way for later jobs until you press *Show output*. Drag its top edge to resize it, or use the up and down arrow keys on it.
-  - **Services**: what Nmap and httpx found, grouped by host, with filters (TCP or UDP, in scope only, web only, identified only, and a search). *Run a tool on it* opens the Run tab with that tool and service selected; nothing runs until you press Run. Web services show their httpx screenshot.
+  - **The terminal** is docked at the bottom of every other tab. It opens when you press Run. *Minimise* shrinks it to one line showing the job, its running time and the queue, and it then stays that way for later jobs until you press *Show output*. When a job has finished, **✕** dismisses it until there's another one. Drag its top edge to resize it, or use the up and down arrow keys on it.
+  - **Services**: what Nmap and httpx found, grouped by host, with filters (TCP or UDP, in scope only, web only, identified only, and a search). *Run a tool on it* lists the tools that haven't run on that service yet first, and says how many have (*3 of 10 run*). Those that have are under *more…*, with a tick. Each opens the Run tab with that tool and service selected; nothing runs until you press Run. Web services show their httpx screenshot.
   - **Map**: in-scope hosts and their open ports as a spider diagram: the scope in the middle, hosts around it, and each host's ports around those. Ports are coloured by kind (web service, a service a RunBook tool handles, another identified service, or a dashed `?` guess), UDP links are dashed, and a red badge counts the findings on a port (leaving out *info* and false positives). Click a port for its details, tools and links to Services and Findings; click a host to focus on it (it fans its ports out and the rest fades). Hosts with more than 8 ports start collapsed on maps of four or more hosts: click one to open it. Filters: TCP, UDP, hide `?` guesses, only hosts with issues; *grouped by subnet* clusters hosts by /24 (or by domain for hostnames). Drag to pan, scroll to zoom, and download the map as SVG or PNG for a report. It's drawn in the browser with no external libraries, so it works offline.
   - **Screenshots**: the latest httpx screenshot of each web service, with filters by address, title and status.
   - **Findings**: grouped by target, with the target that has the worst issue first, and the worst issues first within it. Set each issue's severity and triage state, and add notes. *Filter* by severity (*info* is hidden until you ask for it), triage state, tool and target, or search. *Merge duplicates* (on by default) shows the same issue from several tools or runs as one row. The filters and exports stay in view as you scroll, and so does the bar for setting the severity or triage state of everything you've ticked. Changes are saved straight away and recorded in the activity log. Rows stay where they are while you work, and are sorted again when you change a filter or reload the page. Filters are kept in the page address, so a filtered view survives a reload and can be bookmarked. The number on the tab counts merged issues, and *unrated* counts the ones left to rate, leaving out false positives.
-- **Activity logs.** Each engagement has its own log of scope changes, jobs and triage changes, as an evidence trail. App-wide events (tool installs, deleted engagements, Stop everything) go to a separate **App activity** page, linked from the engagements list and the Tool check page, so one client's log never mentions another engagement.
+- **Activity logs.** Each engagement has its own log of scope changes, jobs and triage changes, as an evidence trail. Search it, or pick one kind of action. The page shows the latest 1,000 entries and says so when there are more, with *Show all*. App-wide events (tool installs, deleted engagements, Stop everything) go to a separate **App activity** page, linked from the engagements list and the Tool check page, so one client's log never mentions another engagement.
 - **Deleting an engagement.** Use **Delete…** in the engagement's **⋯** menu on the engagements list, or select **Edit engagement** and open *Delete engagement* at the bottom of the page. Either way, type the engagement's name to confirm. This removes its scope, jobs, findings, notes, discovered services and activity log from RunBook. Raw evidence on disk is **kept** unless you tick the box to delete it. Even then, only the job folders RunBook created are removed, never other files in the results folder. Deleting is refused while one of the engagement's jobs is queued or running. An "engagement deleted" entry is kept on the App activity page.
 - **Light and dark mode.** By default RunBook follows your system setting. The button in the top bar cycles between System, Light and Dark, and your browser remembers the choice.
 
@@ -54,7 +60,7 @@ Run it as your normal user, not root. It uses `sudo` where needed and asks for y
 1. installs Python's venv support (`python3-venv`), which a fresh Kali doesn't include
 2. creates the `.venv` virtual environment and installs RunBook's Python packages. A broken `.venv` left by an earlier failed attempt is detected and rebuilt.
 3. creates `config.toml` from `config.example.toml`, if there isn't one
-4. checks for every testing tool and, after one confirmation, installs the missing ones with apt: `nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan`. It then installs shcheck and droopescan with pipx and downloads Nuclei's templates.
+4. checks for every testing tool and, after one confirmation, installs the missing ones with apt: `nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan subfinder snmp-check enum4linux-ng netexec`. It then installs shcheck and droopescan with pipx and downloads Nuclei's templates.
 5. offers to give nmap raw socket capabilities, so Nmap UDP and SYN scans run without sudo (see [UDP and SYN scans](#udp-and-syn-scans))
 6. offers to add the optional sudo rule that lets the Tool check page install tools later (see below). If you added the rule with an older RunBook, it offers to update it so it covers the newer tools.
 7. runs the test suite, which uses stand-in tools and doesn't touch the network or any target
@@ -93,11 +99,10 @@ RunBook has no login, because it's designed for one user reaching it only throug
 
 ## Check your tools first
 
-Open **Tool check** in the top bar before using RunBook on client work, and again after updating Kali. For each module it shows:
+Open **Tool check** in the top bar before using RunBook on client work, and again after updating Kali. The line at the top says whether everything is ready. Below it is one row for each program, with those that need attention first, and the tools that use it (Nmap runs many of them). For each program it shows:
 
-- **Installed:** whether the tool is on PATH, and where.
-- **Version:** the installed version.
-- **Flags RunBook uses:** RunBook runs the tool's help command and looks for every option its module passes. *Not found* usually means the option was renamed or removed in your version, so that module's command may fail until the module is updated.
+- **Installed:** the installed version, and where it is on PATH.
+- **Options RunBook uses:** RunBook runs the program's help command and looks for every option it passes. *Not found* usually means the option was renamed or removed in your version, so that tool's command may fail until its module is updated. It says which tool is affected.
 - **Install:** for a tool that's missing, an Install button (see below), or the command to run in a terminal.
 
 There's also an **Environment** section: whether the results folder is writable, how many wordlists each wordlist folder has, whether RunBook is running as root, whether Chromium is installed (for httpx screenshots and Katana's headless mode), and whether Nmap SYN and UDP scans are available. If they aren't, it has a **Set capabilities** button.
@@ -107,7 +112,7 @@ There's also an **Environment** section: whether the results folder is writable,
 RunBook runs as your normal user, so it can't install packages by itself. When you run `setup.sh` in a terminal, it asks whether RunBook may install missing tools. If you answer yes, it adds `/etc/sudoers.d/runbook-installs`, a sudo rule that lets your user run only these commands without a password:
 
 - `apt-get update`
-- `apt-get install -y` followed by one of: `nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan`
+- `apt-get install -y` followed by one of: `nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan subfinder snmp-check enum4linux-ng netexec`
 - `setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap`, exactly, for the Set capabilities button
 
 A rule added by an older RunBook doesn't include the newer packages or the `setcap` command; run `bash setup.sh --sudo-rule` to update it.
@@ -142,11 +147,47 @@ Choose the type when you create the engagement. Tools are grouped on the Run tab
 | Web application | Discovery, Web | URLs in scope, `http://` and `https://` on each in-scope hostname and IP, and in-scope web services Nmap or httpx find |
 | External infrastructure | Discovery, Infrastructure, Web | URLs in scope, and in-scope web services Nmap or httpx find. Nothing is guessed: no `http://` or `https://` on in-scope hostnames and IPs |
 
-- **Discovery:** Nmap, httpx. **Web:** Katana, wafw00f, WhatWeb, shcheck, Web checks, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf, WPScan, droopescan, JoomScan. **Infrastructure:** ssh-audit, SMTP, Mail DNS records, and on infrastructure engagements a second testssl.sh panel for non-web TLS services.
+- **Discovery:** Nmap, httpx, subfinder, and on infrastructure engagements Nmap UDP. **Web:** Katana, wafw00f, WhatWeb, shcheck, Web checks, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf, WPScan, droopescan, JoomScan. **Infrastructure:** see [Infrastructure tools](#infrastructure-tools).
 - On an External infrastructure engagement with no URLs in scope, the Web group shows *Run Nmap first. Web tools appear here once web services are found.* until Nmap finds an in-scope web service. The panels appear by themselves when the Nmap job finishes. A URL you add to scope (for example a virtual host such as `https://portal.example.com`, which a scan of its IP won't find) is offered to the web tools straight away.
 - The server refuses a tool that isn't in the engagement's type, when the job is queued and again when it's due to start.
 - You can change the type later under **Edit engagement**. Jobs, findings and discovered services are kept; only the tools offered change. A queued job that no longer fits the new type (or whose target is no longer offered) is refused when it's due to start. The change is recorded in the activity log.
 - Engagements created before types existed are Web application engagements.
+
+### Infrastructure tools
+
+Each tool is offered the services Nmap identified for it, except Mail DNS records, which takes the mail domains in scope.
+
+| Section | Tool | What it does |
+|---|---|---|
+| All services | Nuclei (network) | Nuclei's network, JavaScript and TLS templates against every non-web service, or one |
+| Remote access | ssh-audit | Key exchange, host keys, ciphers and MACs |
+| | RDP | Nmap scripts: encryption, NLA, NTLM info and known vulnerabilities |
+| | NetExec RDP | Login screen screenshot where NLA is off |
+| | VNC | Nmap scripts: server info, desktop title and authentication bypass |
+| | Telnet | Nmap scripts: NTLM info and encryption support |
+| Mail | SMTP | Nmap scripts: EHLO extensions, STARTTLS, open relay and user enumeration |
+| | Mail DNS records | MX, SPF, DMARC and DKIM, looked up with dig |
+| TLS services | testssl.sh | Protocols, ciphers, certificate and known TLS vulnerabilities on non-web services |
+| Databases | MSSQL | Nmap scripts: server and NTLM info, empty passwords and the admin connection (DAC) |
+| | MySQL | Nmap scripts: server info, empty passwords, users and CVE-2012-2122 |
+| | PostgreSQL | Nmap: version, TLS certificate and ciphers |
+| | MongoDB | Nmap scripts: server info and databases listed without a login |
+| | Redis | Nmap scripts: server info and access without a login |
+| Management | SNMP | snmp-check: system info, users, processes, interfaces, routing and software |
+| | IPMI | Nmap scripts: version and the cipher zero authentication bypass |
+| | NetExec WinRM | Service detection and null-session check |
+| Name and time | DNS (dnsrecon) | Records, zone transfers and reverse lookups |
+| | NTP | Nmap scripts: server info and monlist amplification |
+| VPN | ike-scan | IKE endpoints, fingerprinting and aggressive mode |
+| File sharing | SMB (enum4linux-ng) | Shares, users, groups, password policy and OS info |
+| | NetExec SMB | Null-session enumeration and checks for known vulnerabilities |
+| | FTP | Nmap scripts: anonymous login, banner, bounce and known vulnerabilities |
+| | NetExec FTP | Anonymous login |
+| | NetExec NFS | Shares and root escape |
+| | Rsync | Nmap scripts: shared folders |
+| Directory | LDAP | Nmap scripts: Root DSE and anonymous search |
+
+SNMP, IPMI, NTP, IKE and often DNS run over UDP, so run **Nmap UDP** to find them.
 
 ### Infrastructure sections
 
@@ -481,4 +522,4 @@ Stack: Python 3.11+, FastAPI, Uvicorn, SQLite (SQLModel), Jinja2 templates, plai
 
 ## Not built yet
 
-tools for UDP services (such as SNMP and IKE), more infrastructure modules (such as FTP and RDP), evidence deletion, a Docker image, logging in with a username and password (profiles take headers, or rely on Burp), reporting, retest comparison, notifications by webhook or email, and a "run baseline" sequence.
+evidence deletion on its own (without deleting the engagement), a Docker image, logging in with a username and password (profiles take headers, or rely on Burp), reporting, retest comparison, notifications by webhook or email, and a "run baseline" sequence.

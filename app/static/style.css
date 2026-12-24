@@ -501,3 +501,15 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .not-found { display: flex; flex-direction: column; gap: 6px; }
 .not-found p { margin: 0 0 6px; }
 .topbar .button[aria-current] { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
+
+/* Tool check: one row per program */
+.check-summary { margin: 0; font-size: 13px; padding: 9px 12px; white-space: normal; }
+.check-summary a { color: inherit; }
+.programs td { vertical-align: top; }
+.col-program { width: 14%; } .col-used { width: 34%; } .col-flags { width: 24%; }
+.missing-flags + .missing-flags { margin-top: 8px; }
+#environment { scroll-margin-top: calc(var(--top, 60px) + 12px); }
+
+/* Services: tools that have already run on a service */
+.act-done { border-color: var(--border-strong); color: var(--text-2); }
+.all-run { color: var(--success); }

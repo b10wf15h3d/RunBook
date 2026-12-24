@@ -14,6 +14,7 @@ from app.merge import merge_findings, single_issues
 from app.models import Engagement, Finding, Job, ScopeEntry, Service
 from app.registry import all_modules
 from app.scope import ScopeError, engagement_status, in_scope, parse_target, service_target
+from app.sections import finished_runs
 
 SEVERITIES = ("critical", "high", "medium", "low", "unrated", "info")
 DEFAULT_SEVERITIES = ("critical", "high", "medium", "low", "unrated")   # info is hidden until asked for
@@ -126,7 +127,8 @@ class ServiceRow:
     service: Service
     in_scope: bool
     production: bool
-    actions: list[tuple[str, str]] = field(default_factory=list)   # (tool name, link to the Run tab)
+    actions: list[tuple[str, str]] = field(default_factory=list)   # (tool name, link to the Run tab): not run yet
+    done: list[tuple[str, str]] = field(default_factory=list)      # the same, for tools with a finished job on it
 
 
 @dataclass
@@ -174,6 +176,7 @@ def services_view(session: Session, engagement: Engagement, args: dict) -> dict:
     services = list(session.exec(select(Service).where(Service.engagement_id == engagement.id)
                                  .order_by(Service.host, Service.protocol, Service.port)))
     tools = tool_targets(session, engagement)
+    finished = finished_runs(session, engagement)
     counts = {"all": len(services), "tcp": sum(s.protocol == "tcp" for s in services),
               "udp": sum(s.protocol == "udp" for s in services)}
     blocks: dict[str, HostBlock] = {}
@@ -196,7 +199,8 @@ def services_view(session: Session, engagement: Engagement, args: dict) -> dict:
             target = svc.url or service_target(svc.host, svc.port)
             for key, name, targets in tools:
                 if target in targets:
-                    row.actions.append((name, f"/engagements/{engagement.id}?"
+                    ran = (key.split(":")[0], target) in finished
+                    (row.done if ran else row.actions).append((name, f"/engagements/{engagement.id}?"
                                               + urlencode({"tool": key, "target": target}) + f"#panel-{key}"))
         block = blocks.setdefault(svc.host, HostBlock(svc.host, [], False, []))
         block.rows.append(row)

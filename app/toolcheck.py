@@ -55,6 +55,54 @@ class ToolStatus:
         return self.path is not None
 
 
+@dataclass
+class Program:
+    """One program and every module that uses it: Nmap alone runs many of them."""
+    tools: list[ToolStatus]
+
+    @property
+    def binary(self) -> str:
+        return self.tools[0].module.binary
+
+    @property
+    def path(self) -> str | None:
+        return self.tools[0].path
+
+    @property
+    def version(self) -> str:
+        return next((t.version for t in self.tools if t.version), "")
+
+    @property
+    def flags(self) -> int:
+        return len({f for t in self.tools for f in t.module.expected_flags})
+
+    @property
+    def missing_flags(self) -> list[ToolStatus]:
+        return [t for t in self.tools if t.missing_flags]
+
+    @property
+    def help_error(self) -> str:
+        return next((t.help_error for t in self.tools if t.help_error), "")
+
+    @property
+    def package(self) -> str:
+        return next((package_of(t.module) for t in self.tools if package_of(t.module)), "")
+
+    @property
+    def state(self) -> str:
+        """fail: not installed, or an option is missing. warn: couldn't check. ok: ready."""
+        return "fail" if not self.path or self.missing_flags else "warn" if self.help_error else "ok"
+
+
+def programs(tools: list[ToolStatus]) -> list[Program]:
+    """The tools grouped by program, with those that need attention first."""
+    groups: dict[str, list[ToolStatus]] = {}
+    for t in tools:
+        groups.setdefault(t.module.binary, []).append(t)
+    order = {"fail": 0, "warn": 1, "ok": 2}
+    return sorted((Program(g) for g in groups.values()), key=lambda p: order[p.state])
+
+
 def _run(cmd: list[str], timeout: int = 20) -> str:
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,

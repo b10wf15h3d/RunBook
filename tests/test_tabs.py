@@ -9,7 +9,7 @@ from sqlmodel import select
 
 from app.db import session_scope
 from app.main import app
-from app.models import Finding, Service
+from app.models import Finding, Job, Service
 from test_app import make_engagement, wait_for
 
 
@@ -267,3 +267,48 @@ def test_bulk_triage(client, infra):
     before = client.get(f"/engagements/{infra}/status").json()["counts"]["unrated"]
     client.post(f"/engagements/{infra}/findings/bulk", data={"ids": str(ids[0]), "triage": "false_positive"})
     assert client.get(f"/engagements/{infra}/status").json()["counts"]["unrated"] == before - 1
+
+
+def test_services_offer_what_has_not_run_first(client):
+    eid = make_engagement(client, name="Left to run", prod="", nonprod="https://left.example.test")
+    with session_scope() as session:
+        session.add(Service(engagement_id=eid, job_id=0, host="left.example.test", port=443, name="https", tls=True,
+                            url="https://left.example.test", method="probed", in_scope=True))
+        for module, status in (("katana", "finished"), ("wafw00f", "finished"), ("whatweb", "failed")):
+            session.add(Job(engagement_id=eid, module=module, target="https://left.example.test", status=status))
+        session.commit()
+    row = client.get(f"/engagements/{eid}/services").text.split('<td class="nowrap">443/tcp</td>', 1)[1].split("</tr>", 1)[0]
+    names = re.findall(r'<a class="act(?: act-done)?"[^>]*>([^<]+)</a>', row)
+    assert names[0] == "WhatWeb"                                  # it failed, so it's still to run
+    assert names[-2:] == ["✓ Katana", "✓ wafw00f"]                # done: last, and ticked
+    assert f"2 of {len(names)} run" in row
+    with session_scope() as session:
+        for name in ("shcheck", "whatweb", "webcheck", "testssl", "nikto", "nuclei", "feroxbuster", "ffuf"):
+            session.add(Job(engagement_id=eid, module=name, target="https://left.example.test", status="finished"))
+        session.commit()
+    row = client.get(f"/engagements/{eid}/services").text.split('<td class="nowrap">443/tcp</td>', 1)[1].split("</tr>", 1)[0]
+    assert f"✓ All {len(names)} run" in row and "run again…" in row
+
+
+def test_activity_log_search_and_limit(client, monkeypatch):
+    from app import main
+    from app.db import log_activity
+    eid = make_engagement(client, name="Long log")
+    with session_scope() as session:
+        for n in range(30):
+            log_activity(session, eid, "job finished" if n % 2 else "job started", f"Job #{n} nikto 100%_done {n}")
+    url = f"/engagements/{eid}/activity"
+    rows = lambda page: page.count('<td class="mono small">')
+    page = client.get(url).text
+    total = rows(page)
+    assert total >= 30 and f"{total} entries" in page
+    found = client.get(url, params={"q": "nikto #7"}).text
+    assert rows(found) == 1 and f"1 of {total} entries" in found
+    assert rows(client.get(url, params={"q": "100%_done"}).text) == 30 and rows(client.get(url, params={"q": "1%0"}).text) == 0
+    assert rows(client.get(url, params={"action": "job started"}).text) == 15
+    assert "No entries match." in client.get(url, params={"q": "nothing like this"}).text
+    # It says so when older entries are left out
+    monkeypatch.setattr(main, "ACTIVITY_SHOWN", 10)
+    short = client.get(url, params={"q": "nikto"}).text
+    assert rows(short) == 10 and "Showing the latest 10 of 30" in short and 'href="?q=nikto&amp;all=1"' in short
+    assert rows(client.get(url, params={"q": "nikto", "all": "1"}).text) == 30

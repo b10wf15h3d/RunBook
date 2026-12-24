@@ -33,9 +33,11 @@
         <td>{{ s.product }} {{ s.version }}{% if s.url %}<br><span class="mono small">{{ s.url }}</span>{% endif %}</td>
         <td>{% if s.probe_live %}<span class="pill status-finished">{{ s.probe_status }}</span> {{ s.probe_title }}{% if s.probe_tech %}<br><span class="muted small">{{ s.probe_tech }}</span>{% endif %}
             {% elif s.probe_live == false %}<span class="pill status-stopped">No response</span>{% endif %}</td>
+        {# What's left to run on this service comes first; tools that have run are under "more…" #}
         <td>{% for name, link in r.actions[:3] %}<a class="act" href="{{ link }}">{{ name }}</a>{% endfor %}
-          {% if r.actions|length > 3 %}<details class="more-tools"><summary class="act">more…</summary>
-            <div class="more-list">{% for name, link in r.actions[3:] %}<a class="act" href="{{ link }}">{{ name }}</a>{% endfor %}</div></details>{% endif %}</td>
+          {% if r.actions|length > 3 or r.done %}<details class="more-tools"><summary class="act">{{ 'more…' if r.actions else 'run again…' }}</summary>
+            <div class="more-list">{% for name, link in r.actions[3:] %}<a class="act" href="{{ link }}">{{ name }}</a>{% endfor %}{% for name, link in r.done %}<a class="act act-done" href="{{ link }}" title="Has run on this service. Opens it to run again.">✓ {{ name }}</a>{% endfor %}</div></details>{% endif %}
+          {% if r.done %}<div class="small {{ 'muted' if r.actions else 'all-run' }}">{{ '✓ All' if not r.actions else r.done|length|string + ' of' }} {{ r.done|length + r.actions|length }} run</div>{% endif %}</td>
         <td>{% if s.probe_screenshot %}<a href="{{ s.probe_screenshot }}" target="_blank" title="Open the full screenshot"><img class="thumb-img" src="{{ s.probe_screenshot }}" alt="Screenshot of {{ s.url }}" loading="lazy"></a>{% endif %}</td>
       </tr>
       {% endfor %}

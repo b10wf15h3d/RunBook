@@ -1,6 +1,7 @@
 """End-to-end tests through the web app, using the stand-in tools in tests/fakebin."""
 import json
 import os
+import re
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -297,10 +298,11 @@ def test_tool_check_page(client):
                  "MySQL", "PostgreSQL",
                  "VNC", "Telnet", "NTP", "IPMI", "NetExec WinRM", "MSSQL", "Redis", "MongoDB",
                  "Rsync", "LDAP", "DNS (dnsrecon)", "ike-scan"):
-        assert f"<strong>{name}</strong>" in page
-    # Each module with a fakebin that outputs "0.0-fake" for its version flag counts once.
-    assert page.count("0.0-fake") == 35 and "shcheck 1.7" in page
-    assert "Not found:" not in page and page.count(" found</span>") == 43
+        assert f'<span class="tool-user">{name}</span>' in page
+    # One row per program, however many modules use it
+    assert page.count("<strong>nmap</strong>") == 1 and page.count("<strong>nxc</strong>") == 1
+    assert "shcheck 1.7" in page and "0.0-fake" in page
+    assert "Not found:" not in page and "programs are ready." in page
     assert "Results folder" in page and "Wordlist folder" in page
 
 
@@ -309,6 +311,7 @@ def test_tool_check_reports_missing_flags(client):
     try:
         page = client.get("/tools?refresh=1").text
         assert "Not found: -e -ac -recursion" in page
+        assert "need attention." in page and "Used by SMTP. This version" in page     # which module is affected
     finally:
         del os.environ["FAKE_HELP"]
         client.get("/tools?refresh=1")
@@ -334,6 +337,12 @@ def missing_tool(client):
     installed = Path(os.environ["FAKE_INSTALL_DIR"]) / "notatool"
     installed.unlink(missing_ok=True)
     toolcheck.clear_cache()
+
+
+def test_tool_check_puts_problems_first(client, missing_tool):
+    page = client.get("/tools?refresh=1").text
+    assert re.search(r"<strong>1 of \d+ programs needs attention.</strong>", page)
+    assert re.findall(r"<td><strong>([^<]+)</strong></td>", page)[0] == "notatool"
 
 
 def wait_for_install(timeout=15):
@@ -707,3 +716,14 @@ def test_csrf_allows_same_origin_posts(client):
         "prod": "example.test", "nonprod": ""
     }, headers=headers, follow_redirects=False)
     assert res.status_code == 303
+
+
+def test_readme_lists_every_tool():
+    from app.registry import all_modules
+    readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+    table = readme.split("### Infrastructure tools", 1)[1].split("### ", 1)[0]
+    lists = readme.split("### Engagement types", 1)[1].split("### ", 1)[0]
+    builtin = [m for m in all_modules() if type(m).__module__.startswith("modules.")]
+    assert len(builtin) > 40
+    for m in builtin:
+        assert m.name in (table if m.group == "infra" else lists), f"{m.name} isn't in the README's tool lists"

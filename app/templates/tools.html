@@ -26,31 +26,36 @@
 </section>
 {% endif %}
 
+<div class="row">
+  <h1>Tool check</h1>
+  <span class="muted small">Checked {{ checked_at.strftime('%H:%M:%S') }}. Results are kept for ten minutes.</span>
+  <span class="spacer"></span>
+  <a class="button" href="/activity">App activity</a>
+  <a class="button" href="/tools?refresh=1">Check again</a>
+</div>
+<div class="note check-summary {{ 'note-danger' if attention else '' if env_attention else 'note-ok' }}" id="check-summary">{% if attention %}<strong>{{ attention }} of {{ programs|length }} programs need{{ 's' if attention == 1 }} attention.</strong>
+  {% else %}<strong>All {{ programs|length }} programs are ready.</strong>{% endif %}
+  {% if env_attention %}{{ env_attention }} thing{{ '' if env_attention == 1 else 's' }} to check under <a href="#environment">Environment</a>.{% endif %}</div>
+
 <section class="card table-card">
-  <div class="row card-head">
-    <span class="panel-title">Tool check</span>
-    <span class="muted small">Checked {{ checked_at.strftime('%H:%M:%S') }}. Results are kept for ten minutes.</span>
-    <span class="spacer"></span>
-    <a class="button" href="/activity">App activity</a>
-    <a class="button" href="/tools?refresh=1">Check again</a>
-  </div>
-  <table class="table">
-    <thead><tr><th>Module</th><th>Installed</th><th>Version</th><th>Flags RunBook uses</th></tr></thead>
+  <table class="table programs">
+    <thead><tr><th class="col-program">Program</th><th class="col-used">Used by</th><th>Installed</th><th class="col-flags">Options RunBook uses</th></tr></thead>
     <tbody>
-    {% for s in tools %}
+    {% for p in programs %}
     <tr>
-      <td><strong>{{ s.module.name }}</strong><br><span class="muted small">{{ s.module.binary }}</span></td>
-      <td>{% if s.installed %}<span class="pill verdict-ok">Yes</span><br><span class="mono">{{ s.path }}</span>
-          {% else %}<span class="pill verdict-fail">No</span>
-            {% if s.module.apt_package or s.module.pipx_package %}{{ install_button(s.module.apt_package or s.module.pipx_package) }}{% endif %}
+      <td><strong>{{ p.binary }}</strong></td>
+      <td>{% for t in p.tools %}<span class="tool-user">{{ t.module.name }}</span>{{ ', ' if not loop.last }}{% endfor %}</td>
+      <td>{% if p.path %}<span class="mono">{{ p.version or 'Version unknown' }}</span><br><span class="mono muted">{{ p.path }}</span>
+          {% else %}<span class="pill verdict-fail">Not installed</span>
+            {% if p.package %}{{ install_button(p.package) }}{% endif %}
           {% endif %}</td>
-      <td class="mono">{{ s.version or ('unknown' if s.installed else '') }}</td>
       <td>
-        {% if not s.installed %}
-        {% elif s.help_error %}<span class="pill verdict-warn">Couldn't check</span><br><span class="small muted">{{ s.help_error }}</span>
-        {% elif s.missing_flags %}<span class="pill verdict-fail">Not found: {{ s.missing_flags|join(' ') }}</span>
-          <br><span class="small muted">This version may not support these options. Check <span class="mono">{{ s.module.help_command()|join(' ') }}</span>.</span>
-        {% else %}<span class="pill verdict-ok">All {{ s.module.expected_flags|length }} found</span>{% endif %}
+        {% if not p.path %}
+        {% elif p.missing_flags %}{% for t in p.missing_flags %}<div class="missing-flags"><span class="pill verdict-fail">Not found: {{ t.missing_flags|join(' ') }}</span>
+          <br><span class="small muted">{% if p.tools|length > 1 %}Used by {{ t.module.name }}. {% endif %}This version may not support these options. Check <span class="mono">{{ t.module.help_command()|join(' ') }}</span>.</span></div>{% endfor %}
+        {% elif p.help_error %}<span class="pill verdict-warn">Couldn't check</span><br><span class="small muted">{{ p.help_error }}</span>
+        {% elif p.flags %}<span class="pill verdict-ok">All {{ p.flags }} found</span>
+        {% else %}<span class="pill verdict-ok">Ready</span>{% endif %}
       </td>
     </tr>
     {% endfor %}
@@ -58,7 +63,7 @@
   </table>
 </section>
 
-<section class="card">
+<section class="card" id="environment">
   <div class="panel-title">Environment</div>
   <ul class="checks">
     {% for c in env %}

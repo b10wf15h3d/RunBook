@@ -28,7 +28,7 @@
     {% if active %}
     <div class="note backup-note">{% for j in active[:3] %}{{ 'A job is ' if loop.first else '' }}{{ j.status }} (#{{ j.id }} {{ j.module }} on {{ j.target }}){{ ', ' if not loop.last else '' }}{% endfor %}{% if active|length > 3 %} and {{ active|length - 3 }} more{% endif %}. The database copy is consistent, but a running job's evidence folder may be incomplete. The manifest records this.</div>
     {% endif %}
-    <div class="row backup-actions"><button class="button primary" type="submit">Create backup</button>
+    <div class="row backup-actions"><button class="button solid" type="submit">Create backup</button>
       <span class="small muted">Saved to <span class="mono">{{ folder }}/</span></span></div>
   </form>
 </section>

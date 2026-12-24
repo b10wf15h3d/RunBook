@@ -482,7 +482,10 @@
 
     // The dock: one line when closed. Closing it is remembered, so it then stays closed for later jobs.
     let height = parseInt(store.get("runbook-dock-height") || "210", 10) || 210;
-    const grip = $("dock-grip"), toggle = $("dock-toggle");
+    const grip = $("dock-grip"), toggle = $("dock-toggle"), dismiss = $("dock-dismiss");
+    // Finished jobs you've dismissed, by number: the dock stays away until there's another job.
+    const DISMISSED = "runbook-dock-dismissed";
+    const dismissed = () => { try { return JSON.parse(store.get(DISMISSED)) || []; } catch (e) { return []; } };
     function resize(to) {
       height = Math.round(Math.min(Math.max(to, 80), window.innerHeight * 0.7));
       // Set through the DOM: the page's content policy doesn't allow style attributes.
@@ -501,6 +504,11 @@
     }
     const wanted = () => store.get("runbook-dock") !== "closed";
     if (dock) {
+      dismiss.addEventListener("click", () => {
+        store.set(DISMISSED, JSON.stringify([...dismissed(), job.id].slice(-50)));
+        dock.hidden = true;
+        if (open) setOpen(false);
+      });
       toggle.addEventListener("click", () => { store.set("runbook-dock", open ? "closed" : "open"); setOpen(!open); });
       grip.addEventListener("pointerdown", (ev) => {
         ev.preventDefault();
@@ -534,8 +542,12 @@
         const latest = data.running || (data.latest && data.latest.status !== "queued" ? data.latest : null) || (job ? null : data.latest);
         if (latest) job = latest;
         if (!job) return;
-        if (dock) dock.hidden = false;
         const running = job.status === "running";
+        if (dock) {
+          const over = !["running", "queued"].includes(job.status) && !data.queued.length;
+          dismiss.hidden = !over;
+          dock.hidden = over && dismissed().includes(job.id);
+        }
         title.textContent = "Job #" + job.id + " · " + job.module + " · " + job.target;
         status.hidden = false;
         status.textContent = job.status;
@@ -1232,7 +1244,7 @@
 
   // Services and Findings tabs: live counts, and fresh content when a job finishes.
   function initTabPage(engagementId, onFinished) {
-    autoSubmit(document.getElementById("service-filters"));
+    autoSubmit(document.querySelector("form.filters"));
     initTab(engagementId, { onEnded: onFinished || refreshContent });
   }
 
@@ -1261,5 +1273,5 @@
     document.getElementById("shot-grid").style.gridTemplateColumns = "repeat(auto-fill, minmax(" + size + "px, 1fr))";
   }
 
-  window.RunBook = { initIndex, initEngagement, initJobs, initJob, initTab: initTabPage, initFindings, ansiToHtml, filterShots, resizeShots };
+  window.RunBook = { initIndex, initEngagement, initJobs, initJob, initTab: initTabPage, initFindings, autoSubmit, ansiToHtml, filterShots, resizeShots };
 })();

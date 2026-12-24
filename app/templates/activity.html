@@ -15,17 +15,30 @@
     <span class="muted small">Events that don't belong to one engagement: tool installs, deleted engagements and Stop everything, newest first.</span>
     {% endif %}
   </div>
+  {% if total %}
+  <form class="filters" method="get" id="activity-filters">
+    <input type="search" name="q" value="{{ query }}" placeholder="Search the log" aria-label="Search the log">
+    <select name="action" aria-label="Action">
+      <option value="">Action: any</option>
+      {% for a in actions %}<option value="{{ a }}" {% if a == action %}selected{% endif %}>{{ a }}</option>{% endfor %}
+    </select>
+    <button class="button small-button" type="submit">Search</button>
+    {% if query or action %}<a class="small" href="?">Clear</a>{% endif %}
+    <span class="spacer"></span>
+    <span class="muted small" id="activity-count">{% if rows|length < matching %}<strong>Showing the latest {{ '{:,}'.format(rows|length) }} of {{ '{:,}'.format(matching) }}</strong> · <a href="{{ all_link }}">Show all</a>{% elif query or action %}{{ '{:,}'.format(matching) }} of {{ '{:,}'.format(total) }} entries{% else %}{{ '{:,}'.format(total) }} entr{{ 'y' if total == 1 else 'ies' }}{% endif %}</span>
+  </form>
+  {% endif %}
   <table class="table">
     <thead><tr><th>Time</th><th>Action</th><th>Detail</th></tr></thead>
     <tbody>
     {% for r in rows %}
     <tr><td class="nowrap">{{ r.ts.strftime('%Y-%m-%d %H:%M:%S') }}</td><td class="nowrap">{{ r.action }}</td><td class="mono small">{{ r.detail }}</td></tr>
     {% else %}
-    <tr><td colspan="3" class="muted">Nothing recorded yet.</td></tr>
+    <tr><td colspan="3" class="muted">{{ 'No entries match.' if total else 'Nothing recorded yet.' }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
 </section>
 </div>
 {% endblock %}
-{% block scripts %}{% if engagement %}<script>RunBook.initTab({{ engagement.id }});</script>{% endif %}{% endblock %}
+{% block scripts %}<script>{% if engagement %}RunBook.initTab({{ engagement.id }});{% else %}RunBook.autoSubmit(document.getElementById("activity-filters"));{% endif %}</script>{% endblock %}

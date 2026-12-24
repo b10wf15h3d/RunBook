@@ -21,10 +21,10 @@ from fastapi.exceptions import RequestValidationError
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as AnyHTTPException
-from sqlmodel import Session, col, func, select
+from sqlmodel import Session, col, func, or_, select
 
 from app.config import settings
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from app.core import (web_url_choices, ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, SWEEP_TARGET, cms_notes, command_text, create_job,
                       delete_engagement, engagement_folder, engagement_type, has_url_entries, has_web_services, no_targets_message,
@@ -657,24 +657,42 @@ def check_scope(engagement_id: int, target: str = Form(""), session: Session = D
     return {"allowed": result.allowed, "reason": result.reason, "target": result.target}
 
 
+ACTIVITY_SHOWN = 1000
+
+
+def _activity(session: Session, request: Request, engagement_id: int | None) -> dict:
+    """The log entries to show, newest first, with what was searched for and how many were left out."""
+    query = (request.query_params.get("q") or "").strip()
+    action = request.query_params.get("action", "")
+    mine = Activity.engagement_id == engagement_id
+    chosen = [mine]
+    if action:
+        chosen.append(Activity.action == action)
+    for word in query.split():
+        chosen.append(or_(col(Activity.detail).icontains(word, autoescape=True),
+                          col(Activity.action).icontains(word, autoescape=True)))
+    matching = session.exec(select(func.count(Activity.id)).where(*chosen)).one()
+    rows = select(Activity).where(*chosen).order_by(col(Activity.id).desc())
+    if request.query_params.get("all") != "1":
+        rows = rows.limit(ACTIVITY_SHOWN)
+    return {"rows": list(session.exec(rows)), "matching": matching, "query": query, "action": action,
+            "total": session.exec(select(func.count(Activity.id)).where(mine)).one(),
+            "actions": sorted(session.exec(select(Activity.action).where(mine).distinct())),
+            "all_link": "?" + urlencode({k: v for k, v in (("q", query), ("action", action), ("all", "1")) if v})}
+
+
 @app.get("/engagements/{engagement_id}/activity")
 def activity_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
     engagement = get_engagement(session, engagement_id)
-    rows = list(session.exec(select(Activity).where(Activity.engagement_id == engagement_id)
-                             .order_by(col(Activity.id).desc()).limit(1000)))
-    return page(request, "activity.html", engagement=engagement, engagements=all_engagements(session), rows=rows,
-                tab="activity", counts=tab_counts(session, engagement_id))
+    return page(request, "activity.html", engagement=engagement, engagements=all_engagements(session), tab="activity",
+                counts=tab_counts(session, engagement_id), **_activity(session, request, engagement_id))
 
 
 @app.get("/activity")
 def app_activity_page(request: Request, session: Session = Depends(get_session)):
     """App-wide events that don't belong to one engagement: installs, deletions, Stop everything."""
-    rows = list(session.exec(select(Activity).where(Activity.engagement_id == None)  # noqa: E711
-                             .order_by(col(Activity.id).desc()).limit(1000)))
-    return page(request, "activity.html", engagement=None, engagements=[], rows=rows)
+    return page(request, "activity.html", engagement=None, engagements=[], **_activity(session, request, None))
 
-
-# --- backups --------------------------------------------------------------------
 
 def _check_origin(request: Request) -> None:
     """Accept a request only from RunBook's own pages. RunBook has no login, so without this any web page
@@ -1211,10 +1229,12 @@ def tools_page(request: Request):
     missing = {toolcheck.package_of(s.module) for s in tools if not s.installed and toolcheck.package_of(s.module)}
     missing |= {c.install for c in env if c.install}
     allowed = {pkg: toolcheck.can_install(pkg) for pkg in missing}
-    from datetime import datetime
     packages = toolcheck.installable_packages()
     need_sudo_rule = any(not ok and packages.get(pkg, ("apt",))[0] != "pipx" for pkg, ok in allowed.items())
-    return page(request, "tools.html", tools=tools, env=env, checked_at=datetime.fromtimestamp(checked_at),
+    programs = toolcheck.programs(tools)
+    env.sort(key=lambda c: {"fail": 0, "warn": 1}.get(c.state, 2))
+    return page(request, "tools.html", programs=programs, env=env,
+                attention=sum(p.state != "ok" for p in programs), env_attention=sum(c.state != "ok" for c in env), checked_at=datetime.fromtimestamp(checked_at),
                 allowed=allowed, manual=toolcheck.manual_command, installer=toolcheck.installer,
                 need_sudo_rule=need_sudo_rule,
                 error=request.query_params.get("error", ""))
