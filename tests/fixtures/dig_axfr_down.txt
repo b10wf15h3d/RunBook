@@ -1,0 +1,2 @@
+;; Connection to 127.0.0.2#53(127.0.0.2) for other.test failed: connection refused.
+;; no servers could be reached

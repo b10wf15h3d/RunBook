@@ -28,7 +28,7 @@ from urllib.parse import quote, urlencode
 
 from app.core import (web_url_choices, ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, SWEEP_TARGET, cms_notes, command_text, create_job,
                       delete_engagement, engagement_folder, engagement_type, has_url_entries, has_web_services, no_targets_message,
-                      in_subset, panel_subsets, prepare, run_all_label, scope_entries, service_notes, target_choices)
+                      in_subset, panel_subsets, prepare, run_all_label, scope_domains, scope_entries, service_notes, target_choices)
 from app.db import get_session, init_db, log_activity, session_scope
 from app.jobs import ACTIVE, runner
 from app.models import Activity, AuthProfile, Engagement, Finding, Job, ScopeEntry, Service
@@ -609,7 +609,7 @@ def _panel(session: Session, engagement: Engagement, module, subset: str = "") -
             prepared = prepare(session, engagement, module, targets[0], {}, use_defaults=True, for_display=True)
             panel["prepared"] = prepared
             panel["command"] = command_text(prepared.command)
-            panel["options"] = module.options()
+            panel["options"] = module.options_for(scope_domains(session, engagement.id))
         else:
             panel["error"] = no_targets_message(engagement, module, session, subset)
     except ValueError as exc:
@@ -1009,7 +1009,7 @@ def _job_summary(job: Job) -> dict:
 def _option_labels(module, chosen: dict) -> list[tuple[str, str]]:
     """A job's options as its tool's panel words them. An option or choice the module no longer has (such as
     a wordlist that was removed) is shown as it was saved."""
-    known = {o.name: o for o in module.options()} if module else {}
+    known = {o.name: o for o in module.options_for([])} if module else {}
     labels = []
     for name, value in chosen.items():
         option = known.get(name)

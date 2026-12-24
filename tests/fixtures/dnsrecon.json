@@ -1,0 +1,41 @@
+[
+    {
+        "arguments": "dnsrecon -d example.test -n 127.0.0.1 -t std --disable_check_recursion --disable_check_bindversion -j dnsrecon.json --lifetime 10",
+        "date": "2026-12-24 01:41:18.907997",
+        "type": "ScanInfo"
+    },
+    {
+        "address": "127.0.0.1",
+        "domain": "example.test",
+        "mname": "ns1.example.test",
+        "type": "SOA"
+    },
+    {
+        "Version": "",
+        "address": "127.0.0.1",
+        "domain": "example.test",
+        "recursive": "False",
+        "target": "ns1.example.test",
+        "type": "NS"
+    },
+    {
+        "Version": "",
+        "address": "198.51.100.53",
+        "domain": "example.test",
+        "recursive": "False",
+        "target": "ns2.example.test",
+        "type": "NS"
+    },
+    {
+        "address": "192.0.2.25",
+        "domain": "example.test",
+        "exchange": "mail.example.test",
+        "type": "MX"
+    },
+    {
+        "domain": "example.test",
+        "name": "example.test",
+        "strings": "v=spf1 mx -all",
+        "type": "TXT"
+    }
+]

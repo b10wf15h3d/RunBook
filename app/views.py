@@ -147,8 +147,8 @@ def service_scope(entries, svc: Service) -> bool:
     return in_scope(entries, candidate)
 
 
-def tool_targets(session: Session, engagement: Engagement) -> list[tuple[str, str, set[str]]]:
-    """(panel key, tool name, targets it's offered) for every panel the engagement shows."""
+def tool_targets(session: Session, engagement: Engagement) -> list[tuple[str, str, set[str], tuple[str, ...]]]:
+    """(panel key, tool name, targets it's offered, protocols it tests) for every panel the engagement shows."""
     result = []
     for module in all_modules():
         for subset in panel_subsets(engagement, module).values():
@@ -161,7 +161,7 @@ def tool_targets(session: Session, engagement: Engagement) -> list[tuple[str, st
             elif subset == "services":
                 targets = {t for t in targets if "://" not in t}
             if targets:
-                result.append((key, module.name, targets))
+                result.append((key, module.name, targets, module.protocols))
     return result
 
 
@@ -212,10 +212,10 @@ def services_view(session: Session, engagement: Engagement, args: dict) -> dict:
         if query and query not in text:
             continue
         row = ServiceRow(svc, scoped)
-        if scoped and svc.protocol == "tcp":
+        if scoped:
             target = svc.url or service_target(svc.host, svc.port)
-            for key, name, targets in tools:
-                if target in targets:
+            for key, name, targets, protocols in tools:
+                if target in targets and svc.protocol in protocols:
                     ran = (key.split(":")[0], target) in finished
                     (row.done if ran else row.actions).append((name, f"/engagements/{engagement.id}?"
                                               + urlencode({"tool": key, "target": target}) + f"#panel-{key}"))
@@ -334,10 +334,14 @@ def map_view(session: Session, engagement: Engagement) -> dict:
                                  .order_by(Service.host, Service.protocol, Service.port)))
     findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement.id)))
     tools = tool_targets(session, engagement)
+    known = {(s.host, s.port, s.protocol) for s in services}
+    udp_only = {m.id: m.protocols == ("udp",) for m in all_modules()}
     issues: dict[tuple[str, int | None, str], int] = {}
     scripts: dict[tuple[str, int, str], list[str]] = {}
     for f in findings:
         host, port, proto = finding_port(f)
+        if proto == "tcp" and (udp_only.get(f.module) or (host, port, "tcp") not in known) and (host, port, "udp") in known:
+            proto = "udp"      # a UDP tool's finding: its target, host:port, doesn't say which
         opened = _OPEN_PORT.match(f.title) if f.module in ("nmap", "nmap-udp") else None
         if opened:   # Nmap's "Open port 2121/tcp: ftp" findings carry the port's script output
             scripts[(host, int(opened[1]), opened[2])] = script_names(f.detail)
@@ -351,11 +355,9 @@ def map_view(session: Session, engagement: Engagement) -> dict:
         scoped = service_scope(entries, svc)
         if not scoped:
             continue
-        actions = []
-        if svc.protocol == "tcp":
-            target = svc.url or service_target(svc.host, svc.port)
-            actions = [[name, f"{base}?" + urlencode({"tool": key, "target": target}) + f"#panel-{key}"]
-                       for key, name, targets in tools if target in targets]
+        target = svc.url or service_target(svc.host, svc.port)
+        actions = [[name, f"{base}?" + urlencode({"tool": key, "target": target}) + f"#panel-{key}"]
+                   for key, name, targets, protocols in tools if target in targets and svc.protocol in protocols]
         guess = svc.method == "table"
         kind = "guess" if guess else "web" if svc.url else "tool" if actions else "other"
         # Findings on a web service are keyed by its URL's port, always TCP

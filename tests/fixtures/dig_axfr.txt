@@ -1,0 +1,15 @@
+example.test.		300	IN	SOA	ns1.example.test. admin.example.test. 1 300 300 300 300
+example.test.		300	IN	TXT	"v=spf1 mx -all"
+example.test.		300	IN	NS	ns1.example.test.
+example.test.		300	IN	NS	ns2.example.test.
+example.test.		300	IN	MX	10 mail.example.test.
+mail.example.test.	300	IN	A	192.0.2.25
+ns1.example.test.	300	IN	A	127.0.0.1
+ns2.example.test.	300	IN	A	198.51.100.53
+vpn.example.test.	300	IN	A	192.0.2.99
+example.test.		300	IN	SOA	ns1.example.test. admin.example.test. 1 300 300 300 300
+;; Query time: 0 msec
+;; SERVER: 127.0.0.1#53(127.0.0.1) (TCP)
+;; WHEN: Thu Dec 24 01:41:19 UTC 2026
+;; XFR size: 10 records (messages 1, bytes 299)
+

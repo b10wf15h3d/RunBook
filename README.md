@@ -162,7 +162,7 @@ Start with **Tool check**. If something's still wrong, `bash setup.sh` repairs m
 | Nmap UDP or a SYN scan is blocked | Run `bash setup.sh --nmap-caps`. Needed again after every nmap update |
 | *Not in scope* | Add the target under **Edit engagement**. A hostname never matches an IP entry, and a URL entry doesn't allow port scans. [How scope works](#how-scope-matching-works) |
 | *Engagement hasn't started* or *Engagement ended* | Check the dates under **Edit engagement** |
-| An infrastructure tool isn't there, or says to run Nmap first | Run Nmap with service detection on, and *All ports* if services may be on unusual ports. SNMP, IPMI, NTP and IKE have a [known issue](#infrastructure) |
+| An infrastructure tool isn't there, or says to run Nmap first | Run Nmap with service detection on, and *All ports* if services may be on unusual ports. For SNMP, IPMI, NTP, IKE and DNS, run **Nmap UDP** |
 | No wordlists in Feroxbuster or ffuf | Install SecLists from Tool check, or add your own folder to `wordlist_dirs` in `config.toml` |
 | A CMS scanner is listed as *Not detected* | Run WhatWeb or httpx on the site first |
 | Httpx screenshots are blocked | Install Chromium from Tool check |
@@ -366,9 +366,9 @@ RDP, VNC, Telnet, SMTP, FTP, Rsync, LDAP, NTP, IPMI and the databases use Nmap's
 | Management | SNMP | `snmp` | 161/udp | System info, users, processes, interfaces and software |
 | | IPMI | `ipmi`, `asf-rmcp` | 623/udp | Version and the cipher zero authentication bypass |
 | | NetExec WinRM | `winrm`, `wsman`, `wsmans` | 5985, 5986 | Service detection and null-session check |
-| Name and time | DNS (dnsrecon) | `domain` | 53, 53/udp | Records, zone transfers and reverse lookups |
+| Name and time | DNS (dnsrecon) | `domain` | 53, 53/udp | A domain's records on that server, zone transfers and DNSSEC zone walking |
 | | NTP | `ntp` | 123/udp | Server info and monlist amplification |
-| VPN | ike-scan | `isakmp` | 500/udp | IKE endpoints, fingerprinting and aggressive mode |
+| VPN | ike-scan | `isakmp` | 500/udp | IKE endpoints, the settings they accept, and aggressive mode |
 | File sharing | SMB (enum4linux-ng) | `microsoft-ds`, `netbios-ssn` | 139, 445 | Shares, users, groups, password policy and OS info |
 | | NetExec SMB | `microsoft-ds`, `netbios-ssn` | 139, 445 | Null sessions and known vulnerabilities |
 | | FTP | `ftp`, `ftps` | 21, 990 | Anonymous login, banner, bounce and known vulnerabilities |
@@ -377,7 +377,9 @@ RDP, VNC, Telnet, SMTP, FTP, Rsync, LDAP, NTP, IPMI and the databases use Nmap's
 | | Rsync | `rsync` | 873 | Shared folders |
 | Directory | LDAP | `ldap`, `ldapssl`, `globalcatldap`, `globalcatldapssl` | 389, 636, 3268, 3269 | Root DSE and anonymous search |
 
-> **Known issue: UDP services.** Only **Nmap UDP** finds services on `/udp` ports. RunBook shows them on the Services tab, the map and in their section, but doesn't yet offer them to a tool. So SNMP, IPMI, NTP and ike-scan say *Not applicable* even when Nmap UDP found their service. Until that's fixed, run those tools by hand, for example `snmp-check <ip>`. DNS on TCP port 53 works.
+Services on `/udp` ports are only found by **Nmap UDP**. Its default is the top 20 UDP ports, which covers DNS, NTP, SNMP and IKE. For IPMI, choose *Common UDP services*.
+
+DNS (dnsrecon) also needs a domain: add it to the scope as a hostname, then choose it in the tool's *Domain* option.
 
 Some of the checks in the last column are off until you choose a fuller option, such as SMTP user enumeration or listing MongoDB's databases.
 
@@ -558,8 +560,8 @@ A module chooses its section with `web_family`; CMS scanners go in CMS automatic
 
 Infrastructure tools work on the services Nmap has already found, so the scope is never rescanned:
 
-- Each tool declares the Nmap service names it handles: ssh-audit takes `ssh`, SMTP takes `smtp`, `smtps` and `submission`. Its target list holds `host:port` for every in-scope service where Nmap **identified** one of those names with service detection (`-sV`). A name Nmap only guessed from the port number (shown with a `?` on the **Services** tab) isn't used, so SSH on port 2222 is offered and an unidentified port 22 isn't. Run Nmap with service detection on, and with the ports you need (*All ports* finds services on unusual ports).
-- Until Nmap has found a matching service, the panel says to run Nmap first.
+- Each tool declares the Nmap service names it handles: ssh-audit takes `ssh`, SMTP takes `smtp`, `smtps` and `submission`. Its target list holds `host:port` for every in-scope service where Nmap **identified** one of those names with service detection (`-sV`). A name Nmap only guessed from the port number (shown with a `?` on the **Services** tab) isn't used (except by ike-scan, because Nmap rarely identifies VPN gateways), so SSH on port 2222 is offered and an unidentified port 22 isn't. Run Nmap with service detection on, and with the ports you need (*All ports* finds services on unusual ports).
+- Until Nmap has found a matching service, the panel says to run Nmap, or Nmap UDP, first. UDP services are only offered to the tools that test UDP: SNMP, IPMI, NTP, ike-scan and DNS.
 - A `host:port` target is in scope when its host is: a hostname, IP or network entry. A URL entry doesn't cover other services on the same host.
 - On infrastructure engagements, testssl.sh gets a second panel under Infrastructure for non-web TLS services: ones Nmap saw TLS on (such as `imaps`, `smtps`), and plain-text protocols that can upgrade with STARTTLS (SMTP, submission, IMAP, POP3, FTP, LDAP, XMPP, NNTP, PostgreSQL, MySQL), run with `--starttls <protocol>`. Its Web panel keeps the `https://` services. Non-web traffic isn't sent through the engagement's proxy.
 - When a panel has two or more discovered services, **Run on all N** appears next to Run, and the section's heading says how many of its tools can do it. It lists every target and the options first, and nothing is queued until you confirm. It then queues one job per service, still run one at a time. Every target is checked first, and nothing is queued unless all pass. If the list of services changed since the page loaded, nothing is queued and you're asked to reload. This is offered on service tools, and on the web tools on infrastructure engagements. On web tools it covers the URLs in scope as well as the discovered web services. The activity log records it as "run on all".
@@ -745,6 +747,15 @@ Everything RunBook knows is in two places: its database (`runbook.db`) and the e
   - DKIM selectors aren't published, so RunBook tries 22 common ones. Not finding a key doesn't show the domain has no DKIM: find the selector in a message's `DKIM-Signature` header (`s=`).
   - A query that got no response or SERVFAIL makes that check *inconclusive*, never "no record". If the resolver can't be reached, the job says nothing was checked.
   - dig has no output-file option; RunBook saves its raw output as `dig.txt`.
+- **SNMP** runs snmp-check with the community string `public` or `private`. If the agent answers, that's *unrated*; everything it gave away is *info*. RunBook's reading of its output follows the tool's documented format, so check your first results against the raw `snmp-check.out`.
+- **NTP and IPMI** run Nmap's scripts as a UDP scan, so they need [nmap's capabilities](#udp-and-syn-scans), like Nmap UDP.
+- **ike-scan** sends one kind of request at a time. Run *Main mode*, then *Aggressive mode*.
+  - It uses a random source port (`--sport=0`), because the usual one, 500, needs root. A few gateways only answer port 500: if you expect one and get no answer, run `sudo ike-scan <ip>` by hand.
+  - The *Wider* transforms (the default) offer AES as well as 3DES. ike-scan's own set has no AES, so newer gateways refuse it.
+  - A gateway that refuses everything offered is still reported as an endpoint. Aggressive mode being allowed is *medium*.
+- **DNS (dnsrecon)** looks up one domain on one name server. The domain is one of the hostnames in scope.
+  - *Records* and *DNSSEC zone walk* use dnsrecon, with its recursion and version checks off (`--disable_check_recursion --disable_check_bindversion`). *Zone transfer* uses `dig`. dnsrecon's own versions of these contact every name server the domain lists, which may be out of scope.
+  - Run *Zone transfer* as well as *Records*. An allowed transfer is *high*.
 - **WhatWeb** results are informational: detected technologies and disclosed versions.
 - **Web checks** is RunBook's own tool (`bin/runbook-webcheck`, written in Python with only its standard library, so there's nothing to install). It checks one web target for:
   - **Cookies:** each cookie the pages set, flagging a missing `Secure` (on HTTPS), and for session cookies (names such as `session`, `PHPSESSID`, `JSESSIONID`, `token`) a missing `HttpOnly` or `SameSite`, `SameSite=None` without `Secure`, and broken `__Host-` and `__Secure-` prefix rules. CSRF cookies aren't treated as session cookies, because scripts often read them on purpose. A cookie being deleted isn't flagged.

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Thu Dec 24 01:41:17 2026 as: nmap -sU -&#45;privileged -Pn -T2 -p 623 -&#45;script +ipmi-version,+ipmi-cipher-zero -oX ipmi.xml -oN ipmi.txt 127.0.0.1 -->
+<nmaprun scanner="nmap" args="nmap -sU -&#45;privileged -Pn -T2 -p 623 -&#45;script +ipmi-version,+ipmi-cipher-zero -oX ipmi.xml -oN ipmi.txt 127.0.0.1" start="1798076477" startstr="Thu Dec 24 01:41:17 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="udp" protocol="udp" numservices="1" services="623"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1798076477" endtime="1798076477"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="127.0.0.1" addrtype="ipv4"/>
+<hostnames>
+<hostname name="localhost" type="PTR"/>
+</hostnames>
+<ports><port protocol="udp" portid="623"><state state="open" reason="udp-response" reason_ttl="64"/><service name="asf-rmcp" method="table" conf="3"/><script id="ipmi-version" output="&#xa;  Version: &#xa;    IPMI-2.0&#xa;  UserAuth: password, md5, md2, null&#xa;  PassAuth: auth_msg, auth_user, non_null_user&#xa;  Level: 1.5, 2.0"><table key="Version">
+<elem>IPMI-2.0</elem>
+</table>
+<table key="UserAuth">
+<elem>password</elem>
+<elem>md5</elem>
+<elem>md2</elem>
+<elem>null</elem>
+</table>
+<table key="PassAuth">
+<elem>auth_msg</elem>
+<elem>auth_user</elem>
+<elem>non_null_user</elem>
+</table>
+<table key="Level">
+<elem>1.5</elem>
+<elem>2.0</elem>
+</table>
+</script></port>
+</ports>
+<times srtt="367" rttvar="5000" to="400000"/>
+</host>
+<runstats><finished time="1798076477" timestr="Thu Dec 24 01:41:17 2026" summary="Nmap done at Thu Dec 24 01:41:17 2026; 1 IP address (1 host up) scanned in 0.51 seconds" elapsed="0.51" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

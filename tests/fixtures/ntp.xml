@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Thu Dec 24 01:41:06 2026 as: nmap -sU -&#45;privileged -Pn -T2 -p 123 -&#45;script +ntp-info,+ntp-monlist -oX ntp.xml -oN ntp.txt 127.0.0.1 -->
+<nmaprun scanner="nmap" args="nmap -sU -&#45;privileged -Pn -T2 -p 123 -&#45;script +ntp-info,+ntp-monlist -oX ntp.xml -oN ntp.txt 127.0.0.1" start="1798076466" startstr="Thu Dec 24 01:41:06 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="udp" protocol="udp" numservices="1" services="123"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1798076466" endtime="1798076476"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="127.0.0.1" addrtype="ipv4"/>
+<hostnames>
+<hostname name="localhost" type="PTR"/>
+</hostnames>
+<ports><port protocol="udp" portid="123"><state state="open" reason="udp-response" reason_ttl="64"/><service name="ntp" method="table" conf="3"/><script id="ntp-info" output="&#xa;  receive time stamp: 2026-12-24T01:41:18"><elem key="receive time stamp">2026-12-24T01:41:18</elem>
+</script></port>
+</ports>
+<times srtt="266" rttvar="5000" to="400000"/>
+</host>
+<runstats><finished time="1798076476" timestr="Thu Dec 24 01:41:16 2026" summary="Nmap done at Thu Dec 24 01:41:16 2026; 1 IP address (1 host up) scanned in 10.65 seconds" elapsed="10.65" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

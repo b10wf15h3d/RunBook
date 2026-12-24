@@ -69,7 +69,7 @@ def test_map_data_from_real_discovery(client):
     assert guess["kind"] == "guess" and guess["guess"] and guess["actions"] == []
     assert port_of(data, "127.0.0.1", 2525)["issues"] == 0            # the false positive doesn't count
     dns = port_of(data, "127.0.0.1", 53, "udp")
-    assert dns["issues"] == 1 and dns["kind"] == "other"
+    assert dns["issues"] == 1 and dns["kind"] == "tool"      # DNS (dnsrecon) tests UDP services too
     host = data["hosts"][0]
     assert host["issues"] == 5 and host["subnet"] == "127.0.0.0/24"
     assert port_of(data, "127.0.0.1", 2222)["services_link"].endswith(f"#svc-{port_of(data, '127.0.0.1', 2222)['id']}")

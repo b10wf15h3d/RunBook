@@ -1,16 +1,13 @@
-"""DNS (dnsrecon): DNS enumeration and zone-transfer checks against one name service.
+"""DNS (dnsrecon): what one name server says about a domain in scope.
 
-Offered the services Nmap identified as domain (usually TCP/UDP 53). dnsrecon performs
-standard record enumeration (A, AAAA, MX, NS, SOA, TXT, SRV), zone-transfer attempts,
-and reverse lookups.
+Offered the services Nmap or Nmap UDP identified as domain, on port 53 (dnsrecon can't use another port).
+The domain is one of the hostnames in scope, chosen in the panel.
 
-The tool writes to stdout, so RunBook saves the raw terminal output as dnsrecon.out,
-and also requests JSON output for structured parsing.
+- Records and zone walk use dnsrecon. Its recursion and version checks are off, because they query every
+  name server the domain lists, and those may be out of scope. (Nmap's default scripts check recursion.)
+- Zone transfer uses dig, for the same reason: dnsrecon tries every listed name server, dig only this one.
 
-Findings:
-- Zone transfer allowed is flagged as high (attackers can dump the entire zone).
-- Interesting records (MX, NS, TXT with SPF/DKIM/DMARC, SRV, wildcard) are reported as info.
-- DNSSEC status is reported as info.
+Both write to stdout, which RunBook saves as dnsrecon.out. dnsrecon also writes dnsrecon.json.
 """
 from __future__ import annotations
 
@@ -25,26 +22,28 @@ from modules.base import Choice, Context, FindingData, Module, Option, ParseErro
 class DnsreconModule(Module):
     id = "dnsrecon"
     name = "DNS (dnsrecon)"
-    description = "DNS enumeration: records, zone transfers, and reverse lookups via dnsrecon."
+    description = "A domain's records on this name server, and whether it allows zone transfers."
     binary = "dnsrecon"
     apt_package = "dnsrecon"
     target_type = "service"
     group = "infra"
     service_names = ("domain",)
     service_label = "DNS"
+    protocols = ("tcp", "udp")
+    needs_domain = True
     family = "names"
     order = 61
     stdout_file = "dnsrecon.out"
-    expected_flags = ("-d", "-n", "-t", "-j", "--lifetime")
+    expected_flags = ("-d", "-n", "-t", "-j", "--lifetime", "--disable_check_recursion", "--disable_check_bindversion")
 
     def options(self) -> list[Option]:
         return [
             Option("checks", "Check", [
-                Choice("std", "Standard enumeration (records + zone transfer)"),
+                Choice("std", "Records: SOA, NS, A, MX, TXT and SRV"),
                 Choice("zonewalk", "DNSSEC zone walk (NSEC)"),
-                Choice("axfr", "Zone transfer only"),
+                Choice("axfr", "Zone transfer (dig AXFR)"),
             ], default="std",
-               help="Standard enumeration tries common record types and a zone transfer. "
+               help="Run the zone transfer check too: it's quick, and records don't include it. "
                     "Zone walk uses NSEC records to enumerate a DNSSEC-signed zone."),
             Option("timeout", "Timeout", [
                 Choice("10", "10 seconds"),
@@ -61,14 +60,17 @@ class DnsreconModule(Module):
         if t.kind != "service":
             raise ValueError("The DNS module needs a host:port service target")
 
-        # dnsrecon needs a domain name to enumerate. We pass the host as the nameserver
-        # and let the tester provide a domain via the target. For service targets, the host
-        # is the DNS server IP. We'll use -n for the nameserver and require a domain via
-        # reverse lookup or the host itself.
-        cmd = ["dnsrecon", "-n", t.host, "-t", opts["checks"],
-               "-j", "dnsrecon.json", "--lifetime", opts["timeout"]]
+        if opts["checks"] == "axfr":
+            return ["dig", f"@{t.host}", "+nocmd", f"+time={opts['timeout']}", "+tries=1", opts["domain"], "AXFR"]
+        return ["dnsrecon", "-d", opts["domain"], "-n", t.host, "-t", opts["checks"], "--disable_check_recursion",
+                "--disable_check_bindversion", "-j", "dnsrecon.json", "--lifetime", opts["timeout"]]
 
-        return cmd
+    def accepts_target(self, target: str) -> bool:
+        return target.endswith(":53")
+
+    def command_targets(self, command: list[str]) -> list[str]:
+        """The domain, so a queued job is refused if it has left the scope."""
+        return [command[-2] if command[0] == "dig" else command[command.index("-d") + 1]]
 
     def version_command(self) -> list[str]:
         return ["dnsrecon", "--version"]
@@ -86,8 +88,26 @@ class DnsreconModule(Module):
         text = self.read_text(folder, self.stdout_file)
         if not text.strip():
             return ParseResult("empty", "No results: dnsrecon printed nothing. Check the raw output.")
+        if "AXFR" in self.read_text(folder, "command.txt"):
+            return self._parse_axfr(text, target)
 
         return self._parse_stdout(text, target)
+
+    def _parse_axfr(self, text: str, target: str) -> ParseResult:
+        lower = text.lower()
+        records = [l for l in text.splitlines() if l.strip() and not l.startswith(";") and len(l.split()) >= 5]
+        if records:
+            return ParseResult("ok", f"ZONE TRANSFER ALLOWED: {len(records)} records", [FindingData(
+                title="DNS zone transfer allowed", severity="high", target=target,
+                detail=f"The server gave a full copy of the zone ({len(records)} records) to anyone who asks, which "
+                       "lists every host in it.\n" + "\n".join(records[:200]), raw_file=self.stdout_file)])
+        if "transfer failed" in lower:
+            return ParseResult("ok", "Zone transfer refused")
+        if any(w in lower for w in ("timed out", "no servers could be reached", "connection refused", "network unreachable",
+                                    "communications error", "end of file")):
+            return ParseResult("empty", "The server couldn't be reached over TCP, which zone transfers use. "
+                               "Nothing was tested.")
+        raise ParseError("dig's zone transfer output has no records and no result")
 
     def _parse_json(self, json_path: Path, target: str) -> ParseResult:
         try:
@@ -105,17 +125,17 @@ class DnsreconModule(Module):
 
         findings: list[FindingData] = []
         record_types: dict[str, int] = {}
-        zone_transfer = False
+        zone_transfer, total = False, 0
 
         for entry in data:
-            rtype = entry.get("type", "").upper()
+            if not isinstance(entry, dict):
+                continue
+            rtype = str(entry.get("type", "")).upper()
+            if rtype in ("SCANINFO", "INFO", ""):     # about the scan, not records
+                zone_transfer = zone_transfer or entry.get("zone_transfer") == "success"
+                continue
+            total += 1
             record_types[rtype] = record_types.get(rtype, 0) + 1
-
-            # Zone transfer
-            if rtype == "info" and "transfer" in entry.get("zone_transfer", "").lower():
-                zone_transfer = True
-            if entry.get("zone_transfer") == "success":
-                zone_transfer = True
 
             # TXT records with security relevance
             if rtype == "TXT":
@@ -140,6 +160,9 @@ class DnsreconModule(Module):
                        f"all hosts in the zone.",
                 raw_file="dnsrecon.json"))
 
+        if not record_types:
+            return ParseResult("empty", "dnsrecon found no records for the domain on this server.")
+
         # Summary of record types
         if record_types:
             type_summary = ", ".join(f"{n} {t}" for t, n in sorted(record_types.items()))
@@ -152,7 +175,6 @@ class DnsreconModule(Module):
         parts = []
         if zone_transfer:
             parts.append("ZONE TRANSFER ALLOWED")
-        total = sum(record_types.values())
         parts.append(f"{total} records ({len(record_types)} types)")
 
         summary = "; ".join(parts)

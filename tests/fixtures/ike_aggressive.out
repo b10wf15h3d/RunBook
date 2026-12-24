@@ -1,0 +1,12 @@
+Starting ike-scan 1.9.5 with 1 hosts (http://www.nta-monitor.com/tools/ike-scan/)
+127.0.0.1	Aggressive Mode Handshake returned
+	HDR=(CKY-R=ba549cead96b1ff6)
+	SA=(Enc=AES KeyLength=128 Hash=SHA1 Group=2:modp1024 Auth=PSK LifeType=Seconds LifeDuration=0)
+	KeyExchange(128 bytes)
+	Nonce(32 bytes)
+	ID(Type=ID_IPV4_ADDR, Value=127.0.0.1)
+	VID=09002689dfd6b712 (XAUTH)
+	VID=afcad71368a1f1c96b8696fc77570100 (Dead Peer Detection v1.0)
+	Hash(20 bytes)
+
+Ending ike-scan 1.9.5: 1 hosts scanned in 0.007 seconds (143.45 hosts/sec).  1 returned handshake; 0 returned notify

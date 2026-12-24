@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
 """Stand-in dnsrecon for the tests."""
+import os
+import shutil
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _fake import FIXTURES  # noqa: E402
 
 if "--version" in sys.argv or "-v" in sys.argv:
     print("dnsrecon 0.0-fake (RunBook test stand-in)")
 elif "-h" in sys.argv or "--help" in sys.argv:
     print("stand-in help")
     print("  -d domain -n nameserver -t type -j json_output --lifetime seconds")
+    print("  --disable_check_recursion --disable_check_bindversion")
 else:
-    print("dnsrecon stand-in: no action taken")
+    if "-d" not in sys.argv:      # as the real one
+        print("A domain name or an input list of domains is required.")
+        sys.exit(1)
+    print("dnsrecon stand-in")
+    shutil.copy(FIXTURES / "dnsrecon.json", sys.argv[sys.argv.index("-j") + 1])
 sys.exit(0)

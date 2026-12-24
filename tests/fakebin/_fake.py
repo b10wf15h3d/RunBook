@@ -87,6 +87,8 @@ def main(tool: str) -> int:
             out = args[i + 1]
     if tool == "nmap" and any("smtp-" in a for a in args):   # the SMTP module's script scan
         fixture = os.environ.get("FAKE_SMTP_FIXTURE", "smtp_relay.xml")
+    elif tool == "nmap" and any("ntp-" in a or "ipmi-" in a for a in args):   # the NTP and IPMI modules
+        fixture = "ntp.xml" if any("ntp-" in a for a in args) else "ipmi.xml"
     elif tool == "nmap" and "-sU" in args:                    # the Nmap UDP module
         fixture = os.environ.get("FAKE_NMAP_UDP_FIXTURE", "nmap_udp.xml")
     elif tool == "httpx-toolkit" and "-ss" in args:           # screenshots

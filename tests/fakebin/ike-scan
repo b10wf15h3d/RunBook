@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Stand-in ike-scan for the tests."""
+import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _fake import FIXTURES  # noqa: E402
 
 if "--version" in sys.argv:
     print("ike-scan 0.0-fake (RunBook test stand-in)")
 elif "-h" in sys.argv or "--help" in sys.argv:
     print("stand-in help")
-    print("  -M multiline -A aggressive --sport source_port --id identity")
+    print("  -M multiline -A aggressive --sport source_port --id identity --trans transform")
 else:
-    print("ike-scan stand-in: no action taken")
+    default = "ike_aggressive.out" if "-A" in sys.argv else "ike_main.out"
+    sys.stdout.write((FIXTURES / os.environ.get("FAKE_IKE_SCAN_FIXTURE", default)).read_text())
 sys.exit(0)

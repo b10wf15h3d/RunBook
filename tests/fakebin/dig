@@ -12,5 +12,6 @@ if sys.argv[1:] in (["-h"], ["--help"]):
 if sys.argv[1:] == ["-v"]:
     print("DiG 0.0-fake (RunBook test stand-in)", file=sys.stderr)
     sys.exit(0)
-sys.stdout.write((FIXTURES / os.environ.get("FAKE_DIG_FIXTURE", "dig_good_full.txt")).read_text())
+default = "dig_axfr.txt" if "AXFR" in sys.argv else "dig_good_full.txt"
+sys.stdout.write((FIXTURES / os.environ.get("FAKE_DIG_FIXTURE", default)).read_text())
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))

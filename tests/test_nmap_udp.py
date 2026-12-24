@@ -33,9 +33,6 @@ def no_caps(monkeypatch):
     monkeypatch.setattr(nmap_mod, "raw_sockets_available", lambda: False)
     monkeypatch.setattr(nmap_mod, "sudo_nmap_available", lambda: False)
     monkeypatch.setattr(nmap_mod, "nmap_needs_sudo", lambda: False)
-    monkeypatch.setattr("modules.nmap_udp.raw_sockets_available", lambda: False)
-    monkeypatch.setattr("modules.nmap_udp.sudo_nmap_available", lambda: False)
-    monkeypatch.setattr("modules.nmap_udp.nmap_needs_sudo", lambda: False)
 
 
 @pytest.fixture
@@ -44,8 +41,6 @@ def with_caps(monkeypatch):
     so a test that needs a UDP job to run says so here rather than relying on running as root."""
     monkeypatch.setattr(nmap_mod, "raw_sockets_available", lambda: True)
     monkeypatch.setattr(nmap_mod, "nmap_needs_sudo", lambda: False)
-    monkeypatch.setattr("modules.nmap_udp.raw_sockets_available", lambda: True)
-    monkeypatch.setattr("modules.nmap_udp.nmap_needs_sudo", lambda: False)
 
 
 @pytest.fixture

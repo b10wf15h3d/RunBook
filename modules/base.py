@@ -162,6 +162,14 @@ class Module:
     # with service detection count, never a name guessed from the port number.
     service_names: tuple[str, ...] = ()
     service_label: str = ""
+    # For service modules: which services it's offered, "tcp", "udp" or both. A UDP service is only ever
+    # found by Nmap UDP.
+    protocols: tuple[str, ...] = ("tcp",)
+    # Also offer ports Nmap only named from the port number, if they answered. Just for a tool whose own first
+    # request is what identifies the service: Nmap rarely identifies IKE gateways.
+    accepts_guessed: bool = False
+    # The tool tests one domain: its panel has a Domain option listing the hostnames in scope.
+    needs_domain: bool = False
     # Engagement types the module is offered on ("web", "infra"). Empty: every type its group is offered on.
     engagement_types: tuple[str, ...] = ()
     # Which section of the Infrastructure group the module's panel goes in on infrastructure engagements
@@ -211,6 +219,17 @@ class Module:
     # --- to implement ---------------------------------------------------------
     def options(self) -> list[Option]:
         return []
+
+    def options_for(self, domains: list[str]) -> list[Option]:
+        """options(), plus the Domain option for a module that needs one. domains: the hostnames in scope."""
+        if not self.needs_domain:
+            return self.options()
+        return [Option("domain", "Domain", [Choice(d, d) for d in domains],
+                       # The shortest name is the likeliest zone: example.com rather than www.example.com
+                       default=min(domains, key=lambda d: d.count("."), default=""),
+                       help="The domain to look up on this server, from the hostnames in scope.",
+                       empty_message="No hostnames in scope. Add the domain to test (for example example.com) "
+                                     "to scope as a hostname.")] + self.options()
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
         raise NotImplementedError
@@ -279,12 +298,12 @@ class Module:
         return self.resolved_path() is not None
 
     def resolve_options(self, submitted: dict[str, str], use_defaults: bool = False,
-                        allow_missing: bool = False) -> dict[str, str]:
+                        allow_missing: bool = False, domains: list[str] | None = None) -> dict[str, str]:
         """Validate submitted values against the allowed choices. Missing values get defaults.
         An option with no choices at all (e.g. no wordlists installed) is an error, unless
         allow_missing is set for display purposes, when its value is left empty."""
         resolved: dict[str, str] = {}
-        for opt in self.options():
+        for opt in self.options_for(domains or []):
             allowed = {c.value for c in opt.choices}
             if not allowed:
                 if allow_missing:

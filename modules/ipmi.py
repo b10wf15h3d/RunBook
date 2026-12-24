@@ -12,11 +12,13 @@ Findings:
 """
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
+from modules.nmap import udp_blocked, udp_scan_command
 
 IPMI_VERSION = "ipmi-version"
 IPMI_CIPHER_ZERO = "ipmi-cipher-zero"
@@ -38,9 +40,10 @@ class IpmiModule(Module):
     group = "infra"
     service_names = ("ipmi", "asf-rmcp")
     service_label = "IPMI"
+    protocols = ("udp",)
     family = "management"
     order = 51
-    expected_flags = ("-sU", "-Pn", "-p", "--script", "-oX", "-oN")
+    expected_flags = ("-sU", "-Pn", "-p", "--script", "-oX", "-oN", "--privileged")
 
     def options(self) -> list[Option]:
         return [
@@ -65,8 +68,11 @@ class IpmiModule(Module):
         if t.kind != "service":
             raise ValueError("The IPMI module needs a host:port service target")
         scripts = ",".join("+" + s for s in CHECK_SCRIPTS[opts["checks"]])
-        return ["nmap", "-sU", "-Pn", f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
+        return udp_scan_command() + ["-Pn", f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
                 "-oX", "ipmi.xml", "-oN", "ipmi.txt", t.host]
+
+    def blocked(self, opts: dict[str, str]) -> list[str]:
+        return udp_blocked()
 
     def version_command(self) -> list[str]:
         return ["nmap", "--version"]
@@ -103,6 +109,11 @@ class IpmiModule(Module):
         def add(title: str, severity: str, detail: str) -> None:
             findings.append(FindingData(title, severity, target, detail, "ipmi.txt"))
 
+        # An open UDP port that never replies looks the same as a filtered one: don't call it exposed.
+        if state.get("state") != "open" and not outputs:
+            return ParseResult("empty", f"Port {port_number} didn't answer ({state.get('state')}): it may be filtered. "
+                               "Nothing was confirmed.")
+
         # IPMI being exposed is itself notable
         add("IPMI/BMC service exposed", "unrated",
             "An IPMI Baseboard Management Controller is reachable on the network. "
@@ -116,11 +127,13 @@ class IpmiModule(Module):
             version = ""
             for line in out.splitlines():
                 line = line.strip()
-                if "version" in line.lower():
-                    version = line
+                # "Version:" is a heading, with the version on the next line ("IPMI-2.0")
+                found = re.search(r"IPMI-\d[\d.]*", line)
+                if found:
+                    version = found[0].replace("-", " ")
                     break
             if version:
-                add(f"IPMI {version[:80]}", "info", f"ipmi-version:\n{out}")
+                add(f"{version} supported", "info", f"ipmi-version:\n{out}")
                 parts.append(version[:40])
             else:
                 add("IPMI version information", "info", f"ipmi-version:\n{out}")

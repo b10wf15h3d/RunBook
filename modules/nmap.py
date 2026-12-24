@@ -121,6 +121,16 @@ def nmap_needs_sudo() -> bool:
     return not raw_sockets_available() and sudo_nmap_available()
 
 
+def udp_scan_command() -> list[str]:
+    """The start of an nmap UDP scan command. Without capabilities, but with the sudo rule, it uses sudo."""
+    return ["sudo", "-n", "nmap", "-sU"] if nmap_needs_sudo() else ["nmap", "-sU", "--privileged"]
+
+
+def udp_blocked() -> list[str]:
+    """Why a UDP scan can't run (for Module.blocked), or nothing if it can."""
+    return [] if raw_sockets_available() or sudo_nmap_available() else ["A UDP scan " + RAW_BLOCKED]
+
+
 def _is_web(name: str, tls: bool) -> bool:
     name = name.lower()
     return name.startswith("http") or name in ("ssl/http", "https") or (tls and "http" in name)

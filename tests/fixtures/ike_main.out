@@ -1,0 +1,8 @@
+Starting ike-scan 1.9.5 with 1 hosts (http://www.nta-monitor.com/tools/ike-scan/)
+127.0.0.1	Main Mode Handshake returned
+	HDR=(CKY-R=c8d3c9f1329b97cb)
+	SA=(Enc=AES KeyLength=256 Hash=SHA2-256 Group=14:modp2048 Auth=PSK LifeType=Seconds LifeDuration=0)
+	VID=09002689dfd6b712 (XAUTH)
+	VID=afcad71368a1f1c96b8696fc77570100 (Dead Peer Detection v1.0)
+
+Ending ike-scan 1.9.5: 1 hosts scanned in 0.006 seconds (161.76 hosts/sec).  1 returned handshake; 0 returned notify

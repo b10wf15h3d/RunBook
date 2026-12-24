@@ -1,0 +1,19 @@
+snmp-check v1.9 - SNMP enumerator
+
+[+] Try to connect to 127.0.0.1:161 using SNMPv2c and community 'public'
+
+[*] System information:
+
+  Host IP address               : 127.0.0.1
+  Hostname                      : gw01
+  Contact                       : admin@example.test
+
+[*] Network information:
+
+  IP forwarding enabled         : yes
+
+[*] Processes:
+
+  Id   Status    Name
+  1    runnable  init
+

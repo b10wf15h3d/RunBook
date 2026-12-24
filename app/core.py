@@ -64,6 +64,12 @@ def scope_entries(session: Session, engagement_id: int) -> list[ScopeEntry]:
                              .order_by(ScopeEntry.id)))
 
 
+def scope_domains(session: Session, engagement_id: int) -> list[str]:
+    """The hostnames in scope: the choices of a tool that tests a domain (Module.needs_domain)."""
+    targets = [normalise(e.value) for e in scope_entries(session, engagement_id)]
+    return [str(t) for t in targets if t.kind == "host"]
+
+
 def identified(svc: Service) -> bool:
     """Did Nmap identify this service with service detection (-sV), rather than name it from the port?"""
     return svc.method == "probed"
@@ -74,11 +80,13 @@ SWEEP_TARGET = "all-services"
 
 
 def matching_services(session: Session, engagement: Engagement, module: Module) -> list[Service]:
-    """Discovered services this module handles, by the name Nmap identified (never the port number).
+    """Discovered services this module handles, by the name Nmap identified (never the port
+    number, except for Module.accepts_guessed).
     Web services are left out: web modules get those as URLs. Scope isn't checked here."""
-    rows = session.exec(select(Service).where(Service.engagement_id == engagement.id, Service.protocol == "tcp")
+    rows = session.exec(select(Service).where(Service.engagement_id == engagement.id,
+                                              col(Service.protocol).in_(module.protocols))
                         .order_by(Service.host, Service.port))
-    return [svc for svc in rows if identified(svc) and module.accepts_service(svc.name, svc.tls)
+    return [svc for svc in rows if (identified(svc) or module.accepts_guessed) and module.accepts_service(svc.name, svc.tls)
             and not ((module.target_type == "url" or module.skip_web_services) and svc.url)]
 
 
@@ -259,7 +267,8 @@ CMS_LABELS = {"wordpress": "WordPress", "drupal": "Drupal", "joomla": "Joomla", 
               "moodle": "Moodle"}
 
 
-def service_at(session: Session, engagement_id: int, target: str) -> Service | None:
+def service_at(session: Session, engagement_id: int, target: str,
+               protocols: tuple[str, ...] = ("tcp",)) -> Service | None:
     """The discovered service behind a host:port target, if it is one."""
     try:
         t = parse_target(target)
@@ -268,7 +277,8 @@ def service_at(session: Session, engagement_id: int, target: str) -> Service | N
     if t.kind != "service":
         return None
     return session.exec(select(Service).where(Service.engagement_id == engagement_id, Service.host == t.host,
-                                              Service.port == t.port, Service.protocol == "tcp")).first()
+                                              Service.port == t.port, col(Service.protocol).in_(protocols))
+                        .order_by(Service.protocol)).first()
 
 
 def panel_subsets(engagement: Engagement, module: Module) -> dict[str, str]:
@@ -344,11 +354,12 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
         if target not in choices:
             raise ValueError(f"{target} isn't one of this module's in-scope targets")
         result = check_target(engagement, scope_entries(session, engagement.id), target)
-    options = module.resolve_options(submitted, use_defaults, allow_missing=for_display)
+    domains = scope_domains(session, engagement.id)
+    options = module.resolve_options(submitted, use_defaults, allow_missing=for_display, domains=domains)
     blocked = [opt.empty_message or f"No choices available for '{opt.label}'"
-               for opt in module.options() if not opt.choices]
+               for opt in module.options_for(domains) if not opt.choices]
     blocked += module.blocked(options)
-    svc = service_at(session, engagement.id, target)
+    svc = service_at(session, engagement.id, target, module.protocols)
     detected = sorted(cms_for_target(target, cms_found(session, engagement.id, module.cms))) if module.cms else []
     crawl_job, crawl_file = latest_crawl(session, engagement.id, target) if module.wants_crawl else (None, "")
     entries = scope_entries(session, engagement.id)
@@ -454,16 +465,18 @@ def no_targets_message(engagement: Engagement, module: Module, session: Session 
     if module.target_type == "service":
         label = module.service_label or "matching"
         names = ", ".join(module.service_names)
+        scan = ("Nmap" if "udp" not in module.protocols else "Nmap UDP" if module.protocols == ("udp",)
+                else "Nmap or Nmap UDP")
         if session is not None:
             services = list(session.exec(select(Service).where(Service.engagement_id == engagement.id)))
-            named = [s for s in services if module.accepts_service(s.name, s.tls)]
+            named = [s for s in services if s.protocol in module.protocols and module.accepts_service(s.name, s.tls)]
             if named and not any(identified(s) for s in named):
-                return (f"Nmap named {len(named)} port(s) {names} from the port number only. Run Nmap with "
+                return (f"Nmap named {len(named)} port(s) {names} from the port number only. Run {scan} with "
                         f"service detection on to confirm them; {module.name} only uses identified services.")
             if [s for s in services if s.method]:
-                return (f"Nmap hasn't identified an in-scope {label} service ({names}). Run Nmap on more "
+                return (f"Nmap hasn't identified an in-scope {label} service ({names}). Run {scan} on more "
                         "hosts or ports if you expect one.")
-        return f"Run Nmap first. {module.name} is offered the in-scope services where Nmap identifies {names}."
+        return f"Run {scan} first. {module.name} is offered the in-scope services where it identifies {names}."
     if module.no_targets_text:
         return module.no_targets_text
     if module.target_type == "host":
@@ -556,8 +569,8 @@ def detected_wafs(session: Session, engagement_id: int, target: str) -> list[str
 def service_notes(session: Session, engagement_id: int) -> dict[str, str]:
     """Short httpx results for web service URLs, shown next to targets in the dropdowns."""
     notes = {}
-    for svc in session.exec(select(Service).where(Service.engagement_id == engagement_id, Service.url == "",
-                                                  Service.protocol == "tcp")):
+    for svc in session.exec(select(Service).where(Service.engagement_id == engagement_id, Service.url == "")
+                            .order_by(col(Service.protocol).desc())):   # TCP last, so it wins on a shared port
         label = " ".join(p for p in (svc.name + (" (TLS)" if svc.tls else ""), svc.product, svc.version) if p)
         if label:
             notes[service_target(svc.host, svc.port)] = label

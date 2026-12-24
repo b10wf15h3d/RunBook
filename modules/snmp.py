@@ -29,17 +29,21 @@ SECTIONS = (
     ("User accounts", "User accounts"),
     ("Network information", "Network information"),
     ("Network interfaces", "Network interfaces"),
+    ("Network IP", "Network addresses"),
     ("Routing information", "Routing information"),
     ("TCP connections and listening ports", "Listening ports"),
     ("Listening UDP ports", "UDP listening ports"),
     ("Network services", "Network services"),
     ("Processes", "Running processes"),
     ("Storage information", "Storage information"),
+    ("File system information", "File systems"),
+    ("Device information", "Devices"),
     ("Software components", "Installed software"),
     ("IOS Software", "IOS version"),
     ("Share", "Network shares"),
 )
-SECTION_RE = re.compile(r"^\[(\*|!|x)\]\s+(.+)")
+SECTION_RE = re.compile(r"^\[\*\]\s+(.+?):?$")     # "[*] System information:"
+MESSAGE_RE = re.compile(r"^\[[+!x]\]")               # "[+] Try to connect…", "[!] … timeout"
 
 
 class SnmpModule(Module):
@@ -52,6 +56,7 @@ class SnmpModule(Module):
     group = "infra"
     service_names = ("snmp",)
     service_label = "SNMP"
+    protocols = ("udp",)
     family = "management"
     order = 50
     stdout_file = "snmp-check.out"
@@ -114,20 +119,25 @@ class SnmpModule(Module):
         for line in text.splitlines():
             match = SECTION_RE.match(line.strip())
             if match:
-                if current_section and current_lines:
+                if current_section and any(l.strip() for l in current_lines):
                     sections_found[current_section] = "\n".join(current_lines)
-                current_section = match.group(2).strip()
+                current_section = match.group(1).strip()
                 current_lines = []
+            elif MESSAGE_RE.match(line.strip()):
+                continue
             elif current_section:
                 current_lines.append(line.rstrip())
 
         # Save last section
-        if current_section and current_lines:
+        if current_section and any(l.strip() for l in current_lines):
             sections_found[current_section] = "\n".join(current_lines)
 
         if not sections_found:
             # Could be an error or unexpected output format
-            if "error" in lower or "timeout" in lower:
+            if "timeout" in lower:
+                return ParseResult("empty", "The SNMP agent didn't answer: the community string may be wrong, or the "
+                                   "port filtered. Nothing was read.")
+            if "error" in lower:
                 return ParseResult("empty", "snmp-check reported an error. Check the raw output.")
             raise ParseError("snmp-check output doesn't contain recognisable sections")
 

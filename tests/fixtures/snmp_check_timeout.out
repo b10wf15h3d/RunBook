@@ -1,0 +1,7 @@
+snmp-check v1.9 - SNMP enumerator
+Copyright (c) 2005-2015 by Matteo Cantoni (www.nothink.org)
+
+[+] Try to connect to 127.0.0.1:161 using SNMPv2c and community 'public'
+
+[!] 127.0.0.1:161 SNMP request timeout
+

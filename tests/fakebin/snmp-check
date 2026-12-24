@@ -4,11 +4,11 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _fake import HELP  # noqa: E402
+from _fake import FIXTURES, HELP  # noqa: E402
 
 if sys.argv[1:] in (["-h"], ["--help"]):
     print("snmp-check v0.0-fake (RunBook test stand-in)")
     print(os.environ.get("FAKE_HELP", HELP))
     sys.exit(0)
-print("snmp-check stand-in: no action taken")
+sys.stdout.write((FIXTURES / os.environ.get("FAKE_SNMP_CHECK_FIXTURE", "snmp_check.out")).read_text())
 sys.exit(0)
