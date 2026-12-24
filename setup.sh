@@ -126,6 +126,7 @@ TOOLS=(
   testssl:testssl.sh nikto:nikto nuclei:nuclei feroxbuster:feroxbuster ffuf:ffuf
   ssh-audit:ssh-audit dig:bind9-dnsutils chromium:chromium wpscan:wpscan joomscan:joomscan
   subfinder:subfinder snmp-check:snmp-check enum4linux-ng:enum4linux-ng nxc:netexec
+  ike-scan:ike-scan dnsrecon:dnsrecon
   dir:/usr/share/seclists:seclists pipx:pipx
 )
 missing=()
@@ -226,7 +227,7 @@ fi
 
 # --- 5. Optional sudo rule for the Tool check page ----------------------------------------------
 RULE=/etc/sudoers.d/runbook-installs
-PACKAGES="nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan subfinder snmp-check enum4linux-ng netexec"
+PACKAGES="nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan subfinder snmp-check enum4linux-ng netexec ike-scan dnsrecon"
 rule_state=missing
 if [[ -f $RULE ]]; then
   rule_state=current

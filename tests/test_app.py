@@ -727,3 +727,20 @@ def test_readme_lists_every_tool():
     assert len(builtin) > 40
     for m in builtin:
         assert m.name in (table if m.group == "infra" else lists), f"{m.name} isn't in the README's tool lists"
+
+
+def test_setup_installs_every_packaged_tool():
+    """setup.sh, its sudo rule and the README's two lists cover every apt package a tool needs."""
+    from app.registry import all_modules
+    root = Path(__file__).resolve().parent.parent
+    setup, readme = (root / "setup.sh").read_text(), (root / "README.md").read_text()
+    tools = re.search(r"^TOOLS=\((.*?)^\)", setup, re.S | re.M)[1].split()
+    rule = re.search(r'^PACKAGES="([^"]+)"', setup, re.M)[1].split()
+    lists = [m.split() for m in re.findall(r"`(nmap httpx-toolkit [^`]+)`", readme)]
+    assert len(lists) == 2
+    for m in all_modules():
+        if not m.apt_package or not type(m).__module__.startswith("modules."):
+            continue
+        assert any(t.endswith(f":{m.apt_package}") for t in tools), f"setup.sh doesn't install {m.apt_package}"
+        assert m.apt_package in rule, f"the sudo rule doesn't cover {m.apt_package}"
+        assert all(m.apt_package in packages for packages in lists), f"the README doesn't list {m.apt_package}"
