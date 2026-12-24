@@ -1,5 +1,5 @@
 """The Web group on web engagements, split into sections by kind of test, with progress."""
-import json
+import html
 import re
 
 import pytest
@@ -40,8 +40,12 @@ def live(page: str, key: str) -> str:
     return page.split(f'data-live="{key}">', 1)[1].split("</span></span>", 1)[0]
 
 
-def site_data(page: str) -> dict:
-    return json.loads(page.split('id="web-data" data-live="web-data">', 1)[1].split("</script>", 1)[0])
+def menu(page: str, key: str) -> tuple[list[str], dict[str, str]]:
+    """A tool's target menu: the targets "Run on all" covers, and the ones it leaves out with why."""
+    select = page.split(f'data-panel="{key}"', 1)[1].split('class="target"', 1)[1].split("</select>", 1)[0]
+    main, _, rest = select.partition("<optgroup")
+    return (re.findall(r'<option value="([^"]+)">', main),
+            {url: html.unescape(text).split(" · ", 1)[1] for url, text in re.findall(r'<option value="([^"]+)">([^<]*)<', rest)})
 
 
 def finished(eid: int, module: str, target: str) -> None:
@@ -70,10 +74,10 @@ def test_sections_in_order_with_targets(client, site):
     assert "Not run yet" in live(page, "badge-web-fingerprint")
     assert [n for n in re.findall(r'class="nav-label">(\d [A-Za-z]+)<', page)] == [
         "1 Identify", "2 Content", "3 Configuration", "4 Vulnerabilities", "5 CMS"]
-    data = site_data(page)
-    assert data["sites"] == ALL and not data["others"]         # nothing is put aside before httpx has checked
-    assert "Not checked yet" in page and "0 of 38 runs done" in page
-    assert A in data["tools"]["testssl"] and "http://a.example.test" not in data["tools"]["testssl"]
+    # Each tool has its own target menu, Run, and Run on all. Nothing is left out before httpx has checked.
+    assert menu(page, "whatweb") == (ALL, {}) and menu(page, "testssl") == ([A, B], {})
+    assert ">Run on all 4</button>" in fp and "Run on all 4 web targets" in fp
+    assert "4 web targets. <strong>0 of 38</strong> tool runs done" in page and 'id="sites"' not in page
 
 
 def test_progress_badges(client, site):
@@ -90,9 +94,8 @@ def test_progress_badges(client, site):
     assert 'pill-pending panel-status" data-live="status-whatweb' in page
     assert "0 of 3 tools run" in live(page, "badge-web-crawl")
     assert "Not run yet" in live(page, "badge-web-vuln")
-    assert "6 of 38 runs done" in page
-    whatweb = site_data(page)["tools"]["whatweb"]
-    assert whatweb[A]["done"] == [A] and whatweb[B]["done"] == []
+    assert "<strong>6 of 38</strong> tool runs done" in page
+    assert f">✓ {A}<" in page and f">✓ {B}<" in section(page, "fingerprint")      # wafw00f only
     for target in ALL[1:]:
         finished(site, "whatweb", target)
     page = client.get(f"/engagements/{site}").text
@@ -109,23 +112,20 @@ def test_cms_section_names_what_was_detected(client, monkeypatch):
     assert "Detected: WordPress (WhatWeb)" in cms and 'data-module="wpscan"' in cms
     assert "Not detected (2)" in cms and 'data-undetected="joomscan"' in cms
     assert "Not run yet" in live(page, "badge-web-cms")
-    # The CMS was found beneath a site, so it belongs to that site and isn't one of its own.
-    data = site_data(page)
-    assert "https://blog.example.test/wp" not in data["sites"] + data["others"]
-    assert "https://blog.example.test/wp" in data["tools"]["wpscan"]["https://blog.example.test"]["targets"]
+    assert "https://blog.example.test/wp" in menu(page, "wpscan")[0]
 
 
 def test_infrastructure_engagements(client):
     eid = make_engagement(client, name="Web sections infra", scope="192.0.2.0/29", kind="infra")
     page = client.get(f"/engagements/{eid}").text
-    assert 'data-section="web-' not in page and 'id="sites"' not in page      # nothing until Nmap finds a web service
+    assert 'data-section="web-' not in page      # nothing until Nmap finds a web service
     def service(ip, **probe):
         return Service(job_id=0, host=ip, port=443, name="https", in_scope=True, url=f"https://{ip}", **probe)
     add(eid, service("192.0.2.1", probe_live=True, probe_status=200), service("192.0.2.2"), service("192.0.2.3", probe_live=False))
     page = client.get(f"/engagements/{eid}").text
-    # Nmap found them all, so one httpx hasn't checked isn't a guess and stays in the main list.
-    data = site_data(page)
-    assert data["sites"] == ["https://192.0.2.1", "https://192.0.2.2"] and data["others"] == ["https://192.0.2.3"]
+    # Nmap found them all, so one httpx hasn't checked isn't a guess and isn't left out.
+    assert menu(page, "whatweb") == (["https://192.0.2.1", "https://192.0.2.2"], {"https://192.0.2.3": "no HTTP response"})
+    assert "Run on all 2 web targets" in page
     assert "1 Identify" in page and ">Web</div>" in page
 
 
@@ -143,30 +143,34 @@ def probe(url, live, status=None, title=""):
                    probe_title=title, engagement_id=0)
 
 
-def test_sites_httpx_has_checked(client):
-    """What doesn't lead anywhere is listed apart, but never what's in the scope as a URL or has been tested."""
+def test_targets_httpx_has_checked(client):
+    """Run on all leaves out what leads nowhere, but never what's in the scope as a URL or has been tested."""
     eid = make_engagement(client, name="Sites", scope="a.example.test\nb.example.test\n192.0.2.7\nhttps://gone.example.test")
     add(eid, probe(A, True, 200, "Shop"), probe("http://a.example.test", True, 301), probe(B, False), probe("https://gone.example.test", False),
         Finding(engagement_id=0, job_id=0, module="httpx", target="http://a.example.test", title="Web service: HTTP 301",
                 severity="info", detail="Status: 301\nRedirects to: https://a.example.test/"))
     page = client.get(f"/engagements/{eid}").text
-    data = site_data(page)
-    assert set(data["sites"]) == {A, "https://gone.example.test"}
-    assert set(data["others"]) == {"http://a.example.test", B, "http://b.example.test", "https://192.0.2.7", "http://192.0.2.7"}
-    assert data["left"] == "1 redirecting, 3 not checked by httpx, 1 with no response"
-    assert "Shop" in page and "redirects to https://a.example.test/" in page and "Not checked yet" not in page
+    main, out = menu(page, "whatweb")
+    assert set(main) == {A, "https://gone.example.test"}
+    assert out == {"http://a.example.test": f"redirects to {A}", B: "no HTTP response", **{u: "not checked by httpx" for u in (
+        "http://b.example.test", "https://192.0.2.7", "http://192.0.2.7")}}
+    assert "Run on all 2 web targets" in page and "2 web targets, and 5 more that Run on all leaves out." in page
+    assert f"{A} · HTTP 200 · Shop" in page
+    # They can still be run on one at a time, and then they're counted
+    res = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": B})
+    assert res.status_code == 200
     finished(eid, "nikto", B)
-    assert B in site_data(client.get(f"/engagements/{eid}").text)["sites"]
+    assert B in menu(client.get(f"/engagements/{eid}").text, "whatweb")[0]
 
 
-def test_a_redirect_elsewhere_stays_a_site(client):
+def test_a_redirect_elsewhere_is_not_left_out(client):
     eid = make_engagement(client, name="Redirect out", scope="a.example.test")
     add(eid, probe(A, True, 302), Finding(engagement_id=0, job_id=0, module="httpx", target=A, title="Web service", severity="info",
                                           detail="Redirects to: https://login.elsewhere.test/"))
-    assert A in site_data(client.get(f"/engagements/{eid}").text)["sites"]
+    assert A in menu(client.get(f"/engagements/{eid}").text, "whatweb")[0]
 
 
-def test_run_on_the_sites_ticked(client, site):
+def test_run_on_the_targets_ticked(client, site):
     url = f"/engagements/{site}/modules/wafw00f/run-all"
     res = client.post(url, data={"targets": f"{A}\n{B}"})
     assert res.status_code == 200 and res.json()["count"] == 2

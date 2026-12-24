@@ -6,26 +6,28 @@
 {% block content %}
 {# One tool: a row with its state, target and Run, above its options and command. Opening a section
    shows them for each of its tools; "Hide options" collapses a tool to its row (app.js). #}
-{% macro render_panel(p, sites=False) %}
+{% macro render_panel(p) %}
   {% set m = p.module %}
   {% set installed = m.installed() %}
   <div class="panel" id="panel-{{ p.key }}" data-module="{{ m.id }}" data-panel="{{ p.key }}" data-subset="{{ p.subset }}" data-engagement="{{ engagement.id }}" data-name="{{ m.name }}">
     <div class="tool-row">
       <span class="tool-name panel-title">{{ m.name }}</span>
-      <span class="tool-state">{% if p.status %}<a class="pill pill-{{ p.status_style or 'neutral' }} panel-status" data-live="status-{{ p.key }}"{% if p.last_job %} href="/jobs/{{ p.last_job }}" title="Open the last job: #{{ p.last_job }}"{% endif %}>{{ p.status }}</a>{% endif %}{% if sites %}<span class="site-state"></span>{% endif %}<span class="pill job-live" hidden></span>
+      <span class="tool-state">{% if p.status %}<a class="pill pill-{{ p.status_style or 'neutral' }} panel-status" data-live="status-{{ p.key }}"{% if p.last_job %} href="/jobs/{{ p.last_job }}" title="Open the last job: #{{ p.last_job }}"{% endif %}>{{ p.status }}</a>{% endif %}<span class="pill job-live" hidden></span>
         <button class="pill pill-pending warn-count" type="button" hidden></button></span>
       {% if not p.error %}
       <select name="target" class="target" aria-label="{{ m.name }} target">
-        {% for value in p.targets %}
+        {% for value in p.available %}
         <option value="{{ value }}">{{ '✓ ' if value in p.done }}{{ p.labels.get(value, value) }}{{ ' · ' + target_notes[value] if value in target_notes else '' }}{{ ' · ' + p.cms_notes[value] if p.cms_notes.get(value) else '' }}</option>
         {% endfor %}
+        {% if p.left_out %}<optgroup label="Not in Run on all">
+        {% for value, why in p.left_out.items() %}<option value="{{ value }}">{{ value }} · {{ why }}</option>
+        {% endfor %}</optgroup>{% endif %}
       </select>
       {% endif %}
       <button class="button tool-toggle" type="button" aria-expanded="false" aria-controls="body-{{ p.key }}"><span class="tool-toggle-text">Show options</span><span class="sr-only"> for {{ m.name }}</span><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       {% if not p.error %}
-      <div class="run-buttons"><span class="run-all-row">{% if p.run_all %}<button class="button run-all" type="button" title="{{ p.run_all }}" data-count="{{ p.targets|length }}"
-        {% if not installed or p.prepared.blocked %}disabled{% endif %}>Run on all {{ p.targets|length }}</button>{% endif %}</span>
-      {% if sites %}<button class="button run-sites" type="button" hidden {% if not installed or p.prepared.blocked %}disabled{% endif %}></button>{% endif %}
+      <div class="run-buttons"><span class="run-all-row">{% if p.run_all %}<button class="button run-all" type="button" title="{{ p.run_all }}" data-count="{{ p.available|length }}"{% if m.target_type == 'url' and p.subset != 'services' %} data-choose="1"{% endif %}
+        {% if not installed or p.prepared.blocked %}disabled{% endif %}>Run on all {{ p.available|length }}</button>{% endif %}</span>
       <button class="button run" type="button"
         {% if not installed %}disabled title="{{ m.name }} isn't installed"{% elif p.prepared.blocked %}disabled title="{{ p.prepared.blocked[0] }}"{% endif %}>Run</button></div>
       {% endif %}
@@ -56,7 +58,7 @@
       </label>
       {% endfor %}
       </div>
-      <div class="field-label command-label">Command</div>
+      <div class="field-label">Command</div>
       <div class="command-row"><pre class="preview">{{ p.command }}</pre>
         <button class="button copy" type="button" title="Copy command">Copy</button></div>
       <div class="warnings small">{% for w in p.prepared.warnings %}<div class="note">{{ w }}</div>{% endfor %}</div>
@@ -76,8 +78,8 @@
 {% endmacro %}
 
 {# The tools that have something to test, then the ones that don't, on one line that opens to say why. #}
-{% macro render_tools(panels, sites=False) %}
-  {% for p in panels if p.targets %}{{ render_panel(p, sites) }}{% endfor %}
+{% macro render_tools(panels) %}
+  {% for p in panels if p.targets %}{{ render_panel(p) }}{% endfor %}
   {% set idle = panels|rejectattr('targets')|list %}
   {% if idle %}
   <details class="not-applicable small muted">
@@ -109,34 +111,6 @@
     {% call section_head(id, label, '', about, panels) %}<span data-live="badge-{{ id }}">{% if badge[0] %}<span class="pill pill-{{ badge[1] }}">{{ badge[0] }}</span>{% endif %}</span>{% endcall %}
     <div class="svc-body" id="tools-{{ id }}">{{ render_tools(panels) }}</div>
   </div>
-{% endmacro %}
-
-{# The site every web tool runs on. app.js marks the chosen one (Sites). #}
-{% macro site_row(s) %}
-  <label class="site-row"><input type="radio" name="site" value="{{ s.url }}">
-    <span class="site-status">{% if s.status %}<span class="pill {{ 'pill-ok' if s.status < 400 else 'pill-pending' }}">{{ s.status }}</span>{% elif s.answered == False %}<span class="pill pill-neutral">none</span>{% endif %}</span>
-    <span class="site-name"><span class="mono">{{ s.url }}</span>{% if s.about or s.to %}<small>{{ s.about }}{{ ' · ' if s.about and s.to }}{{ 'redirects to ' + s.to if s.to }}</small>{% endif %}</span>
-    <span class="site-waf">{% if s.waf %}<span class="pill pill-danger">WAF: {{ s.waf }}</span>{% endif %}</span>
-    <span class="site-done"><progress value="{{ s.done }}" max="{{ s.tools or 1 }}" aria-hidden="true"></progress><small>{{ s.done }} of {{ s.tools }} tools run</small></span>
-    <span class="site-rate">{% if s.rate %}<a class="pill pill-pending" href="/engagements/{{ engagement.id }}/findings?{{ {'sev': 'unrated', 'host': s.host}|urlencode }}">{{ s.rate }} to rate</a>{% endif %}</span></label>
-{% endmacro %}
-{% macro site_picker(sites) %}
-  <div class="card site-card" id="sites">
-    <div class="site-head"><strong class="svc-title">Sites</strong> <span class="muted small">Choose one. Every tool below runs on it.</span><span class="spacer"></span>
-      <input type="search" id="site-filter" placeholder="Find a site" aria-label="Find a site" autocomplete="off" spellcheck="false" {% if sites.main|length < 8 %}hidden{% endif %}></div>
-    <div class="site-list" role="radiogroup" aria-label="Site to test" data-live="web-sites">
-      {% if not sites.main and not sites.apart %}<div class="site-tip muted small">No web targets in scope. Add a URL, hostname or IP to scope.</div>{% endif %}
-      {% if sites.main|length > 1 %}<label class="site-row site-all"><input type="radio" name="site" value="all"><span></span>
-        <span class="site-name"><strong>All {{ sites.main|length }} sites</strong><small>Each tool lists the sites and asks before it runs</small></span><span></span>
-        <span class="site-done"><progress value="{{ sites.runs_done }}" max="{{ sites.runs_total or 1 }}" aria-hidden="true"></progress><small>{{ sites.runs_done }} of {{ sites.runs_total }} runs done</small></span><span></span></label>{% endif %}
-      {% for s in sites.main %}{{ site_row(s) }}{% endfor %}
-      {% if not sites.probed and sites.main %}<div class="site-tip muted small">{{ 'Not checked yet: some of these may not exist. Run httpx, in Discovery, to see which ones answer.' if sites.guessed else 'Run httpx, in Discovery, to see what each one is and which ones redirect.' }}</div>{% endif %}
-      {% if sites.apart %}<div class="site-aparts">{% for label, group in sites.apart %}<details class="site-apart" data-apart="{{ group[0].state }}"><summary class="small">{{ group|length }} {{ label }}</summary>{% for s in group %}{{ site_row(s) }}{% endfor %}</details>{% endfor %}</div>{% endif %}
-    </div>
-    <script type="application/json" id="web-data" data-live="web-data">{{ sites.data|tojson }}</script>
-  </div>
-  <div class="site-now" id="site-now"><span class="muted">Testing</span> <strong class="mono" id="site-current"></strong> <button class="button small-button" type="button" id="site-change">Change</button>
-    <span class="spacer"></span><span class="muted small site-order">The stages are a suggested order. Run anything at any time.</span></div>
 {% endmacro %}
 
 <div id="engagement" data-id="{{ engagement.id }}"></div>
@@ -234,15 +208,14 @@
   <div class="svc-sections web-sections" data-anything-found="0">
     <div class="svc-overview">
       <h2 class="group-heading">{{ g.label }}</h2>
+      <span class="muted small" data-live="web-overview">{{ wx.targets }} web target{{ '' if wx.targets == 1 else 's' }}{% if wx.left_out %}, and {{ wx.left_out }} more that Run on all leaves out{% endif %}. <strong>{{ wx.runs_done }} of {{ wx.runs_total }}</strong> tool run{{ '' if wx.runs_total == 1 else 's' }} done, counting each tool once per target.</span>
     </div>
-    {{ site_picker(wx.sites) }}
     {% for sec in wx.sections %}
     {% set fam = sec.family %}
     <div class="card svc-section svc-closed" id="section-web-{{ fam.id }}" data-section="web-{{ fam.id }}" data-found="{{ '1' if sec.panels else '0' }}">
       {% call section_head('web-' + fam.id, fam.label, fam.icon, sec.about, sec.panels, loop.index) %}<span data-live="badge-web-{{ fam.id }}">{% set b = sec.badge %}{% if b[0] %}<span class="pill pill-{{ b[1] }}">{{ b[0] }}</span>{% endif %}</span>{% endcall %}
       <div class="svc-body" id="tools-web-{{ fam.id }}">
-        {{ render_tools(sec.panels, True) }}
-        {% if fam.id == 'cms' %}<div class="muted small site-no-cms" hidden>No CMS detected on this site.</div>{% endif %}
+        {{ render_tools(sec.panels) }}
         {% if sec.undetected %}
         <div class="web-undetected">
           <strong class="small">Not detected ({{ sec.undetected|length }})</strong>
@@ -264,7 +237,7 @@
 <dialog id="run-all-dialog" class="dialog" aria-labelledby="run-all-title">
   <h2 id="run-all-title" data-field="title"></h2>
   <p class="muted small" data-field="summary"></p>
-  <div class="field-label" data-field="targets-label">Targets</div>
+  <div class="field-label">Targets</div>
   <ul class="run-all-targets mono" data-field="targets" tabindex="0" aria-label="Targets"></ul>
   <div class="field-label">Options</div>
   <div class="run-all-options" data-field="options"></div>

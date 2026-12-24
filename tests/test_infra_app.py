@@ -218,16 +218,14 @@ def test_run_on_all_refusals(client):
     assert client.post(f"/engagements/{web}/modules/whatweb/run-all", data={}).status_code == 400
 
 
-def test_web_tools_run_on_ticked_sites_on_infra(client):
+def test_run_on_all_web_services_on_infra(client):
     eid = infra(client, "Infra web run all", scope="portal.example.test")
     discover(client, eid, target="portal.example.test", fixture="nmap.xml")
     page = client.get(f"/engagements/{eid}").text
-    # The same list of sites and stages as web engagements, instead of "Run on all"
-    assert 'id="sites"' in page and 'data-section="web-fingerprint"' in page
-    assert "Run on all" not in panel(page, "whatweb") and 'class="button run-sites"' in panel(page, "whatweb")
+    assert 'data-section="web-fingerprint"' in page and "Run on all 3 web targets" in panel(page, "whatweb")
     # testssl.sh's Web panel has the two HTTPS services; its TLS panel has none (SSH isn't TLS)
     https = ["https://portal.example.test", "https://portal.example.test:8443"]
-    assert offered(page, "testssl:web") == https
+    assert offered(page, "testssl:web") == https and "Run on all 2 web targets" in panel(page, "testssl:web")
     assert 'data-panel="testssl:services"' not in page and "No TLS services discovered yet" in page
     sites = offered(page, "whatweb")
     assert len(sites) == 3

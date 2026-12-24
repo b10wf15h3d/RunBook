@@ -35,6 +35,7 @@ from app.models import Activity, AuthProfile, Engagement, Finding, Job, ScopeEnt
 from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
 from app import auth, backup, export, toolcheck
+from app.sites import left_out
 from app.sections import infra_services_found, infra_sections, plain_section, sidebar, web_sections
 from app.views import SEVERITIES, engagement_rows, findings_view, map_view, run_again_link, services_view, tab_counts
 from modules.httpx import HttpxModule
@@ -307,13 +308,14 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
                                     if infra_services_found(session, engagement, in_scope_only=False) else
                                     "Run Nmap first. Infrastructure tools appear here once non-web services are found.")
             modules = [(m, subset) for m, subset in modules if m.target_type != "service" and subset != "services"]
+        apart = left_out(session, engagement) if group_id == "web" else {}
         for module, subset in modules:
-            group["panels"].append(_panel(session, engagement, module, subset))
+            group["panels"].append(_panel(session, engagement, module, subset, apart))
         if group_id == "infra" and kind == "infra" and not group["placeholder"]:
             # Infrastructure engagements: one section per kind of service the tools test
             group["sections"] = infra_sections(session, engagement, group["panels"])
         elif group_id == "web":
-            # The sites to choose from, and one section per kind of test, with progress
+            # One section per kind of test, with progress
             group["web_sections"] = web_sections(session, engagement, group["panels"])
         else:
             group["plain"] = plain_section(session, engagement, group["panels"])
@@ -594,14 +596,20 @@ def screenshots_page(engagement_id: int, request: Request, session: Session = De
                 screenshots=deduped, status_codes=sorted(status_codes_set))
 
 
-def _panel(session: Session, engagement: Engagement, module, subset: str = "") -> dict:
+def _panel(session: Session, engagement: Engagement, module, subset: str = "", apart: dict[str, str] | None = None) -> dict:
+    """apart: {web target: why it's left out of "Run on all"} (app/sites.py). Those come last in the menu."""
     targets = in_subset(target_choices(session, engagement, module), subset)
+    left = {t: apart[t] for t in targets if t in (apart or {})}
+    available = [t for t in targets if t not in left]
+    targets = available + list(left)
     label = run_all_label(engagement, module, subset)
     panel = {"module": module, "targets": targets, "error": "", "prepared": None, "options": [], "subset": subset,
+             "available": available, "left_out": left,
              "key": module.id + (f":{subset}" if subset else ""), "cms_notes": cms_notes(session, engagement, module),
              "labels": ({SWEEP_TARGET: f"All {len(targets) - 1} discovered {module.service_label} services"}
                         if module.sweep and targets else {}),
-             "run_all": "" if not label or len(targets) < 2 else
+             "run_all": "" if not label or len(available) < 2 else
+                        f"Run on all {len(available)} web targets" if label == "web" else
                         f"Run on all {len(targets)} discovered {label} services"}
     try:
         if targets:
@@ -937,17 +945,18 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
         if not module:
             raise HTTPException(404, "Unknown module")
         subset = str(form.get("subset", ""))
-        chosen = form.get("targets")      # web tools: the sites ticked in the confirmation, one per line
+        chosen = form.get("targets")      # web tools: the targets ticked in the confirmation, one per line
         if chosen is not None:
             offered = in_subset(target_choices(session, engagement, module), "web")
             targets = list(dict.fromkeys(str(chosen).split()))
             if module.target_type != "url" or not targets:
-                return JSONResponse({"error": "Choose at least one site"}, status_code=400)
+                return JSONResponse({"error": "Choose at least one target"}, status_code=400)
             gone = [t for t in targets if t not in offered]
             if gone:
                 return JSONResponse({"error": f"{module.name} isn't offered {', '.join(gone)}. Reload the page and "
                                               "choose again."}, status_code=409)
-        elif subset not in panel_subsets(engagement, module).values() or not run_all_label(engagement, module, subset):
+        elif (subset not in panel_subsets(engagement, module).values()
+              or run_all_label(engagement, module, subset) in ("", "web")):
             return JSONResponse({"error": f"{module.name} can't be run on all discovered services here"},
                                 status_code=400)
         submitted = _option_values(form)
@@ -980,7 +989,7 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
         job_ids = [create_job(session, engagement, module, target, submitted).id for target in plans]
         log_activity(session, engagement_id, "run on all",
                      f"{module.name}: {len(job_ids)} job(s) queued, one per "
-                     f"{run_all_label(engagement, module, subset) or 'web'} target (jobs #{job_ids[0]} to #{job_ids[-1]})")
+                     f"{run_all_label(engagement, module, subset)} target (jobs #{job_ids[0]} to #{job_ids[-1]})")
     for job_id in job_ids:
         runner.enqueue(job_id)
     return {"job_ids": job_ids, "count": len(job_ids)}

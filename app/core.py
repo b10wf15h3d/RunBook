@@ -301,13 +301,12 @@ def in_subset(targets: list[str], subset: str) -> list[str]:
 
 
 def run_all_label(engagement: Engagement, module: Module, subset: str = "") -> str:
-    """What "Run on all N discovered ... services" calls this panel's targets, or "" if not offered.
-    Web tools aren't: they run on the sites chosen in the Web group (app/sites.py)."""
+    """What "Run on all N discovered ... services" calls this panel's targets, or "" if not offered."""
     if module.sweep:
         return ""   # the sweep target already covers every service
     if module.target_type == "service" or subset == "services":
         return module.service_label or "/".join(module.service_names)
-    return ""
+    return "web" if module.target_type == "url" else ""
 
 
 @dataclass

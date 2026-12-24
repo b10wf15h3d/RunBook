@@ -75,7 +75,7 @@ def applicable(panels: list[dict]) -> list[dict]:
 def progress(panels: list[dict], every_target: bool = False) -> tuple[int, int]:
     """(tools run, applicable tools). With every_target, a tool counts once it has run on all its targets."""
     usable = applicable(panels)
-    return sum(1 for p in usable if (p["runs"] == len(p["targets"]) if every_target else p["runs"])), len(usable)
+    return sum(1 for p in usable if (p["runs"] == len(p["available"] or p["targets"]) if every_target else p["runs"])), len(usable)
 
 
 def progress_badge(done: int, total: int, started: bool) -> tuple[str, str]:
@@ -302,7 +302,7 @@ class WebSection:
     def targets(self) -> list[str]:
         seen: dict[str, None] = {}
         for p in self.panels:
-            for t in p["targets"]:
+            for t in p["available"]:
                 seen.setdefault(t, None)
         return list(seen)
 
@@ -321,7 +321,7 @@ class WebSection:
             return self.family.about
         if not self.panels:
             return "Run WhatWeb or httpx first. Each CMS scanner is offered where its CMS is detected."
-        # What was detected and by which tool. Where is shown when you choose a site.
+        # What was detected and by which tool. Where is shown in each tool's target menu.
         found: dict[str, None] = {}
         for p in self.panels:
             for note in p.get("cms_notes", {}).values():
@@ -338,15 +338,15 @@ class WebSection:
 
 
 def web_sections(session: Session, engagement: Engagement, panels: list[dict]) -> dict:
-    """The Web group in stages, with the sites to choose from (app/sites.py). Adds "runs", "status" and "status_style" to each panel.
+    """The Web group in stages. Adds "runs", "status" and "status_style" to each panel. Progress counts the targets
+    "Run on all" covers, not the ones it leaves out (app/sites.py).
     A CMS scanner with no detected target goes in its section's "Not detected" list instead of a panel."""
-    from app.sites import web_sites
     finished = finished_runs(session, engagement)
     sections = {f.id: WebSection(f) for f in WEB_FAMILIES}
     other = WebSection(WEB_OTHER)
     for panel in panels:
         targets = list(panel["targets"])
-        _set_status(panel, targets, finished, partial=True)
+        _set_status(panel, panel["available"] or targets, finished, partial=True)
         sec = sections.get(web_family_of(panel["module"]).id, other)
         if sec.family.id == "cms" and not targets:
             from app.core import CMS_LABELS
@@ -362,10 +362,10 @@ def web_sections(session: Session, engagement: Engagement, panels: list[dict]) -
     targets = {t for s in ordered if s.family.id != "cms" for t in s.targets}
     return {
         "sections": ordered,
-        "sites": web_sites(session, engagement, [p for s in ordered for p in s.panels]),
+        "left_out": len({t for s in ordered for p in s.panels for t in p["left_out"]}),
         "targets": len(targets),
-        "runs_done": sum(min(p["runs"], len(p["targets"])) for s in ordered for p in s.panels),
-        "runs_total": sum(len(p["targets"]) for s in ordered for p in s.panels),
+        "runs_done": sum(min(p["runs"], len(p["available"])) for s in ordered for p in s.panels),
+        "runs_total": sum(len(p["available"]) for s in ordered for p in s.panels),
     }
 
 

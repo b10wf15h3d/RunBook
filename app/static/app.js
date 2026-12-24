@@ -323,29 +323,28 @@
   }
 
   // --- module panels ------------------------------------------------------------
-  // Resolves to the targets if you press Queue, or null for Cancel or Esc. With sites ([{ value, text, done }],
-  // with All sites chosen), you tick the ones to run on; those already done start unticked.
-  function confirmRunAll(panel, btn, targets, authSel, sites, left) {
+  // Resolves to the targets if you press Queue, or null for Cancel or Esc. On web tools you can untick some
+  // (choose), and others says how many in the menu aren't listed.
+  function confirmRunAll(panel, btn, targets, authSel, choose, others) {
     const dialog = document.getElementById("run-all-dialog");
     const field = (name) => dialog.querySelector('[data-field="' + name + '"]');
     const queue = dialog.querySelector('[data-action="queue"]');
     const text = (o) => o.textContent.trim();
     const done = targets.filter((o) => text(o).startsWith("✓")).length;
+    field("title").textContent = btn.title.replace(/^Run/, "Run " + panel.dataset.name) + "?";
     const boxes = () => [...field("targets").querySelectorAll("input:checked")].map((b) => b.value);
-    field("title").textContent = sites ? "Run " + panel.dataset.name + " on which sites?" : btn.title.replace(/^Run/, "Run " + panel.dataset.name) + "?";
-    field("targets-label").textContent = sites ? "Sites" : "Targets";
-    field("targets").classList.toggle("choose", !!sites);
-    if (sites) field("summary").textContent = "One job per site, run one at a time." + (left ? " Left out: " + left + "." : "");
-    else field("summary").textContent = targets.length + " jobs, run one at a time." +
-      (done ? " " + (done === targets.length ? "It has already finished on all of them (✓)" : "It has already finished on " + done + " of them (✓)") + " and will run there again." : "");
-    field("targets").replaceChildren(...(sites || targets).map((o) => {
+    field("targets").classList.toggle("choose", choose);
+    field("summary").textContent = (choose ? "One job per target, run one at a time. Untick any you don't want." : targets.length + " jobs, run one at a time.") +
+      (done ? " " + (done === targets.length ? "It has already finished on all of them (✓)" : "It has already finished on " + done + " of them (✓)") + " and will run there again." : "") +
+      (others ? " Not listed: " + others + " in the menu that " + (others === 1 ? "leads" : "lead") + " elsewhere, didn't respond or " + (others === 1 ? "wasn't" : "weren't") + " checked." : "");
+    field("targets").replaceChildren(...targets.map((o) => {
       const li = document.createElement("li");
-      if (!sites) { li.textContent = text(o); return li; }
+      if (!choose) { li.textContent = text(o); return li; }
       const label = document.createElement("label"), box = document.createElement("input");
       box.type = "checkbox";
       box.value = o.value;
-      box.checked = !o.done;
-      label.append(box, " " + o.value + (o.done ? " · ✓ already done" : ""));
+      box.checked = true;
+      label.append(box, " " + text(o));
       li.append(label);
       return li;
     }));
@@ -358,8 +357,8 @@
     field("login").textContent = (authSel && authSel.value ? "None. The profile you chose isn't used: j" : "None. J") +
       "obs started this way never use an authentication profile.";
     const count = () => {
-      const n = sites ? boxes().length : targets.length;
-      queue.textContent = n ? "Queue " + n + " job" + (n === 1 ? "" : "s") : "Choose a site";
+      const n = choose ? boxes().length : targets.length;
+      queue.textContent = n ? "Queue " + n + " job" + (n === 1 ? "" : "s") : "Choose a target";
       queue.disabled = !n;
     };
     field("targets").onchange = count;
@@ -368,14 +367,12 @@
       let ok = false;
       queue.onclick = () => { ok = true; dialog.close(); };
       dialog.querySelector('[data-action="cancel"]').onclick = () => dialog.close();
-      dialog.onclose = () => resolve(!ok ? null : sites ? boxes() : targets.map((o) => o.value));
+      dialog.onclose = () => resolve(!ok ? null : choose ? boxes() : targets.map((o) => o.value));
       dialog.showModal();
       field("targets").scrollTop = 0;
       dialog.querySelector('[data-action="cancel"]').focus();
     });
   }
-
-  let siteChoices = () => ({ sites: [], left: "" });      // set by Sites
 
   function bindPanel(panel, onQueued) {
     const engagement = panel.dataset.engagement;
@@ -453,50 +450,28 @@
         notInstalled.hidden = data.installed;
         runBtn.disabled = !canRun();
         showRunTitle(!data.installed ? "Not installed" : data.blocked[0]);
-        panel.querySelectorAll(".run-all, .run-sites").forEach((all) => { all.disabled = !canRun(); });
+        const all = panel.querySelector(".run-all");
+        if (all) all.disabled = !canRun();
       } catch (e) {
         if (mine === seq) scopeState.textContent = "Couldn't reach RunBook: " + e.message;
       }
     }
-
-    // With All sites chosen: tick the sites, then one job for each.
-    panel.addEventListener("click", async (ev) => {
-      const btn = ev.target.closest(".run-sites");
-      if (!btn || btn.disabled) return;
-      const data = values();
-      delete data.target;
-      delete data.auth;          // always unauthenticated
-      const choice = siteChoices(panel);
-      const chosen = await confirmRunAll(panel, btn, [], authSel, choice.sites, choice.left);
-      if (!chosen) return;
-      data.targets = chosen.join("\n");
-      runError.textContent = "";
-      btn.disabled = true;
-      const label = btn.textContent;
-      try {
-        const res = await post("/engagements/" + engagement + "/modules/" + moduleId + "/run-all", data);
-        btn.textContent = "Queued " + res.count;
-        setTimeout(() => { btn.textContent = label; btn.disabled = !canRun(); }, 3000);
-        onQueued(res.job_ids[0]);
-      } catch (e) {
-        runError.textContent = e.message;
-        btn.disabled = !canRun();
-      }
-    });
 
     // "Run on all": delegated, because the button is replaced when the number of services changes.
     // Shows every target and option first; what the dialog lists is what's sent and queued.
     panel.addEventListener("click", async (ev) => {
       const btn = ev.target.closest(".run-all");
       if (!btn || btn.disabled) return;
-      const targets = [...target.options];
+      const choose = !!btn.dataset.choose;
+      const targets = [...target.options].filter((o) => o.parentElement === target);   // not those "Not in Run on all"
       const data = values();
       delete data.target;
       delete data.auth;          // Run on all is always unauthenticated
-      data.expected_count = targets.length;
-      data.expected_targets = targets.map((o) => o.value).join("\n");
       data.subset = panel.dataset.subset || "";
-      if (!(await confirmRunAll(panel, btn, targets, authSel))) return;
+      const chosen = await confirmRunAll(panel, btn, targets, authSel, choose, target.options.length - targets.length);
+      if (!chosen) return;
+      if (choose) data.targets = chosen.join("\n");
+      else { data.expected_count = chosen.length; data.expected_targets = chosen.join("\n"); }
       runError.textContent = "";
       btn.disabled = true;
       const label = btn.textContent;
@@ -512,8 +487,6 @@
     });
 
     target.addEventListener("change", () => refresh(true));
-    // Another site was chosen (Sites): keep the options, but never carry a login over to another site.
-    target.addEventListener("site", () => { if (authSel) authSel.value = ""; refresh(false); });
     panel.querySelectorAll("select.opt").forEach((s) => s.addEventListener("change", () => refresh(false)));
     if (authSel) authSel.addEventListener("change", () => refresh(false));
 
@@ -539,7 +512,7 @@
           preview.textContent = res.command;
         }
         runBtn.textContent = "Queued #" + res.job_id;
-        setTimeout(() => { runBtn.textContent = panel.dataset.runLabel || "Run"; }, 2000);
+        setTimeout(() => { runBtn.textContent = "Run"; }, 2000);
         onQueued(res.job_id);
       } catch (e) {
         runError.textContent = e.message;
@@ -876,152 +849,6 @@
     panel.querySelector(".tool-toggle-text").textContent = open ? "Hide options" : "Show options";
   }
 
-  // The Sites list: one site is chosen for every web tool. The server lists the sites and what each tool has done
-  // on them (#web-data); this marks the choice and shows each tool and stage for it.
-  // The whole Web group is replaced when its tools change (a CMS is detected, or Nmap finds the first web service),
-  // so nothing in it is kept between calls, and its events are handled on the layout around it.
-  function Sites(engagementId, onPick) {
-    const layout = document.getElementById("run-layout");
-    const key = "runbook-site-" + engagementId;
-    const byId = (id) => document.getElementById(id);
-    const here = () => !!byId("sites");
-    let site = store.get(key) || "", data = { sites: [], others: [], left: "", tools: {} }, search = "";
-
-    const h = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text) el.textContent = text; return el; };
-    const all = () => site === "all";
-    const isDone = (info) => info.done.length === info.targets.length;
-    const infoFor = (panel, url) => (data.tools[panel.dataset.panel] || {})[url];
-
-    function read() {
-      data = JSON.parse(byId("web-data").textContent);
-      const known = [...data.sites, ...data.others];
-      if (all() ? data.sites.length < 2 : !known.includes(site)) site = data.sites[0] || data.others[0] || "";
-    }
-    // The site a target is on: itself, or for a CMS found beneath a site, that site.
-    function siteOf(target) {
-      for (const sites of Object.values(data.tools)) {
-        for (const [url, info] of Object.entries(sites)) if (info.targets.includes(target)) return url;
-      }
-      return "";
-    }
-    function pill(cls, text, href, title) {
-      const el = h(href ? "a" : "span", "pill " + cls, text);
-      if (href) { el.href = href; el.title = title; }
-      return el;
-    }
-
-    function showPanel(panel) {
-      const cms = panel.closest('[data-section="web-cms"]');
-      const select = panel.querySelector("select.target"), state = panel.querySelector(".site-state");
-      const run = panel.querySelector(".run"), runSites = panel.querySelector(".run-sites");
-      const label = panel.querySelector(".command-label");
-      if (!select || !state) return null;
-      const on = all() ? data.sites.map((u) => infoFor(panel, u)).filter(Boolean) : [infoFor(panel, site)].filter(Boolean);
-      panel.classList.toggle("site-na", !on.length);
-      panel.hidden = !!cms && !on.length;
-      state.replaceChildren();
-      run.hidden = all() || !on.length;
-      runSites.hidden = !all() || !on.length;
-      if (!on.length) {
-        state.append(h("span", "muted small", panel.dataset.module === "testssl" ? "Needs an https:// site" : "Not offered on this site"));
-        return { offered: 0, done: 0 };
-      }
-      const targets = on.flatMap((i) => i.targets), done = on.filter(isDone).length;
-      // The menu is only needed when there's more than one place to test here: a CMS found on several paths.
-      [...select.options].forEach((o) => { o.hidden = o.disabled = !targets.includes(o.value); });
-      select.classList.toggle("needed", !all() && (targets.length > 1 || targets[0] !== site));
-      if (!targets.includes(select.value)) { select.value = targets[0]; select.dispatchEvent(new Event("site")); }
-      label.textContent = all() ? "Command, for " + select.value + " as an example" : "Command";
-      if (all()) {
-        state.append(pill(done === on.length ? "pill-ok" : done ? "pill-pending" : "pill-neutral", (done === on.length ? "✓ " : "") + done + " of " + on.length + " site" + (on.length === 1 ? "" : "s")));
-        runSites.textContent = "Run on " + targets.length;
-      } else {
-        const info = on[0], job = info.job ? "/jobs/" + info.job : "";
-        state.append(isDone(info) ? pill("pill-ok", "✓ done", job, "Open the last job: #" + info.job)
-          : info.done.length ? pill("pill-pending", "done on " + info.done.length + " of " + info.targets.length, job, "Open the last job: #" + info.job) : pill("pill-neutral", "not run"));
-        if (info.rate) state.append(pill("pill-pending", info.rate + " to rate", job, "Rate them on job #" + info.job + "'s page"));
-        const text = isDone(info) ? "Run again" : "Run";
-        if (!/^Queued/.test(run.textContent)) run.textContent = text;
-        panel.dataset.runLabel = text;
-        run.classList.toggle("again", isDone(info));
-      }
-      return { offered: on.length, done };
-    }
-
-    // Each stage and its shortcut: how many of its tools have run on the chosen site, or runs over all of them.
-    function showStage(section) {
-      const counts = [...section.querySelectorAll(".panel")].map(showPanel).filter(Boolean);
-      const total = all() ? counts.reduce((n, c) => n + c.offered, 0) : counts.filter((c) => c.offered).length;
-      const done = all() ? counts.reduce((n, c) => n + c.done, 0) : counts.filter((c) => c.offered && c.done).length;
-      const id = section.dataset.section, complete = total > 0 && done === total;
-      const badge = document.querySelector('[data-live="badge-' + id + '"]');
-      const text = !total ? (id === "web-cms" ? "No CMS detected" : "Nothing to run") : done + " of " + total + (all() ? " runs done" : " done");
-      badge.replaceChildren(pill(complete ? "pill-ok" : total && done ? "pill-pending" : "pill-neutral", (complete ? "✓ " : "") + text));
-      const step = section.querySelector(".step");
-      if (!step.dataset.n) step.dataset.n = step.textContent;
-      step.textContent = complete ? "✓" : step.dataset.n;
-      step.classList.toggle("done", complete);
-      const none = section.querySelector(".site-no-cms");
-      if (none) none.hidden = total > 0;
-      const count = document.querySelector('#run-nav-list [data-nav="' + id + '"] .count');
-      if (count) { count.textContent = total ? done + "/" + total : "–"; count.className = "count nav-" + (!total ? "neutral" : complete ? "ok" : "pending"); }
-      return total > 0 && !complete;
-    }
-    const stages = () => [...layout.querySelectorAll(".web-sections .svc-section")];
-
-    function render() {
-      if (!here()) return;
-      read();
-      byId("sites").querySelectorAll('input[name="site"]').forEach((r) => {
-        r.checked = r.value === site;
-        r.closest(".site-row").classList.toggle("on", r.checked);
-        if (r.checked && r.closest("details")) r.closest("details").open = true;
-      });
-      byId("site-now").hidden = !site;
-      byId("site-current").textContent = all() ? "all " + data.sites.length + " sites" : site;
-      stages().forEach(showStage);
-      layout.querySelectorAll(".step.now").forEach((s) => s.classList.remove("now"));
-      const next = stages().find((s) => s.dataset.section === firstToDo());
-      if (next) next.querySelector(".step").classList.add("now");
-      findSites();
-    }
-    // The first stage with something left to run
-    function firstToDo() {
-      const found = stages().find((s) => { const c = s.querySelector('[data-live^="badge-"] .pill'); return c && !c.classList.contains("pill-ok") && / of /.test(c.textContent); });
-      return found ? found.dataset.section : "";
-    }
-    function pick(url, byHand) {
-      if (!url || url === site) return;
-      site = url;
-      store.set(key, site);
-      render();
-      onPick(byHand);
-    }
-    function findSites() {
-      const card = byId("sites"), find = byId("site-filter");
-      if (find.value !== search) find.value = search;
-      const text = search.trim().toLowerCase();
-      card.querySelectorAll(".site-row").forEach((row) => {
-        row.classList.toggle("filter-hide", !!text && !row.classList.contains("site-all") && !row.textContent.toLowerCase().includes(text));
-      });
-      if (text) card.querySelectorAll("details.site-apart").forEach((d) => { d.open = [...d.querySelectorAll(".site-row")].some((r) => !r.classList.contains("filter-hide")); });
-    }
-    layout.addEventListener("change", (ev) => { if (ev.target.name === "site") pick(ev.target.value, true); });
-    layout.addEventListener("input", (ev) => { if (ev.target.id === "site-filter") { search = ev.target.value; findSites(); } });
-    layout.addEventListener("click", (ev) => {
-      if (!ev.target.closest("#site-change")) return;
-      byId("sites").scrollIntoView({ block: "start" });
-      const on = byId("sites").querySelector('input[name="site"]:checked');
-      if (on) on.focus({ preventScroll: true });
-    });
-    siteChoices = (panel) => ({ left: data.left, sites: data.sites.flatMap((u) => {
-      const info = infoFor(panel, u);
-      return info ? info.targets.map((t) => ({ value: t, done: info.done.includes(t) })) : [];
-    }) });
-    render();
-    return { render, pick, siteOf, firstToDo, here, runsHere: (panel, target) => all() || panel.querySelector("select.target").value === target };
-  }
-
   function RunTab(engagementId) {
     const layout = document.getElementById("run-layout");
     const nav = document.getElementById("run-nav-list");
@@ -1047,25 +874,10 @@
     // The tools on the page at the last render. With a saved state, those already here keep it.
     let known = new Set(savedTools ? [...layout.querySelectorAll(".panel")].map((p) => p.dataset.panel) : []);
 
-    let lastJobs = null;
-    const sites = Sites(engagementId, (byHand) => {
-      const card = document.getElementById("sites"), before = card.getBoundingClientRect().top;
-      if (byHand) { const next = sites.firstToDo(); opened = new Set(next ? [next] : []); markCurrent(next); }
-      save();
-      // Closing a section above the list would move it, so keep it where it was clicked.
-      if (byHand) window.scrollBy(0, card.getBoundingClientRect().top - before);
-      if (lastJobs) showJobs(lastJobs);
-    });
-    // Web engagements only: until something is opened or closed, the first stage with something left to run is open.
-    if (!saved && !opened.size && !layout.querySelector('[data-group="infra"]') && sites.firstToDo()) opened.add(sites.firstToDo());
-    // A stage opens to one line per tool, so what's done and what isn't fits on the screen.
-    const compact = (panel) => !!panel.closest(".web-sections");
-
     const allOpen = () => sections().every((s) => opened.has(s.dataset.section));
 
     function expandTools(section) {
       panelsIn(section).forEach((p) => {
-        if (compact(p)) return;
         if (hidden.has(p.dataset.panel)) expanded.delete(p.dataset.panel); else expanded.add(p.dataset.panel);
       });
     }
@@ -1205,7 +1017,6 @@
 
     // Marks the tools, sections and shortcuts with a job running or waiting.
     function showJobs(data) {
-      lastJobs = data;
       const jobs = [...data.queued, ...(data.running ? [data.running] : [])];
       const mark = (pill, state) => {
         if (!pill) return;
@@ -1219,8 +1030,7 @@
         const same = layout.querySelectorAll('.panel[data-module="' + panel.dataset.module + '"]').length > 1;
         const targets = [...panel.querySelectorAll("select.target option")].map((o) => o.value);
         // testssl.sh can have two panels: the job belongs to the one offering its target.
-        jobs.forEach((j) => { if (j.module_id === panel.dataset.module && (!same || targets.includes(j.target)) &&
-          (!compact(panel) || sites.runsHere(panel, j.target))) state = j.status; });
+        jobs.forEach((j) => { if (j.module_id === panel.dataset.module && (!same || targets.includes(j.target))) state = j.status; });
         mark(panel.querySelector(".job-live"), state);
         const section = panel.closest(".svc-section");
         if (section && state && forSection[section.dataset.section] !== "running") forSection[section.dataset.section] = state;
@@ -1275,7 +1085,6 @@
       save();
       const select = panel.querySelector("select.target"), target = params.get("target");
       const offered = select && target && [...select.options].some((o) => o.value === target);
-      if (offered && compact(panel)) sites.pick(sites.siteOf(target));
       if (params.get("again")) setUpAgain(panel, select, target, offered, params);
       else if (offered) {
         select.value = target;
@@ -1288,8 +1097,7 @@
 
     function render() {
       // A tool that wasn't there before, because Nmap has just found something for it, starts expanded.
-      sites.render();
-      const now = [...layout.querySelectorAll(".panel")].filter((p) => !compact(p)).map((p) => p.dataset.panel);
+      const now = [...layout.querySelectorAll(".panel")].map((p) => p.dataset.panel);
       now.forEach((id) => { if (!known.has(id) && !hidden.has(id)) expanded.add(id); });
       known = new Set(now);
       applyMissing();
