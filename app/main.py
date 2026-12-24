@@ -16,8 +16,11 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, Response, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as AnyHTTPException
 from sqlmodel import Session, col, func, select
 
 from app.config import settings
@@ -33,7 +36,7 @@ from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
 from app import auth, backup, export, toolcheck
 from app.sections import infra_services_found, infra_sections, plain_section, sidebar, web_sections
-from app.views import SEVERITIES, findings_view, map_view, services_view, tab_counts
+from app.views import SEVERITIES, engagement_rows, findings_view, map_view, services_view, tab_counts
 from modules.httpx import HttpxModule
 
 APP_DIR = Path(__file__).resolve().parent
@@ -101,6 +104,30 @@ def all_engagements(session: Session) -> list[Engagement]:
     return list(session.exec(select(Engagement).order_by(col(Engagement.start_date).desc())))
 
 
+def _wants_page(request: Request) -> bool:
+    """Whether a browser is opening an address, rather than RunBook's own scripts or curl asking for data."""
+    return "text/html" in request.headers.get("accept", "")
+
+
+@app.exception_handler(AnyHTTPException)
+async def http_error(request: Request, exc: AnyHTTPException):
+    """A page that doesn't exist, or no longer does, says so with a way back. Scripts still get JSON."""
+    if exc.status_code == 404 and _wants_page(request):
+        what = exc.detail if exc.detail and exc.detail != "Not Found" else "Page not found"
+        response = page(request, "not_found.html", what=what)
+        response.status_code = 404
+        return response
+    return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_address(request: Request, exc: RequestValidationError):
+    """An address that can't exist, such as /engagements/abc, is not found either."""
+    if request.method == "GET" and _wants_page(request):
+        return await http_error(request, AnyHTTPException(404))
+    return await request_validation_exception_handler(request, exc)
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
     return Response(status_code=204)
@@ -111,14 +138,10 @@ def favicon():
 @app.get("/")
 def index(request: Request, session: Session = Depends(get_session)):
     engagements = all_engagements(session)
-    counts = {e.id: len(scope_entries(session, e.id)) for e in engagements}
-    jobs = list(session.exec(select(Job.engagement_id, Job.status)))
-    job_counts = {e.id: sum(1 for eid, _ in jobs if eid == e.id) for e in engagements}
-    active = {eid for eid, status in jobs if status in ACTIVE}
     error_id = request.query_params.get("engagement", "")
     error_engagement = next((e for e in engagements if str(e.id) == error_id), None)
-    return page(request, "index.html", engagements=engagements, counts=counts, job_counts=job_counts,
-                active=active, evidence_roots={e.id: engagement_folder(e) for e in engagements},
+    return page(request, "index.html", engagements=engagements, rows=engagement_rows(session, engagements),
+                evidence_roots={e.id: engagement_folder(e) for e in engagements},
                 deleted=request.query_params.get("deleted", ""),
                 evidence=request.query_params.get("evidence", ""),
                 delete_error=request.query_params.get("delete_error", ""), error_engagement=error_engagement,
@@ -148,8 +171,8 @@ def new_engagement(request: Request):
 def _edit_page(request: Request, session: Session, engagement: Engagement, values: dict, errors: list[str]):
     """The Edit page: the engagement's details, and Delete engagement below them."""
     jobs = session.exec(select(func.count(Job.id)).where(Job.engagement_id == engagement.id)).one()
-    return page(request, "engagement_form.html", engagement=engagement, values=values, errors=errors,
-                job_count=jobs, evidence_root=engagement_folder(engagement),
+    return page(request, "engagement_form.html", engagement=engagement, engagements=all_engagements(session), tab="edit",
+                counts=tab_counts(session, engagement.id), values=values, errors=errors, job_count=jobs, evidence_root=engagement_folder(engagement),
                 delete_error=request.query_params.get("delete_error", ""))
 
 
@@ -639,7 +662,8 @@ def activity_page(engagement_id: int, request: Request, session: Session = Depen
     engagement = get_engagement(session, engagement_id)
     rows = list(session.exec(select(Activity).where(Activity.engagement_id == engagement_id)
                              .order_by(col(Activity.id).desc()).limit(1000)))
-    return page(request, "activity.html", engagement=engagement, engagements=all_engagements(session), rows=rows)
+    return page(request, "activity.html", engagement=engagement, engagements=all_engagements(session), rows=rows,
+                tab="activity", counts=tab_counts(session, engagement_id))
 
 
 @app.get("/activity")
@@ -967,6 +991,27 @@ def _job_summary(job: Job) -> dict:
             "summary": job.summary, "parse_status": job.parse_status}
 
 
+def _option_labels(module, chosen: dict) -> list[tuple[str, str]]:
+    """A job's options as its tool's panel words them. An option or choice the module no longer has (such as
+    a wordlist that was removed) is shown as it was saved."""
+    known = {o.name: o for o in module.options()} if module else {}
+    labels = []
+    for name, value in chosen.items():
+        option = known.get(name)
+        choice = next((c.label for c in option.choices if c.value == value), value) if option else value
+        labels.append((option.label if option else name, choice))
+    return labels
+
+
+def _took(job: Job) -> str:
+    """How long a job ran, or has been running: "6m 12s"."""
+    if not job.started_at:
+        return ""
+    seconds = max(0, int(((job.finished_at or datetime.now()) - job.started_at).total_seconds()))
+    hours, minutes = seconds // 3600, seconds % 3600 // 60
+    return (f"{hours}h " if hours else "") + (f"{minutes}m " if seconds >= 60 else "") + f"{seconds % 60}s"
+
+
 @app.get("/jobs/{job_id}")
 def job_page(job_id: int, request: Request, session: Session = Depends(get_session)):
     job = session.get(Job, job_id)
@@ -988,8 +1033,9 @@ def job_page(job_id: int, request: Request, session: Session = Depends(get_sessi
             except json.JSONDecodeError:
                 continue
     return page(request, "job.html", job=job, engagement=engagement, engagements=all_engagements(session),
+                tab="jobs", counts=tab_counts(session, engagement.id),
                 module=get_module(job.module), command=command_text(json.loads(job.command)),
-                options=json.loads(job.options), files=files, findings=findings, screenshots=screenshots,
+                options=_option_labels(get_module(job.module), json.loads(job.options)), took=_took(job), files=files, findings=findings, screenshots=screenshots,
                 session_checks=checks)
 
 

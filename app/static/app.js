@@ -222,6 +222,34 @@
     });
   });
 
+  // --- menus (Export, and ⋯ on the engagements list): close on a choice, a click elsewhere or Escape ---
+  const openMenus = () => document.querySelectorAll("details.menu[open]");
+  document.addEventListener("click", (ev) => openMenus().forEach((menu) => {
+    if (!menu.contains(ev.target) || ev.target.closest(".menu-item")) menu.open = false;
+  }));
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") openMenus().forEach((menu) => { menu.open = false; menu.querySelector("summary").focus(); });
+  });
+
+  // Engagements list: keep the jobs and findings current while the page is in view.
+  function initIndex() {
+    setInterval(async () => {
+      if (document.hidden || !document.querySelector("[data-live]")) return;
+      try {
+        const res = await fetch("/");
+        const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        document.querySelectorAll("[data-live]").forEach((el) => {
+          const fresh = doc.querySelector('[data-live="' + el.dataset.live + '"]');
+          if (fresh && fresh.innerHTML !== el.innerHTML) el.innerHTML = fresh.innerHTML;
+        });
+        document.querySelectorAll("button.delete-engagement").forEach((btn) => {
+          const fresh = doc.querySelector('button.delete-engagement[data-id="' + btn.dataset.id + '"]');
+          if (fresh) { btn.dataset.active = fresh.dataset.active; btn.dataset.jobs = fresh.dataset.jobs; }
+        });
+      } catch (e) { /* RunBook may be restarting */ }
+    }, 4000);
+  }
+
   // --- delete from the engagements list ---------------------------------------------
   const deleteDialog = document.getElementById("delete-dialog");
   if (deleteDialog) {
@@ -416,7 +444,7 @@
   function LiveJob() {
     const $ = (id) => document.getElementById(id);
     const out = $("live-output");
-    if (!out) return null;
+    if (!out || !$("live-title")) return null;     // a job's own page shows that job, not the running one
     const dock = $("dock");           // null on the Jobs tab, whose terminal is always open
     const title = $("live-title"), status = $("live-status"), note = $("live-queue");
     const stopBtn = $("live-stop"), pauseBtn = $("live-pause");
@@ -685,15 +713,7 @@
         });
       } catch (e) { /* the counts catch up on the next change */ }
     };
-    document.addEventListener("click", (ev) => {
-      if (ev.target.id === "findings-reload") location.reload();
-      const menu = document.getElementById("export-menu");
-      if (menu.open && (!menu.contains(ev.target) || ev.target.closest(".menu-item"))) menu.open = false;
-    });
-    document.addEventListener("keydown", (ev) => {
-      const menu = document.getElementById("export-menu");
-      if (ev.key === "Escape" && menu.open) { menu.open = false; menu.querySelector("summary").focus(); }
-    });
+    document.addEventListener("click", (ev) => { if (ev.target.id === "findings-reload") location.reload(); });
   }
 
   // --- Run tab: sections, tools, the sidebar and its filter ---------------------------------
@@ -1187,12 +1207,27 @@
   }
 
   // --- job page -----------------------------------------------------------------
-  function initJob(jobId, active) {
+  function initJob(engagementId, jobId, active) {
     const consoleView = Console(document.getElementById("live-output"), document.getElementById("live-pause"));
     const stop = document.getElementById("job-stop");
     if (stop) stop.addEventListener("click", async () => { try { await post("/jobs/" + jobId + "/stop"); } catch (e) { alert(e.message); } });
+    // A job that hasn't started yet: reload when it does, for its start time and output.
+    const waiting = document.getElementById("job-status").textContent === "queued";
+    const tab = initTab(engagementId, { onStatus: (data) => {
+      if (!data.running || data.running.id !== jobId) return;
+      if (waiting) { location.reload(); return; }
+      const took = document.getElementById("job-took");
+      if (took && data.running.elapsed !== null) took.textContent = duration(Math.max(0, data.running.elapsed));
+    } });
+    afterSave = tab.poll;
     consoleView.attach(jobId, () => { if (active) setTimeout(() => location.reload(), 600); });
     bindTriage(document);
+    document.getElementById("copy-command").addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      try { await navigator.clipboard.writeText(document.getElementById("job-command").textContent); btn.textContent = "Copied"; }
+      catch (e) { btn.textContent = "Select and copy"; }
+      setTimeout(() => { btn.textContent = "Copy"; }, 1500);
+    });
   }
 
   // Services and Findings tabs: live counts, and fresh content when a job finishes.
@@ -1226,5 +1261,5 @@
     document.getElementById("shot-grid").style.gridTemplateColumns = "repeat(auto-fill, minmax(" + size + "px, 1fr))";
   }
 
-  window.RunBook = { initEngagement, initJobs, initJob, initTab: initTabPage, initFindings, ansiToHtml, filterShots, resizeShots };
+  window.RunBook = { initIndex, initEngagement, initJobs, initJob, initTab: initTabPage, initFindings, ansiToHtml, filterShots, resizeShots };
 })();

@@ -1,28 +1,52 @@
 {% extends "base.html" %}
+{% from "_severity.html" import severity_select %}
 {% block title %}Job #{{ job.id }} · RunBook{% endblock %}
+{% block tabs %}{% include "_tabs.html" %}{% endblock %}
+{% block wrap_class %} wrap-run{% endblock %}
 {% block content %}
-<section class="card">
+{% set tool = module.name if module else job.module %}
+<div class="job-head">
+  <a class="small" href="/engagements/{{ engagement.id }}/jobs">&larr; All jobs</a>
   <div class="row">
-    <a href="/engagements/{{ engagement.id }}">&larr; {{ engagement.name }}</a>
-  </div>
-  <div class="row">
-    <h1>Job #{{ job.id }} · {{ module.name if module else job.module }} · <span class="mono">{{ job.target }}</span></h1>
+    <h1>Job #{{ job.id }} · {{ tool }}</h1>
+    <span class="mono">{{ job.target }}</span>
     <span class="pill status-{{ job.status }}" id="job-status">{{ job.status }}</span>
     {% if job.auth_name %}<span class="pill pill-accent" title="Ran with this authentication profile">🔒 {{ job.auth_name }}{{ ' (Burp keeps the session)' if job.auth_mode == 'burp' }}</span>{% endif %}
     {% if job.session_failed_at %}<span class="pill pill-danger">Session expired during the job</span>{% endif %}
     <span class="spacer"></span>
-    {% if job.status in ('queued', 'running') %}<button class="button" id="job-stop" type="button">Stop</button>{% endif %}
+    <span class="save-status small" id="save-status" role="status"></span>
+    {% if job.status in ('queued', 'running') %}<button class="button danger" id="job-stop" type="button">Stop</button>{% endif %}
   </div>
-  <div class="field-label">Command (saved to command.txt)</div>
-  <pre class="preview">{{ command }}</pre>
-  <div class="meta small muted">
-    Options: {% for k, v in options.items() %}{{ k }}={{ v }}{{ ', ' if not loop.last }}{% endfor %}<br>
-    Queued {{ job.created_at.strftime('%d %b %Y %H:%M:%S') }}{% if job.started_at %} · started {{ job.started_at.strftime('%H:%M:%S') }}{% endif %}{% if job.finished_at %} · finished {{ job.finished_at.strftime('%H:%M:%S') }}{% endif %}{% if job.exit_code is not none %} · exit code {{ job.exit_code }}{% endif %}<br>
-    {% if job.folder %}Evidence folder: <span class="mono">{{ job.folder }}</span>{% endif %}
-  </div>
-  {% if job.summary %}<div class="note {{ 'note-danger' if job.parse_status == 'failed' else '' }}">{{ job.summary }}</div>{% endif %}
+  {% if job.summary %}{% if job.parse_status == 'failed' or job.status == 'failed' %}<div class="note note-danger">{{ job.summary }}</div>
+  {% elif job.parse_status == 'empty' %}<div class="note">{{ job.summary }}</div>
+  {% else %}<p class="job-summary">{{ job.summary }}</p>{% endif %}{% endif %}
   {% if job.error %}<pre class="note note-danger">{{ job.error }}</pre>{% endif %}
+</div>
+
+<div class="job-layout">
+<div class="job-main">
+{% if findings %}
+<section class="card table-card">
+  <div class="row card-head"><span class="panel-title">Findings from this job</span><span class="count">{{ findings|length }}</span>
+    <span class="spacer"></span><a class="small" href="/engagements/{{ engagement.id }}/findings?module={{ job.module|urlencode }}&amp;sev={{ SEVERITIES|join(',') }}">All findings from {{ tool }}</a></div>
+  <table class="table findings job-findings">
+    <thead><tr><th class="col-severity">Severity</th><th>Finding</th><th class="col-triage">Triage</th></tr></thead>
+    <tbody>
+    {% for f in findings %}
+    <tr>
+      <td>{{ severity_select(f.id, False, f.rated_severity, f.severity, f.title) }}</td>
+      <td><details><summary>{{ f.title }}</summary><pre class="detail">{{ f.detail }}</pre></details>
+        {% if f.after_session_expired %}<span class="pill pill-pending" title="Reported at {{ f.found_at.strftime('%H:%M:%S') }}, after the session was last confirmed logged in">after session expired · {{ f.found_at.strftime('%H:%M') }}</span>{% endif %}
+        {% if f.target != job.target %}<div class="muted small finding-meta">{{ f.target }}</div>{% endif %}</td>
+      <td><select class="triage" data-id="{{ f.id }}" aria-label="Triage">
+        {% for key, label in TRIAGE.items() %}<option value="{{ key }}" {% if f.triage == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
 </section>
+{% endif %}
 
 <section class="card">
   <div class="row">
@@ -30,7 +54,7 @@
     <span class="spacer"></span>
     <button class="button" id="live-pause" type="button">Pause scroll</button>
   </div>
-  <pre class="console" id="live-output"></pre>
+  <pre class="console" id="live-output" tabindex="0" aria-label="Job output"></pre>
 </section>
 
 {% if session_checks %}
@@ -49,13 +73,6 @@
 </section>
 {% endif %}
 
-{% if files %}
-<section class="card">
-  <div class="panel-title">Raw files</div>
-  <ul class="files">{% for name in files %}<li><a href="/jobs/{{ job.id }}/files/{{ name }}" target="_blank">{{ name }}</a></li>{% endfor %}</ul>
-</section>
-{% endif %}
-
 {% if screenshots %}
 <section class="card">
   <div class="panel-title">Screenshots</div>
@@ -64,27 +81,33 @@
   {% endfor %}</div>
 </section>
 {% endif %}
+</div>
 
-{% if findings %}
-<section class="card table-card">
-  <div class="row card-head"><span class="panel-title">Findings from this job</span></div>
-  <table class="table">
-    <thead><tr><th>Severity</th><th>Finding</th><th>Target</th><th>Triage</th></tr></thead>
-    <tbody>
-    {% for f in findings %}
-    <tr>
-      <td><span class="pill sev-{{ f.rated_severity }}">{{ f.rated_severity }}</span>{% if f.rated_severity != f.severity %}<br><span class="muted small">Tool said {{ f.severity }}</span>{% endif %}</td>
-      <td><details><summary>{{ f.title }}</summary><pre class="detail">{{ f.detail }}</pre></details>
-        {% if f.after_session_expired %}<span class="pill pill-pending" title="Reported at {{ f.found_at.strftime('%H:%M:%S') }}, after the session was last confirmed logged in">after session expired · {{ f.found_at.strftime('%H:%M') }}</span>{% endif %}</td>
-      <td class="mono">{{ f.target }}</td>
-      <td><select class="triage" data-id="{{ f.id }}" aria-label="Triage">
-        {% for key, label in TRIAGE.items() %}<option value="{{ key }}" {% if f.triage == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select></td>
-    </tr>
-    {% endfor %}
-    </tbody>
-  </table>
+<aside class="job-side">
+<section class="card">
+  <div class="row"><span class="panel-title">Command</span><span class="spacer"></span><button class="button small-button" id="copy-command" type="button">Copy</button></div>
+  <pre class="preview" id="job-command">{{ command }}</pre>
+</section>
+<section class="card">
+  <div class="panel-title">Details</div>
+  <dl class="job-details">
+    <dt>Queued</dt><dd>{{ job.created_at.strftime('%d %b %Y %H:%M:%S') }}</dd>
+    {% if job.started_at %}<dt>Started</dt><dd>{{ job.started_at.strftime('%d %b %Y %H:%M:%S') }}</dd>
+    <dt>{{ 'Took' if job.finished_at else 'Running for' }}</dt><dd id="job-took">{{ took }}</dd>{% endif %}
+    {% if job.finished_at %}<dt>{{ 'Finished' if job.started_at else 'Removed' }}</dt><dd>{{ job.finished_at.strftime('%d %b %Y %H:%M:%S') }}</dd>{% endif %}
+    {% if job.exit_code is not none %}<dt>Exit code</dt><dd>{{ job.exit_code }}</dd>{% endif %}
+    {% if module and module.supports_auth %}<dt>Login</dt><dd>{{ job.auth_name or 'None (unauthenticated)' }}</dd>{% endif %}
+    {% for label, value in options %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
+  </dl>
+</section>
+{% if job.folder %}
+<section class="card">
+  <div class="panel-title">Raw files</div>
+  {% if files %}<ul class="files">{% for name in files %}<li><a href="/jobs/{{ job.id }}/files/{{ name }}" target="_blank">{{ name }}</a></li>{% endfor %}</ul>{% endif %}
+  <div class="muted small">Evidence folder: <span class="mono">{{ job.folder }}</span></div>
 </section>
 {% endif %}
+</aside>
+</div>
 {% endblock %}
-{% block scripts %}<script>RunBook.initJob({{ job.id }}, {{ 'true' if job.status in ('queued', 'running') else 'false' }});</script>{% endblock %}
+{% block scripts %}<script>RunBook.initJob({{ engagement.id }}, {{ job.id }}, {{ 'true' if job.status in ('queued', 'running') else 'false' }});</script>{% endblock %}

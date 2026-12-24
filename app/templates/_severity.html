@@ -1,0 +1,8 @@
+{# Your rating of a finding or merged issue, starting at the tool's. data-tool is what the tool said, for the
+   line under it. Changes are saved by bindTriage() in app.js. #}
+{% macro severity_select(ids, merged, current, tool, title) %}
+  <select class="severity sev-{{ current }}" {% if merged %}data-ids="{{ ids }}"{% else %}data-id="{{ ids }}"{% endif %} data-tool="{{ tool }}" aria-label="Severity of {{ title }}">
+    {% for s in SEVERITIES %}<option value="{{ s }}" {% if s == current %}selected{% endif %}>{{ s|capitalize }}</option>{% endfor %}
+  </select>
+  <div class="tool-said muted small" {% if current == tool %}hidden{% endif %}>Tool said {{ tool }} · <button class="link-button severity-reset" type="button">Undo</button></div>
+{% endmacro %}

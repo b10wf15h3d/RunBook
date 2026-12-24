@@ -1,10 +1,12 @@
 {% extends "base.html" %}
 {% block title %}{{ ('Activity · ' + engagement.name) if engagement else 'App activity' }} · RunBook{% endblock %}
+{% block tabs %}{% if engagement %}{% include "_tabs.html" %}{% endif %}{% endblock %}
+{% block dock %}{% if engagement %}{% include "_dock.html" %}{% endif %}{% endblock %}
 {% block content %}
+<div id="refreshable">
 <section class="card table-card">
   <div class="row card-head">
     {% if engagement %}
-    <a href="/engagements/{{ engagement.id }}">&larr; {{ engagement.name }}</a>
     <span class="panel-title">Activity log</span>
     <span class="muted small">This engagement's scope changes, jobs and triage changes, newest first.</span>
     {% else %}
@@ -24,4 +26,6 @@
     </tbody>
   </table>
 </section>
+</div>
 {% endblock %}
+{% block scripts %}{% if engagement %}<script>RunBook.initTab({{ engagement.id }});</script>{% endif %}{% endblock %}

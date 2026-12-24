@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ 'Edit' if engagement else 'New' }} engagement · RunBook{% endblock %}
+{% block tabs %}{% if engagement %}{% include "_tabs.html" %}{% endif %}{% endblock %}
+{% block dock %}{% if engagement %}{% include "_dock.html" %}{% endif %}{% endblock %}
 {% block content %}
 <section class="card form-card">
   <h1>{{ 'Edit engagement' if engagement else 'New engagement' }}</h1>
@@ -52,7 +54,7 @@
     </div>
     <label>Notes<textarea name="notes" rows="3">{{ values.notes }}</textarea></label>
     <div class="row">
-      <button class="button primary" type="submit">Save engagement</button>
+      <button class="button solid" type="submit">Save engagement</button>
       <a class="button" href="{{ '/engagements/%d' % engagement.id if engagement else '/' }}">Cancel</a>
     </div>
   </form>
@@ -75,3 +77,4 @@
 </section>
 {% endif %}
 {% endblock %}
+{% block scripts %}{% if engagement %}<script>RunBook.initTab({{ engagement.id }});</script>{% endif %}{% endblock %}

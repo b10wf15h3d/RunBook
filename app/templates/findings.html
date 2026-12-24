@@ -1,16 +1,10 @@
 {% extends "base.html" %}
+{% from "_severity.html" import severity_select %}
 {% block title %}Findings · {{ engagement.name }} · RunBook{% endblock %}
 {% block tabs %}{% include "_tabs.html" %}{% endblock %}
 {% block dock %}{% include "_dock.html" %}{% endblock %}
 {% block wrap_class %} wrap-run{% endblock %}
 {% block content %}
-{# Your rating, starting at the tool's. data-tool is what the tool said, for the line under it. #}
-{% macro severity_select(i, ids) %}
-  <select class="severity sev-{{ i.severity }}" {% if i.merged %}data-ids="{{ ids }}"{% else %}data-id="{{ ids }}"{% endif %} data-tool="{{ i.tool_severity }}" aria-label="Severity of {{ i.title }}">
-    {% for s in SEVERITIES %}<option value="{{ s }}" {% if s == i.severity %}selected{% endif %}>{{ s|capitalize }}</option>{% endfor %}
-  </select>
-  <div class="tool-said muted small" {% if i.severity == i.tool_severity %}hidden{% endif %}>Tool said {{ i.tool_severity }} · <button class="link-button severity-reset" type="button">Undo</button></div>
-{% endmacro %}
 
 <div id="refreshable">
 <div class="findings-bar" id="findings-card" data-engagement="{{ engagement.id }}">
@@ -76,7 +70,7 @@
     {% set ids = i.ids|join(',') %}
     <tr{% if i.merged %} class="merged"{% endif %}>
       <td><input type="checkbox" class="pick" value="{{ ids }}" aria-label="Select {{ i.title }}"></td>
-      <td>{{ severity_select(i, ids) }}</td>
+      <td>{{ severity_select(ids, i.merged, i.severity, i.tool_severity, i.title) }}</td>
       <td>
         <details><summary>{{ i.title }}</summary>
         {% if i.merged %}

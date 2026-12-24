@@ -4,34 +4,37 @@ from __future__ import annotations
 import ipaddress
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from urllib.parse import urlencode
 
 from sqlmodel import Session, col, func, select
 
 from app.core import panel_subsets, scope_entries, target_choices
 from app.merge import merge_findings, single_issues
-from app.models import Engagement, Finding, Job, Service
+from app.models import Engagement, Finding, Job, ScopeEntry, Service
 from app.registry import all_modules
-from app.scope import ScopeError, in_scope, parse_target, service_target
+from app.scope import ScopeError, engagement_status, in_scope, parse_target, service_target
 
 SEVERITIES = ("critical", "high", "medium", "low", "unrated", "info")
 DEFAULT_SEVERITIES = ("critical", "high", "medium", "low", "unrated")   # info is hidden until asked for
 SEVERITY_ORDER = {s: i for i, s in enumerate(("critical", "high", "medium", "low", "unrated", "info"))}
 
 
-_issue_counts: dict[int, tuple[int, tuple[int, int]]] = {}    # engagement: (what it was counted from, counts)
+_issue_counts: dict[int, tuple[int, tuple[int, dict[str, int]]]] = {}    # engagement: (counted from, counts)
 
 
-def issue_counts(session: Session, engagement_id: int, rows: list) -> tuple[int, int]:
-    """(issues, issues left to rate), with duplicates merged as on the Findings tab. Every open tab asks every
-    two seconds, so findings are only merged again when one is added, removed, triaged or rated (rows)."""
+def issue_counts(session: Session, engagement_id: int, rows: list) -> tuple[int, dict[str, int]]:
+    """(issues, issues by severity without false positives), with duplicates merged as on the Findings tab.
+    Every open tab asks every two seconds, so findings are only merged again when one is added, removed,
+    triaged or rated (rows)."""
     seen = hash(tuple(tuple(r) for r in rows))
     cached = _issue_counts.get(engagement_id)
     if cached and cached[0] == seen:
         return cached[1]
     issues = merge_findings(list(session.exec(select(Finding).where(Finding.engagement_id == engagement_id)
                                               .order_by(col(Finding.id)))))
-    counts = len(issues), sum(1 for i in issues if i.severity == "unrated" and i.triage != "false_positive")
+    real = [i.severity for i in issues if i.triage != "false_positive"]
+    counts = len(issues), {s: real.count(s) for s in SEVERITIES}
     _issue_counts[engagement_id] = (seen, counts)
     return counts
 
@@ -40,16 +43,72 @@ def tab_counts(session: Session, engagement_id: int) -> dict:
     """Counts for the tab bar, also returned by the status endpoint so the tabs update live."""
     findings = list(session.exec(select(Finding.id, Finding.triage, Finding.rating, Finding.created_at)
                                  .where(Finding.engagement_id == engagement_id)))
-    issues, unrated = issue_counts(session, engagement_id, findings)
+    issues, by_severity = issue_counts(session, engagement_id, findings)
     services = list(session.exec(select(Service.id).where(Service.engagement_id == engagement_id)))
     return {
         "findings": issues,
-        "unrated": unrated,
+        "unrated": by_severity["unrated"],
         "services": len(services),
         "jobs": session.exec(select(func.count(Job.id)).where(Job.engagement_id == engagement_id)).one(),
         "latest_finding": max((f[0] for f in findings), default=0),
         "latest_service": max(services, default=0),
     }
+
+
+# --- Engagements list ------------------------------------------------------------------
+
+def when(moment: datetime, now: datetime) -> str:
+    """"today 14:10", "yesterday 09:30" or "27 Nov 16:42"."""
+    days = (now.date() - moment.date()).days
+    day = {0: "today", 1: "yesterday"}.get(days) or f"{moment.day} {moment:%b}" + (f" {moment.year}" if days > 300 else "")
+    return f"{day} {moment:%H:%M}"
+
+
+def _dates(e: Engagement) -> str:
+    start, end = e.start_date, e.end_date
+    year = f" {start.year}" if start.year != end.year else ""
+    return f"{start.day} {start:%b}{year} to {end.day} {end:%b} {end.year}"
+
+
+def engagement_rows(session: Session, engagements: list[Engagement], now: datetime | None = None) -> dict:
+    """The engagements list: each one's dates, jobs and findings at a glance, with ended ones apart."""
+    now = now or datetime.now()
+    today = now.date()
+    jobs: dict[int, list] = {}
+    for row in session.exec(select(Job.engagement_id, Job.module, Job.status, Job.finished_at).order_by(col(Job.id))):
+        jobs.setdefault(row[0], []).append(row)
+    findings: dict[int, list] = {}
+    for eid, *rest in session.exec(select(Finding.engagement_id, Finding.id, Finding.triage, Finding.rating,
+                                          Finding.created_at)):
+        findings.setdefault(eid, []).append(tuple(rest))
+    targets = dict(session.exec(select(ScopeEntry.engagement_id, func.count(ScopeEntry.id))
+                                .group_by(ScopeEntry.engagement_id)).all())
+    names = {m.id: m.name for m in all_modules()}
+    current, upcoming, ended = [], [], []
+    for e in engagements:
+        mine = jobs.get(e.id, [])
+        running = next((names.get(m, m) for _, m, status, _ in mine if status == "running"), "")
+        last = max((j for j in mine if j[3]), key=lambda j: j[3], default=None)
+        total, by_severity = issue_counts(session, e.id, findings.get(e.id, []))
+        status, _ = engagement_status(e, today)
+        if today > e.end_date:
+            days = (today - e.end_date).days
+            status = f"Ended {'yesterday' if days == 1 else f'{days} days ago'}"
+        row = {
+            "e": e, "status": status, "live": e.start_date <= today <= e.end_date, "dates": _dates(e),
+            "targets": targets.get(e.id, 0), "running": running, "jobs": len(mine),
+            "queued": sum(1 for j in mine if j[2] == "queued"),
+            "ran": sum(1 for j in mine if j[2] not in ("queued", "running")),
+            "last": f"{names.get(last[1], last[1])}, {when(last[3], now)}" if last else "",
+            "issues": total, "counts": [(s, by_severity[s]) for s in ("critical", "high", "medium", "low")
+                                        if by_severity[s]],
+            "to_rate": by_severity["unrated"],
+        }
+        (ended if today > e.end_date else upcoming if today < e.start_date else current).append(row)
+    current.sort(key=lambda r: (r["e"].end_date, r["e"].id))
+    upcoming.sort(key=lambda r: (r["e"].start_date, r["e"].id))
+    ended.sort(key=lambda r: (r["e"].end_date, r["e"].id), reverse=True)
+    return {"current": current + upcoming, "ended": ended}
 
 
 def host_of(target: str) -> str:

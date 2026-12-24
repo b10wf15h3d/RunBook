@@ -242,4 +242,4 @@ def test_queued_web_job_refused_when_its_target_is_no_longer_offered(client):
 def test_engagement_list_shows_type(client):
     make_engagement(client, name="Listed infra", kind="infra")
     page = client.get("/").text
-    assert "<th>Type</th>" in page and "External infrastructure" in page
+    assert "· External infrastructure ·" in page or "External infrastructure ·" in page
