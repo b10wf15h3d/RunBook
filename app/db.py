@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Callable, Iterator
 
-from sqlalchemy import inspect, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import Connection
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -21,6 +21,29 @@ engine = create_engine(
     f"sqlite:///{settings.database}",
     connect_args={"check_same_thread": False, "timeout": 30},
 )
+
+
+@event.listens_for(engine, "connect")
+def _sqlite_pragmas(dbapi_connection, _record) -> None:
+    """Set SQLite up for the one-writer-many-readers access this app has.
+
+    The job runner thread commits (job state, findings, services) at the same time as web requests
+    read and write. SQLite's default rollback journal takes a database-wide lock for every write, so
+    a reader and the runner can collide and raise "database is locked" even within the connect-time
+    timeout. WAL lets readers run while a write is in progress, which removes almost all of that
+    contention; busy_timeout then makes the rare remaining writer-writer overlap wait rather than
+    fail. Both are set on every new connection (SQLite keeps journal_mode per database file, but
+    setting it again is cheap and harmless). synchronous=NORMAL is the safe, recommended pairing with
+    WAL: durable across application crashes, and only at risk from an OS-level crash or power loss,
+    which for this tool's data is an acceptable trade for the speed.
+    """
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+    finally:
+        cursor.close()
 
 
 # --- migrations ------------------------------------------------------------------

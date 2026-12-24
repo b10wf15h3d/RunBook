@@ -314,7 +314,7 @@ To move to a new box, install RunBook there, upload the backup on the same page 
 
 ## Tools and the services they cover
 
-RunBook has 43 tools. Infrastructure tools are offered for the services Nmap **identifies**, on any port: SSH on port 2222 is found just as well as on 22. The ports below are only the usual ones.
+RunBook has 48 tools. Infrastructure tools are offered for the services Nmap **identifies**, on any port: SSH on port 2222 is found just as well as on 22. The ports below are only the usual ones. A few tools that Nmap labels only by port (Elasticsearch and CouchDB answer over HTTP, so Nmap calls them `http`) are also offered by their well-known port number.
 
 ### Discovery
 
@@ -347,7 +347,7 @@ All of these run on web targets, and all can go through Burp. *Login* means the 
 
 ### Infrastructure
 
-RDP, VNC, Telnet, SMTP, FTP, LDAP, NTP, IPMI and the databases use Nmap's scripts. SNMP uses `snmp-check`, Mail DNS records uses `dig`, Rsync uses the `rsync` client (its module listing is reliable where Nmap's `rsync-list-modules` script fails against a current rsyncd), and the rest use the tool they're named after.
+RDP, VNC, Telnet, SMTP, FTP, LDAP, NTP, IPMI, SIP, printers and the databases use Nmap's scripts (Elasticsearch adds `-sV`; its http-get banner read is the exception to the database scripts). SNMP uses `snmp-check`, Mail DNS records uses `dig`, Rsync uses the `rsync` client (its module listing is reliable where Nmap's `rsync-list-modules` script fails against a current rsyncd), and the rest use the tool they're named after.
 
 An IPv6 target (an address like `2001:db8::10`, or a `host:port` service on one) is scanned with `nmap -6`; the Nmap-based modules add it automatically.
 
@@ -367,9 +367,14 @@ An IPv6 target (an address like `2001:db8::10`, or a `host:port` service on one)
 | | PostgreSQL | `postgresql` | 5432 | Version, TLS certificate and ciphers |
 | | MongoDB | `mongodb`, `mongod` | 27017 | Server info, and databases listed without a login |
 | | Redis | `redis` | 6379 | Server info and access without a login |
+| | Memcached | `memcached`, `memcache` | 11211 | Server statistics, and access without a login |
+| | CouchDB | `couchdb` | 5984 | Server stats, and databases listed without a login |
+| | Elasticsearch | `elasticsearch` | 9200 | A REST API reachable without a login, and its version |
 | Management | SNMP | `snmp` | 161/udp | System info, users, processes, interfaces and software |
 | | IPMI | `ipmi`, `asf-rmcp` | 623/udp | Version and the cipher zero authentication bypass |
 | | NetExec WinRM | `winrm`, `wsman`, `wsmans` | 5985, 5986 | Service detection and null-session check |
+| VoIP | SIP | `sip`, `sips` | 5060/udp | The service's presence and the SIP methods it accepts |
+| Printers | Printer | `jetdirect`, `printer`, `ipp`, `lpd` | 9100, 515, 631 | An exposed print service and its banner |
 | Name and time | DNS (dnsrecon) | `domain` | 53, 53/udp | A domain's records on that server, zone transfers and DNSSEC zone walking |
 | | NTP | `ntp` | 123/udp | Server info and monlist amplification |
 | VPN | ike-scan | `isakmp` | 500/udp | IKE endpoints, the settings they accept, and aggressive mode |

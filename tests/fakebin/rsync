@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Stand-in rsync for the tests.
+
+The Rsync module lists a daemon's modules with `rsync --contimeout=N rsync://host:port/` and reads
+the result from stdout (it has no output-file option). The real binary ships on Kali but not on every
+box, so without this stub the Tool check tests fail on a stripped system or a clean CI container —
+exactly the "no real tools needed" promise the README makes. The help text includes --contimeout so
+the Tool check's flag audit passes; a run prints a small sample module listing to stdout.
+"""
+import os
+import sys
+
+HELP = """rsync  version 0.0-fake (RunBook test stand-in)
+  --contimeout=SECONDS    set daemon connection timeout in seconds
+  --port=PORT             specify double-colon alternate port number
+  --no-motd               suppress daemon-mode MOTD
+"""
+
+if sys.argv[1:] in (["-h"], ["--help"]):
+    print(os.environ.get("FAKE_HELP", HELP))
+    sys.exit(0)
+if "--version" in sys.argv:
+    print("rsync  version 0.0-fake  protocol version 31 (RunBook test stand-in)")
+    sys.exit(0)
+# A listing request (rsync://host:port/): print a couple of modules as "name<TAB>comment".
+sys.stdout.write("data\tBackup data\npublic\t\n")
+sys.exit(int(os.environ.get("FAKE_EXIT", "0")))

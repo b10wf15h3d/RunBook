@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<nmaprun scanner="nmap" args="nmap -sT -sV -sC -Pn -T3 --top-ports 1000 --open -oX nmap.xml -oN nmap.txt 127.0.0.1">
+<host>
+<status state="up"/>
+<address addr="127.0.0.1" addrtype="ipv4"/>
+<ports>
+<port protocol="tcp" portid="11211"><state state="open" reason="syn-ack"/><service name="memcached" product="Memcached" version="1.6.18" method="probed" conf="10"/></port>
+<port protocol="tcp" portid="5984"><state state="open" reason="syn-ack"/><service name="http" product="CouchDB httpd" version="3.3.2" method="probed" conf="10"/></port>
+<port protocol="tcp" portid="9200"><state state="open" reason="syn-ack"/><service name="http" product="Elasticsearch REST API" version="8.11.1" method="probed" conf="10"/></port>
+<port protocol="tcp" portid="9100"><state state="open" reason="syn-ack"/><service name="jetdirect" method="table" conf="3"/></port>
+<port protocol="tcp" portid="631"><state state="open" reason="syn-ack"/><service name="ipp" product="CUPS" version="2.4" method="probed" conf="10"/></port>
+</ports>
+</host>
+<runstats><finished/><hosts up="1" down="0" total="1"/></runstats>
+</nmaprun>

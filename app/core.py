@@ -86,7 +86,8 @@ def matching_services(session: Session, engagement: Engagement, module: Module) 
     rows = session.exec(select(Service).where(Service.engagement_id == engagement.id,
                                               col(Service.protocol).in_(module.protocols))
                         .order_by(Service.host, Service.port))
-    matched = [svc for svc in rows if (identified(svc) or module.accepts_guessed) and module.accepts_service(svc.name, svc.tls)
+    matched = [svc for svc in rows if (identified(svc) or module.accepts_guessed)
+               and (module.accepts_service(svc.name, svc.tls) or svc.port in module.service_ports)
                and not ((module.target_type == "url" or module.skip_web_services) and svc.url)]
     if module.one_target_per_host:
         # The tool connects to the host, not a specific port (e.g. SMB on a Windows box with both
