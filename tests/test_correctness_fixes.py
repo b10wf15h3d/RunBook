@@ -222,3 +222,59 @@ def test_partial_reason_empty_when_tool_finished(tmp_path):
     (tmp_path / "stdout.log").write_text(":: Progress: [300/300] :: done\n")
     assert ffuf.partial_reason(tmp_path) == ""
     assert nikto.partial_reason(tmp_path) == ""
+
+
+# --- Option 26: don't scan a Windows host twice (139 + 445) ------------------------
+
+def test_smb_modules_offer_one_target_per_host():
+    """An SMB host with both 139/netbios-ssn and 445/microsoft-ds open should be offered once
+    (preferring 445) — the enum4linux-ng and NetExec SMB commands take the host, not the port, so
+    offering both just ran the identical scan twice."""
+    from fastapi.testclient import TestClient
+    from app.core import target_choices
+    from app.db import session_scope
+    from app.main import app
+    from app.models import Engagement, Service
+    from app.registry import get_module
+    from test_app import make_engagement
+
+    with TestClient(app) as client:          # app startup creates the tables
+        eid = make_engagement(client, scope="10.0.0.5", kind="infra", name="dup smb")
+        with session_scope() as s:
+            for port, name in ((139, "netbios-ssn"), (445, "microsoft-ds")):
+                s.add(Service(engagement_id=eid, job_id=1, host="10.0.0.5", port=port, protocol="tcp",
+                              name=name, method="probed", in_scope=True))
+            s.commit()
+        with session_scope() as s:
+            e = s.get(Engagement, eid)
+            for module_id in ("netexec", "smb"):
+                targets = target_choices(s, e, get_module(module_id))
+                assert targets == ["10.0.0.5:445"], (module_id, targets)
+
+
+# --- Option 27: results folder validated on save ----------------------------------
+
+def test_results_dir_must_be_absolute_and_outside_the_checkout():
+    from app.config import BASE_DIR, settings
+    from app.main import _validate_results_dir
+
+    def errs(value):
+        out: list[str] = []
+        _validate_results_dir(value, out)
+        return out
+
+    assert errs("")  == []                                      # blank = default folder
+    assert errs("/tmp/rb-evidence") == []                       # absolute, outside the checkout
+    assert errs(str(settings.results_dir / "acme")) == []       # under the configured results dir
+    assert errs("client-evidence")                              # relative -> rejected
+    assert errs("./out")                                        # relative -> rejected
+    assert errs(str(BASE_DIR / "sneaky"))                       # absolute but inside the checkout -> rejected
+
+
+# --- Option 28: natural host ordering ----------------------------------------------
+
+def test_host_sort_key_orders_ips_numerically():
+    from app.views import host_sort_key
+    hosts = ["10.0.0.10", "10.0.0.2", "example.com", "10.0.0.1", "2001:db8::5", "acme.test"]
+    assert sorted(hosts, key=host_sort_key) == [
+        "10.0.0.1", "10.0.0.2", "10.0.0.10", "2001:db8::5", "acme.test", "example.com"]

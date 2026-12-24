@@ -33,6 +33,7 @@ class SmbModule(Module):
     target_type = "service"
     group = "infra"
     service_names = ("microsoft-ds", "netbios-ssn")
+    one_target_per_host = True  # SMB connects to the host; don't scan 139 and 445 separately
     service_label = "SMB"
     family = "files"
     order = 56

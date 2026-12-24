@@ -95,14 +95,28 @@
     return sum || 1;
   }
 
-  function layout(tree) {
+  // A host box is as wide as its widest line (the host name, or the "N ports · M issues" sub-line),
+  // matching drawHost. Used to size the host ring so boxes don't overlap.
+  function hostBoxWidth(h, c) {
+    const sub = h.ports.length + " port" + (h.ports.length === 1 ? "" : "s") + " · "
+      + h.issues + " issue" + (h.issues === 1 ? "" : "s") + " · ▸ open";
+    return Math.max(110, measure(h.host, 12, c.mono) + 22, measure(sub, 10, c.font) + 22);
+  }
+
+  function layout(tree, c) {
     const total = leaves(tree);
     const grouped = state.layout === "subnet";
-    const hostCount = [...walk(tree)].filter((n) => n.type === "host").length;
-    // Host boxes need room too: the host ring grows with the number of hosts, and when there are many
-    // they're staggered in and out (below), which halves the room each one needs on the ring.
+    const hostNodes = [...walk(tree)].filter((n) => n.type === "host");
+    const hostCount = hostNodes.length;
+    // Size the host ring from the widest host box so boxes don't collide: at hostCount boxes evenly
+    // round the ring, adjacent centres are a chord of 2*r*sin(step/2) apart, so solve that for the
+    // radius that keeps the chord at least a box-width-plus-gap. When there are many hosts they're
+    // also staggered in and out (below), which roughly halves the room each one needs on the ring.
     const crowded = hostCount > 14;
-    const rHost = Math.max(grouped ? 210 : 160, (hostCount * (crowded ? 64 : 110)) / (2 * Math.PI));
+    const maxHostW = hostNodes.reduce((m, n) => Math.max(m, hostBoxWidth(n.host, c)), 110);
+    const step = (2 * Math.PI) / Math.max(hostCount, 1);
+    const needed = (maxHostW + 28) / (2 * Math.sin(Math.min(step, Math.PI) / 2));
+    const rHost = Math.max(grouped ? 210 : 160, crowded ? needed * 0.6 : needed);
     const rPort = Math.max(rHost + (crowded ? 200 : 150), (total * LEAF_ARC) / (2 * Math.PI));
     const rGroup = rHost * 0.45;
     const radius = { group: rGroup, host: rHost, port: rPort };
@@ -190,7 +204,7 @@
     }
     empty.hidden = true;
     const c = palette();
-    const tree = layout(buildTree(hosts));
+    const tree = layout(buildTree(hosts), c);
     root = el("g", { class: "map-root" }, svg);
     const edges = el("g", {}, root);
     const nodes = el("g", {}, root);

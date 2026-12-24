@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as AnyHTTPException
 from sqlmodel import Session, col, func, or_, select
 
-from app.config import settings
+from app.config import BASE_DIR, settings
 from urllib.parse import quote, urlencode
 
 from app.core import (web_url_choices, ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, SWEEP_TARGET, cms_notes, command_text, create_job,
@@ -195,6 +195,32 @@ def _parse_scope(text: str, errors: list[str]) -> list[str]:
     return result
 
 
+def _validate_results_dir(results_dir: str, errors: list[str]) -> None:
+    """A per-engagement results folder must be an absolute path outside RunBook's own directory.
+    A relative path (or one inside the checkout) would write client evidence into the Git working
+    tree, where .gitignore only covers the default results/, logs/ and backups/ folders."""
+    rd = results_dir.strip()
+    if not rd:
+        return   # empty means the default per-engagement folder under the configured results_dir
+    path = Path(rd).expanduser()
+    if not path.is_absolute():
+        errors.append("The results folder must be an absolute path (for example "
+                      "/home/you/engagements/acme), so client evidence isn't written inside RunBook's "
+                      "own folder, where .gitignore wouldn't cover it.")
+        return
+    try:
+        resolved = path.resolve()
+        inside_app = resolved == BASE_DIR.resolve() or BASE_DIR.resolve() in resolved.parents
+        under_default = resolved == settings.results_dir.resolve() \
+            or settings.results_dir.resolve() in resolved.parents
+    except (OSError, ValueError):
+        return
+    if inside_app and not under_default:
+        errors.append("Choose a results folder outside RunBook's own directory, so client evidence "
+                      "isn't written into the Git checkout. Leave it blank to use the default results "
+                      "folder.")
+
+
 def _validate_proxy(proxy: str, errors: list[str]) -> str:
     proxy = proxy.strip()
     if not proxy:
@@ -232,6 +258,7 @@ def save_engagement(request: Request, engagement_id: int | None = None,
         errors.append("Enter valid start and end dates")
         start = end = date.today()
     proxy = _validate_proxy(proxy, errors)
+    _validate_results_dir(results_dir, errors)
     targets = _parse_scope(scope, errors)
     seen = set()
     for value in targets:
