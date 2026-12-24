@@ -324,7 +324,7 @@
 
   // --- module panels ------------------------------------------------------------
   // Resolves to the targets if you press Queue, or null for Cancel or Esc. With sites ([{ value, text, done }],
-  // on web engagements), you tick the ones to run on; those already done start unticked.
+  // with All sites chosen), you tick the ones to run on; those already done start unticked.
   function confirmRunAll(panel, btn, targets, authSel, sites, left) {
     const dialog = document.getElementById("run-all-dialog");
     const field = (name) => dialog.querySelector('[data-field="' + name + '"]');
@@ -375,7 +375,7 @@
     });
   }
 
-  let siteChoices = () => ({ sites: [], left: "" });      // set by Sites, on web engagements
+  let siteChoices = () => ({ sites: [], left: "" });      // set by Sites
 
   function bindPanel(panel, onQueued) {
     const engagement = panel.dataset.engagement;
@@ -459,7 +459,7 @@
       }
     }
 
-    // Web engagements, with All sites chosen: tick the sites, then one job for each.
+    // With All sites chosen: tick the sites, then one job for each.
     panel.addEventListener("click", async (ev) => {
       const btn = ev.target.closest(".run-sites");
       if (!btn || btn.disabled) return;
@@ -876,15 +876,16 @@
     panel.querySelector(".tool-toggle-text").textContent = open ? "Hide options" : "Show options";
   }
 
-  // The Sites list on web engagements: one site is chosen for every web tool. The server lists the sites and what
-  // each tool has done on them (#web-data); this marks the choice and shows each tool and stage for it.
+  // The Sites list: one site is chosen for every web tool. The server lists the sites and what each tool has done
+  // on them (#web-data); this marks the choice and shows each tool and stage for it.
+  // The whole Web group is replaced when its tools change (a CMS is detected, or Nmap finds the first web service),
+  // so nothing in it is kept between calls, and its events are handled on the layout around it.
   function Sites(engagementId, onPick) {
-    const card = document.getElementById("sites");
-    if (!card) return null;
-    const box = card.closest(".web-sections");
+    const layout = document.getElementById("run-layout");
     const key = "runbook-site-" + engagementId;
-    const find = document.getElementById("site-filter");
-    let site = store.get(key) || "", data = null, jobs = [];
+    const byId = (id) => document.getElementById(id);
+    const here = () => !!byId("sites");
+    let site = store.get(key) || "", data = { sites: [], others: [], left: "", tools: {} }, search = "";
 
     const h = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text) el.textContent = text; return el; };
     const all = () => site === "all";
@@ -892,7 +893,7 @@
     const infoFor = (panel, url) => (data.tools[panel.dataset.panel] || {})[url];
 
     function read() {
-      data = JSON.parse(document.getElementById("web-data").textContent);
+      data = JSON.parse(byId("web-data").textContent);
       const known = [...data.sites, ...data.others];
       if (all() ? data.sites.length < 2 : !known.includes(site)) site = data.sites[0] || data.others[0] || "";
     }
@@ -966,19 +967,20 @@
       if (count) { count.textContent = total ? done + "/" + total : "–"; count.className = "count nav-" + (!total ? "neutral" : complete ? "ok" : "pending"); }
       return total > 0 && !complete;
     }
-    const stages = () => [...box.querySelectorAll(".svc-section")];
+    const stages = () => [...layout.querySelectorAll(".web-sections .svc-section")];
 
     function render() {
+      if (!here()) return;
       read();
-      card.querySelectorAll('input[name="site"]').forEach((r) => {
+      byId("sites").querySelectorAll('input[name="site"]').forEach((r) => {
         r.checked = r.value === site;
         r.closest(".site-row").classList.toggle("on", r.checked);
         if (r.checked && r.closest("details")) r.closest("details").open = true;
       });
-      document.getElementById("site-now").hidden = !site;
-      document.getElementById("site-current").textContent = all() ? "all " + data.sites.length + " sites" : site;
+      byId("site-now").hidden = !site;
+      byId("site-current").textContent = all() ? "all " + data.sites.length + " sites" : site;
       stages().forEach(showStage);
-      box.querySelectorAll(".step.now").forEach((s) => s.classList.remove("now"));
+      layout.querySelectorAll(".step.now").forEach((s) => s.classList.remove("now"));
       const next = stages().find((s) => s.dataset.section === firstToDo());
       if (next) next.querySelector(".step").classList.add("now");
       findSites();
@@ -996,18 +998,20 @@
       onPick(byHand);
     }
     function findSites() {
-      const text = find.value.trim().toLowerCase();
+      const card = byId("sites"), find = byId("site-filter");
+      if (find.value !== search) find.value = search;
+      const text = search.trim().toLowerCase();
       card.querySelectorAll(".site-row").forEach((row) => {
         row.classList.toggle("filter-hide", !!text && !row.classList.contains("site-all") && !row.textContent.toLowerCase().includes(text));
       });
       if (text) card.querySelectorAll("details.site-apart").forEach((d) => { d.open = [...d.querySelectorAll(".site-row")].some((r) => !r.classList.contains("filter-hide")); });
     }
-    // Delegated: the list is replaced when a site or its progress changes.
-    card.addEventListener("change", (ev) => { if (ev.target.name === "site") pick(ev.target.value, true); });
-    find.addEventListener("input", findSites);
-    document.getElementById("site-change").addEventListener("click", () => {
-      card.scrollIntoView({ block: "start" });
-      const on = card.querySelector('input[name="site"]:checked');
+    layout.addEventListener("change", (ev) => { if (ev.target.name === "site") pick(ev.target.value, true); });
+    layout.addEventListener("input", (ev) => { if (ev.target.id === "site-filter") { search = ev.target.value; findSites(); } });
+    layout.addEventListener("click", (ev) => {
+      if (!ev.target.closest("#site-change")) return;
+      byId("sites").scrollIntoView({ block: "start" });
+      const on = byId("sites").querySelector('input[name="site"]:checked');
       if (on) on.focus({ preventScroll: true });
     });
     siteChoices = (panel) => ({ left: data.left, sites: data.sites.flatMap((u) => {
@@ -1015,7 +1019,7 @@
       return info ? info.targets.map((t) => ({ value: t, done: info.done.includes(t) })) : [];
     }) });
     render();
-    return { render, pick, siteOf, firstToDo, runsHere: (panel, target) => all() || panel.querySelector("select.target").value === target };
+    return { render, pick, siteOf, firstToDo, here, runsHere: (panel, target) => all() || panel.querySelector("select.target").value === target };
   }
 
   function RunTab(engagementId) {
@@ -1045,12 +1049,15 @@
 
     let lastJobs = null;
     const sites = Sites(engagementId, (byHand) => {
+      const card = document.getElementById("sites"), before = card.getBoundingClientRect().top;
       if (byHand) { const next = sites.firstToDo(); opened = new Set(next ? [next] : []); markCurrent(next); }
       save();
+      // Closing a section above the list would move it, so keep it where it was clicked.
+      if (byHand) window.scrollBy(0, card.getBoundingClientRect().top - before);
       if (lastJobs) showJobs(lastJobs);
     });
-    // Web engagements: until something is opened or closed, the first stage with something left to run is open.
-    if (sites && !saved && !opened.size && sites.firstToDo()) opened.add(sites.firstToDo());
+    // Web engagements only: until something is opened or closed, the first stage with something left to run is open.
+    if (!saved && !opened.size && !layout.querySelector('[data-group="infra"]') && sites.firstToDo()) opened.add(sites.firstToDo());
     // A stage opens to one line per tool, so what's done and what isn't fits on the screen.
     const compact = (panel) => !!panel.closest(".web-sections");
 
@@ -1213,7 +1220,7 @@
         const targets = [...panel.querySelectorAll("select.target option")].map((o) => o.value);
         // testssl.sh can have two panels: the job belongs to the one offering its target.
         jobs.forEach((j) => { if (j.module_id === panel.dataset.module && (!same || targets.includes(j.target)) &&
-          (!sites || !compact(panel) || sites.runsHere(panel, j.target))) state = j.status; });
+          (!compact(panel) || sites.runsHere(panel, j.target))) state = j.status; });
         mark(panel.querySelector(".job-live"), state);
         const section = panel.closest(".svc-section");
         if (section && state && forSection[section.dataset.section] !== "running") forSection[section.dataset.section] = state;
@@ -1268,7 +1275,7 @@
       save();
       const select = panel.querySelector("select.target"), target = params.get("target");
       const offered = select && target && [...select.options].some((o) => o.value === target);
-      if (offered && sites && compact(panel)) sites.pick(sites.siteOf(target));
+      if (offered && compact(panel)) sites.pick(sites.siteOf(target));
       if (params.get("again")) setUpAgain(panel, select, target, offered, params);
       else if (offered) {
         select.value = target;
@@ -1281,8 +1288,8 @@
 
     function render() {
       // A tool that wasn't there before, because Nmap has just found something for it, starts expanded.
-      if (sites) sites.render();
-      const now = [...layout.querySelectorAll(".panel")].filter((p) => !(sites && compact(p))).map((p) => p.dataset.panel);
+      sites.render();
+      const now = [...layout.querySelectorAll(".panel")].filter((p) => !compact(p)).map((p) => p.dataset.panel);
       now.forEach((id) => { if (!known.has(id) && !hidden.has(id)) expanded.add(id); });
       known = new Set(now);
       applyMissing();
