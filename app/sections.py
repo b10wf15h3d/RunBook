@@ -257,7 +257,7 @@ def _sweep_findings(session: Session, engagement: Engagement, module_ids: set[st
     return sorted(kept, key=lambda f: (SEVERITY_RANK.get(f.rated_severity, 9), f.id))
 
 
-# --- Web engagements: the Web group by kind of test ---------------------------------------------
+# --- Web engagements: the Web group in stages, a suggested order ---------------------------------------------
 
 @dataclass(frozen=True)
 class WebFamily:
@@ -268,14 +268,14 @@ class WebFamily:
 
 
 WEB_FAMILIES = (
-    WebFamily("fingerprint", "Fingerprinting", "WAF and technology",
+    WebFamily("fingerprint", "Identify", "What is it, and is there a WAF?",
               '<path d="M12 11v4M8 9a4 4 0 0 1 8 0v4a4 4 0 0 1-1 2.6M6 12V9a6 6 0 0 1 11-3.3M6 16c.5 2 1.5 3.5 3 5'
               'M18 12v1a8 8 0 0 1-1.5 4.7"/>'),
-    WebFamily("crawl", "Crawling and content discovery", "Links, files and hidden paths",
+    WebFamily("crawl", "Content", "Pages, parameters, files and hidden paths",
               '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8 11h6M11 8v6"/>'),
-    WebFamily("headers", "Headers, cookies and TLS", "Security headers, cookies, CORS and TLS configuration",
+    WebFamily("headers", "Configuration", "Headers, cookies, CORS and TLS",
               '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>'),
-    WebFamily("vuln", "Vulnerability scanning", "Known issues and misconfigurations",
+    WebFamily("vuln", "Vulnerabilities", "Known issues and misconfigurations",
               '<path d="M8 2v3M16 2v3M7 8h10a1 1 0 0 1 1 1v3a6 6 0 0 1-12 0V9a1 1 0 0 1 1-1zM3 13h3M18 13h3M4 20l3-2'
               'M20 20l-3-2"/>'),
     WebFamily("cms", "CMS", "CMS scanners, offered where WhatWeb or httpx detected their CMS",
@@ -284,19 +284,12 @@ WEB_FAMILIES = (
 WEB_OTHER = WebFamily("other", "Other tools", "Tools that don't belong to one kind of test",
                       '<circle cx="12" cy="12" r="9"/>')
 WEB_BY_ID = {f.id: f for f in WEB_FAMILIES}
-TARGET_PILLS = 6          # target pills shown under a section's title before "+N more"
 
 
 def web_family_of(module) -> WebFamily:
     if getattr(module, "cms", ()):
         return WEB_BY_ID["cms"]
     return WEB_BY_ID.get(getattr(module, "web_family", ""), WEB_OTHER)
-
-
-def _short(target: str) -> str:
-    """A web target as a pill shows it: without https:// (http:// is kept, so the two stay apart) and
-    without a trailing slash."""
-    return target.removeprefix("https://").rstrip("/")
 
 
 @dataclass
@@ -314,14 +307,6 @@ class WebSection:
         return list(seen)
 
     @property
-    def target_pills(self) -> list[str]:
-        return [_short(t) for t in self.targets[:TARGET_PILLS]]
-
-    @property
-    def more_targets(self) -> int:
-        return max(0, len(self.targets) - TARGET_PILLS)
-
-    @property
     def progress(self) -> tuple[int, int]:
         """Tools run on every one of their targets, and applicable tools."""
         return progress(self.panels, every_target=True)
@@ -336,7 +321,7 @@ class WebSection:
             return self.family.about
         if not self.panels:
             return "Run WhatWeb or httpx first. Each CMS scanner is offered where its CMS is detected."
-        # Where is shown by the target pills; this says what was detected and by which tool.
+        # What was detected and by which tool. Where is shown when you choose a site.
         found: dict[str, None] = {}
         for p in self.panels:
             for note in p.get("cms_notes", {}).values():
@@ -353,8 +338,9 @@ class WebSection:
 
 
 def web_sections(session: Session, engagement: Engagement, panels: list[dict]) -> dict:
-    """The Web group as sections by kind of test. Adds "runs", "status" and "status_style" to each panel.
+    """The Web group in stages, with the sites to choose from (app/sites.py). Adds "runs", "status" and "status_style" to each panel.
     A CMS scanner with no detected target goes in its section's "Not detected" list instead of a panel."""
+    from app.sites import web_sites
     finished = finished_runs(session, engagement)
     sections = {f.id: WebSection(f) for f in WEB_FAMILIES}
     other = WebSection(WEB_OTHER)
@@ -376,6 +362,7 @@ def web_sections(session: Session, engagement: Engagement, panels: list[dict]) -
     targets = {t for s in ordered if s.family.id != "cms" for t in s.targets}
     return {
         "sections": ordered,
+        "sites": web_sites(session, engagement, [p for s in ordered for p in s.panels]),
         "targets": len(targets),
         "runs_done": sum(min(p["runs"], len(p["targets"])) for s in ordered for p in s.panels),
         "runs_total": sum(len(p["targets"]) for s in ordered for p in s.panels),
@@ -409,7 +396,8 @@ def sidebar(groups: list[dict]) -> list[dict]:
             items += [_nav_item(s.family.id, s.family.label, s.progress, not s.found and s.family.id != "other")
                       for s in sx["sections"]]
         elif g.get("web_sections"):
-            items = [_nav_item("web-" + s.family.id, s.family.label, s.progress) for s in g["web_sections"]["sections"]]
+            items = [_nav_item("web-" + s.family.id, f"{n} {s.family.label}", s.progress)
+                     for n, s in enumerate(g["web_sections"]["sections"], 1)]
         else:
             items = [_nav_item("group-" + g["id"], g["label"], g["plain"]["progress"])]
         nav.append({"label": g["label"] if len(items) > 1 else "", "entries": items})

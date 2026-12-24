@@ -938,17 +938,28 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
         if not module:
             raise HTTPException(404, "Unknown module")
         subset = str(form.get("subset", ""))
-        if subset not in panel_subsets(engagement, module).values() or not run_all_label(engagement, module, subset):
+        chosen = form.get("targets")      # web engagements: the sites ticked in the confirmation, one per line
+        if chosen is not None:
+            offered = target_choices(session, engagement, module)
+            targets = list(dict.fromkeys(str(chosen).split()))
+            if engagement_type(engagement) != "web" or module.target_type != "url" or not targets:
+                return JSONResponse({"error": "Choose at least one site"}, status_code=400)
+            gone = [t for t in targets if t not in offered]
+            if gone:
+                return JSONResponse({"error": f"{module.name} isn't offered {', '.join(gone)}. Reload the page and "
+                                              "choose again."}, status_code=409)
+        elif subset not in panel_subsets(engagement, module).values() or not run_all_label(engagement, module, subset):
             return JSONResponse({"error": f"{module.name} can't be run on all discovered services here"},
                                 status_code=400)
         submitted = _option_values(form)
-        targets = in_subset(target_choices(session, engagement, module), subset)
+        if chosen is None:
+            targets = in_subset(target_choices(session, engagement, module), subset)
         if not targets:
             return JSONResponse({"error": no_targets_message(engagement, module, session, subset)}, status_code=400)
         expected = form.get("expected_count")
         listed = form.get("expected_targets")     # the targets the confirmation showed
-        if (expected is not None and str(expected) != str(len(targets))) or \
-                (listed is not None and str(listed).split() != targets):
+        if chosen is None and ((expected is not None and str(expected) != str(len(targets))) or
+                               (listed is not None and str(listed).split() != targets)):
             return JSONResponse({"error": f"The list of services changed (now {len(targets)}). Reload the page "
                                           "and check it before running on all of them."}, status_code=409)
         plans, errors = [], []
@@ -970,7 +981,7 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
         job_ids = [create_job(session, engagement, module, target, submitted).id for target in plans]
         log_activity(session, engagement_id, "run on all",
                      f"{module.name}: {len(job_ids)} job(s) queued, one per "
-                     f"{run_all_label(engagement, module, subset)} target (jobs #{job_ids[0]} to #{job_ids[-1]})")
+                     f"{run_all_label(engagement, module, subset) or 'web'} target (jobs #{job_ids[0]} to #{job_ids[-1]})")
     for job_id in job_ids:
         runner.enqueue(job_id)
     return {"job_ids": job_ids, "count": len(job_ids)}
