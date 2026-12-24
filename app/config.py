@@ -25,6 +25,11 @@ class Settings:
     backup_dir: Path = BASE_DIR / "backups"     # backup zips (see app/backup.py)
     backup_keep: int = 10                       # newest manual backups kept; older ones are deleted
     wordlist_dirs: list[str] = field(default_factory=lambda: list(DEFAULT_WORDLIST_DIRS))
+    # How many jobs may run at once. The default of 1 keeps the historic one-at-a-time behaviour; raise
+    # it (2-3 is sensible on a 2-core box) to run scans against different hosts in parallel. A single host
+    # is never scanned by two jobs at once whatever this is set to, and a Nuclei (network) sweep always
+    # runs on its own, so the client is never hit harder on any one target. See app/jobs.py.
+    max_concurrent_jobs: int = 1
 
 
 def _resolve(value: str, base: Path) -> Path:
@@ -54,6 +59,8 @@ def load_settings() -> Settings:
         settings.backup_dir = _resolve(data["backup_dir"], base)
     if "backup_keep" in data:
         settings.backup_keep = max(1, int(data["backup_keep"]))
+    if "max_concurrent_jobs" in data:
+        settings.max_concurrent_jobs = max(1, int(data["max_concurrent_jobs"]))
     if "wordlist_dirs" in data:
         settings.wordlist_dirs = [str(p) for p in data["wordlist_dirs"]]
     return settings

@@ -11,7 +11,6 @@ import hashlib
 import json
 import os
 import pty
-import queue
 import re
 import shlex
 import signal
@@ -28,11 +27,12 @@ from urllib.parse import urlsplit
 from sqlmodel import select, update
 
 from app import auth
-from app.core import engagement_folder, queued_job_check, scope_entries
+from app.config import settings
+from app.core import SWEEP_TARGET, engagement_folder, queued_job_check, scope_entries
 from app.db import log_activity, session_scope
 from app.models import AuthProfile, Engagement, Finding, Job, Service
 from app.registry import get_module
-from app.scope import ScopeError, check_target, in_scope, normalise
+from app.scope import ScopeError, check_target, in_scope, normalise, parse_target
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1b[@-Z\\-_]")
 MAX_MEMORY_LINES = 20000
@@ -40,6 +40,9 @@ KEEP_OUTPUT_FOR_JOBS = 30   # finished jobs whose output stays in memory; older 
 ACTIVE = ("queued", "running")
 SECONDS_PER_MINUTE = 60     # for session check intervals; the tests make it shorter
 SESSION_LOG = "session-checks.jsonl"
+# host_key for a job that must run on its own (a Nuclei-network sweep touches every service, so it can't
+# share the box with anything). It never collides with a real hostname.
+EXCLUSIVE_HOST = "\x00exclusive"
 
 
 def strip_ansi(text: str) -> str:
@@ -81,16 +84,28 @@ def sha256(path: Path) -> str:
 
 
 class JobRunner:
+    """Runs queued jobs. A single dispatcher thread decides what may start and launches a worker thread
+    per job, so all the scheduling rules live in one place: at most settings.max_concurrent_jobs jobs at
+    once, never two on the same host, and a sweep (Nuclei network) only ever on its own. The database's
+    atomic claim (UPDATE ... WHERE status='queued') is the final guard against a job starting twice."""
+
+    # Only one dispatcher runs per process. The app uses the module-global `runner`; a test may build a
+    # throwaway JobRunner() to exercise restart recovery, and it must not start a second dispatcher that
+    # competes for the shared database.
+    _dispatcher_guard = threading.Lock()
+    _dispatcher_thread: "threading.Thread | None" = None
+
     def __init__(self) -> None:
-        self._queue: "queue.Queue[int]" = queue.Queue()
         self._lock = threading.Lock()
         self._output: dict[int, list[str]] = {}
         self._dropped: dict[int, int] = {}   # lines trimmed from the front of each job's buffer
-        self._proc: subprocess.Popen | None = None
-        self._current: int | None = None
+        # Jobs running now: id -> its process (None between reserving the slot and the tool starting).
+        self._running: dict[int, subprocess.Popen | None] = {}
+        self._running_host: dict[int, str] = {}   # id -> host_key, for the one-job-per-host rule
         self._stop_requested: set[int] = set()
         self._expired_stop: set[int] = set()     # jobs stopped because their session expired
         self._thread: threading.Thread | None = None
+        self._wake = threading.Event()     # nudges the dispatcher: a job was enqueued, ended, or resumed
         self._resume = threading.Event()   # cleared while a backup is being restored
         self._resume.set()
 
@@ -118,17 +133,30 @@ class JobRunner:
                 job.finished_at = datetime.now()
                 session.add(job)
             session.commit()
-            for job in session.exec(select(Job).where(Job.status == "queued").order_by(Job.id)):
-                self._queue.put(job.id)
-        self._thread = threading.Thread(target=self._worker, name="runbook-jobs", daemon=True)
-        self._thread.start()
+        # Queued jobs are picked up from the database by the dispatcher; no in-memory queue to rebuild.
+        with JobRunner._dispatcher_guard:
+            running = JobRunner._dispatcher_thread
+            if running is not None and running.is_alive():
+                return      # a dispatcher is already running in this process
+            self._thread = threading.Thread(target=self._dispatch_loop, name="runbook-dispatch", daemon=True)
+            JobRunner._dispatcher_thread = self._thread
+            self._thread.start()
 
     def enqueue(self, job_id: int) -> None:
-        self._queue.put(job_id)
+        # The job is already saved as "queued"; just wake the dispatcher to consider it.
+        self._wake.set()
+
+    def _max_concurrent(self) -> int:
+        return max(1, settings.max_concurrent_jobs)
+
+    def running_jobs(self) -> list[int]:
+        with self._lock:
+            return sorted(self._running)
 
     @property
     def current_job(self) -> int | None:
-        return self._current
+        with self._lock:
+            return next(iter(sorted(self._running)), None)
 
     @property
     def paused(self) -> bool:
@@ -140,13 +168,14 @@ class JobRunner:
 
     def resume(self) -> None:
         self._resume.set()
+        self._wake.set()
 
     def shutdown(self) -> None:
-        """Stop the running tool when RunBook itself is shutting down, so a scan doesn't outlive the
+        """Stop every running tool when RunBook itself is shutting down, so a scan doesn't outlive the
         portal and keep hitting the client. Called from the app's lifespan on exit."""
         with self._lock:
-            proc = self._proc
-        if proc:
+            procs = [p for p in self._running.values() if p]
+        for proc in procs:
             self._terminate(proc)
 
     def forget_all(self) -> None:
@@ -174,12 +203,13 @@ class JobRunner:
         if self.remove(job_id):
             return True
         with self._lock:
-            if self._current == job_id:
+            if job_id in self._running:
                 # Also covers the moments before the tool starts (e.g. while recording its version):
                 # _run checks this flag before starting the tool.
                 self._stop_requested.add(job_id)
-                if self._proc:
-                    self._terminate(self._proc)
+                proc = self._running.get(job_id)
+                if proc:
+                    self._terminate(proc)
                 return True
         return False
 
@@ -198,9 +228,9 @@ class JobRunner:
             for engagement_id, job_id in cleared:
                 log_activity(session, engagement_id, "job stopped", f"Job #{job_id} removed from queue by Stop everything")
             log_activity(session, None, "stop everything", f"{count} queued job(s) cleared")
-        current = self._current
-        if current is not None and self.stop(current):
-            count += 1
+        for job_id in self.running_jobs():
+            if self.stop(job_id):
+                count += 1
         return count
 
     @staticmethod
@@ -249,11 +279,11 @@ class JobRunner:
                 self._dropped.pop(job_id, None)
 
     def _trim_output(self) -> None:
-        """Keep live output in memory only for the most recent jobs."""
+        """Keep live output in memory only for the most recent jobs, never dropping a running one."""
         with self._lock:
             if len(self._output) > KEEP_OUTPUT_FOR_JOBS:
                 for old in sorted(self._output)[: len(self._output) - KEEP_OUTPUT_FOR_JOBS]:
-                    if old != self._current:
+                    if old not in self._running:
                         self._output.pop(old, None)
 
     def _emit(self, job_id: int, line: str) -> None:
@@ -265,33 +295,152 @@ class JobRunner:
                 del buf[:trimmed]
                 self._dropped[job_id] = self._dropped.get(job_id, 0) + trimmed
 
-    # --- worker ---------------------------------------------------------------
-    def _worker(self) -> None:
+    # --- dispatcher and workers ------------------------------------------------
+    def _dispatch_loop(self) -> None:
+        """Start as many eligible jobs as the rules allow, then wait to be woken (a job was enqueued or
+        ended, or the runner was resumed). The timeout is a safety net so nothing can stall."""
         while True:
-            job_id = self._queue.get()
             self._resume.wait()
             try:
-                self._run(job_id)
+                self._try_start_jobs()
             except Exception:
+                traceback.print_exc()
+            self._wake.wait(timeout=5.0)
+            self._wake.clear()
+
+    def _host_key(self, job: Job) -> str:
+        """The key a job occupies while it runs. A sweep takes the box exclusively; everything else is
+        keyed by its target host, so two jobs never hit the same host at once."""
+        module = get_module(job.module)
+        if (module and getattr(module, "sweep", False)) or job.target == SWEEP_TARGET:
+            return EXCLUSIVE_HOST
+        try:
+            # parse_target understands host:port services, URLs, IPs and networks (unlike normalise,
+            # which rejects a host:port), so the key is the bare host for all of them.
+            return str(parse_target(job.target).host).lower()
+        except ScopeError:
+            return job.target.lower()
+
+    def _try_start_jobs(self) -> int:
+        """Launch every queued job that can run right now, newest scheduling decision each time."""
+        started = 0
+        while True:
+            with self._lock:
+                if not self._resume.is_set() or len(self._running) >= self._max_concurrent():
+                    break
+                busy_hosts = set(self._running_host.values())
+                any_running = bool(self._running)
+            any_exclusive = EXCLUSIVE_HOST in busy_hosts
+            claimed = self._claim_next(busy_hosts, any_running, any_exclusive)
+            if not claimed:
+                break
+            job_id, host_key = claimed
+            with self._lock:
+                self._running[job_id] = None          # a slot is taken; the process is set once it starts
+                self._running_host[job_id] = host_key
+            try:
+                threading.Thread(target=self._run_wrapper, args=(job_id,),
+                                 name=f"runbook-job-{job_id}", daemon=True).start()
+            except Exception:
+                # Couldn't start a worker (e.g. the OS is out of threads). Undo the reservation and put
+                # the job back to queued so it isn't left claimed-but-never-run, then wait for a slot.
+                traceback.print_exc()
+                with self._lock:
+                    self._running.pop(job_id, None)
+                    self._running_host.pop(job_id, None)
+                self._requeue(job_id)
+                break
+            started += 1
+        return started
+
+    def _requeue(self, job_id: int) -> None:
+        """Put a claimed job back on the queue (used when its worker couldn't be started)."""
+        try:
+            with session_scope() as session:
+                session.exec(update(Job).where(Job.id == job_id, Job.status == "running")
+                             .values(status="queued", started_at=None))
+                session.commit()
+        except Exception:
+            traceback.print_exc()
+
+    def _claim_next(self, busy_hosts: set[str], any_running: bool, any_exclusive: bool):
+        """Find the lowest-id queued job that may run alongside what's already running, and claim it in
+        the database. Returns (job_id, host_key) or None. Only the dispatcher calls this, so there's no
+        race between picking a job and reserving its host."""
+        with session_scope() as session:
+            for job in session.exec(select(Job).where(Job.status == "queued").order_by(Job.id)):
+                host_key = self._host_key(job)
+                if host_key == EXCLUSIVE_HOST and any_running:
+                    continue          # a sweep waits until the box is clear
+                if host_key != EXCLUSIVE_HOST and any_exclusive:
+                    continue          # nothing else runs while a sweep does
+                if host_key in busy_hosts:
+                    continue          # that host already has a job
+                claimed = session.exec(update(Job).where(Job.id == job.id, Job.status == "queued")
+                                       .values(status="running", started_at=datetime.now())).rowcount
+                session.commit()
+                if claimed:
+                    return job.id, host_key
+                # Someone stopped/removed it in the meantime; keep looking.
+        return None
+
+    def _run_wrapper(self, job_id: int) -> None:
+        try:
+            self._run(job_id)
+        except Exception:
+            self._mark_failed(job_id, traceback.format_exc(limit=5))
+        finally:
+            with self._lock:
+                self._running.pop(job_id, None)
+                self._running_host.pop(job_id, None)
+                self._stop_requested.discard(job_id)
+            # A worker has exited, so its job cannot still be running. If _run was interrupted before it
+            # recorded a result (e.g. the database was briefly locked and both the normal and the error
+            # path failed to write), the row would otherwise stay 'running' forever — a phantom that the
+            # Jobs tab shows as live and that the one-per-host rule would keep honouring. Close it here.
+            self._finalize_stuck(job_id)
+            self._trim_output()
+            self._wake.set()      # a slot freed up: let the dispatcher start the next job
+
+    @staticmethod
+    def _mark_failed(job_id: int, error: str) -> None:
+        try:
+            with session_scope() as session:
+                job = session.get(Job, job_id)
+                if job and job.status == "running":
+                    job.status = "failed"
+                    job.error = error
+                    job.finished_at = datetime.now()
+                    job.pid = None
+                    session.add(job)
+                    session.commit()
+        except Exception:
+            traceback.print_exc()
+
+    def _finalize_stuck(self, job_id: int, attempts: int = 3) -> None:
+        for _ in range(attempts):
+            try:
                 with session_scope() as session:
                     job = session.get(Job, job_id)
-                    if job:
-                        job.status = "failed"
-                        job.error = traceback.format_exc(limit=5)
-                        job.finished_at = datetime.now()
-                        session.add(job)
-                        session.commit()
-            finally:
-                with self._lock:
-                    self._current = None
-                    self._proc = None
-                    self._stop_requested.discard(job_id)
-                self._trim_output()
+                    if not job or job.status != "running":
+                        return
+                    job.status = "failed"
+                    job.finished_at = datetime.now()
+                    job.pid = None
+                    if not job.error:
+                        job.error = ("The job ended without recording a result (the runner was interrupted "
+                                     "or the database was busy). Run it again.")
+                    session.add(job)
+                    session.commit()
+                    return
+            except Exception:
+                time.sleep(0.3)   # database busy: give it a moment and try again
 
     def _run(self, job_id: int) -> None:
         with session_scope() as session:
             job = session.get(Job, job_id)
-            if not job or job.status != "queued":
+            # The dispatcher already claimed the job (status 'running', started_at set).
+            if not job or job.status != "running":
                 return
             engagement = session.get(Engagement, job.engagement_id)
             module = get_module(job.module)
@@ -299,19 +448,10 @@ class JobRunner:
                 raise RuntimeError(f"Module '{job.module}' is no longer available")
             command: list[str] = json.loads(job.command)
             options: dict[str, str] = json.loads(job.options)
-
-            # Claim the job atomically, so a Stop pressed at the same moment can't be overwritten.
-            started = datetime.now()
-            claimed = session.exec(update(Job).where(Job.id == job_id, Job.status == "queued")
-                                   .values(status="running", started_at=started)).rowcount
-            session.commit()
-            if not claimed:
-                return
+            started = job.started_at or datetime.now()
             with self._lock:
-                self._current = job_id
                 self._output[job_id] = []
                 self._dropped[job_id] = 0
-            session.refresh(job)
 
             # Scope and dates are checked again now, not just when Run was pressed: the scope may
             # have been edited, or the engagement may have ended, while the job waited in the queue.
@@ -482,7 +622,7 @@ class JobRunner:
             return 127
         os.close(slave)
         with self._lock:
-            self._proc = proc
+            self._running[job_id] = proc
             if job_id in self._stop_requested:   # Stop pressed while the tool was starting
                 self._terminate(proc)
         # Record the tool's process-group leader, so an orphan can be found and stopped if RunBook is
@@ -694,11 +834,12 @@ class SessionMonitor:
         while not self._done.wait(self.profile.interval * SECONDS_PER_MINUTE):
             if self.check("during") is False and self.profile.on_expiry == "stop" and not self._done.is_set():
                 with self.runner._lock:
-                    if self.runner._current == self.job_id:
+                    if self.job_id in self.runner._running:
                         self.runner._expired_stop.add(self.job_id)
                         self.runner._stop_requested.add(self.job_id)
-                        if self.runner._proc:
-                            self.runner._terminate(self.runner._proc)
+                        proc = self.runner._running.get(self.job_id)
+                        if proc:
+                            self.runner._terminate(proc)
                 return
             if self.failed_at:
                 return     # expired: further checks would only repeat it (the final one still runs)

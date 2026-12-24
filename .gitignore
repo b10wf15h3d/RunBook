@@ -11,3 +11,8 @@ config.toml
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# SQLite WAL sidecar files
+runbook.db-shm
+runbook.db-wal
+runbook.db-journal

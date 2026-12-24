@@ -173,7 +173,7 @@ def test_stop_and_stop_all(client):
                              data={"target": "https://portal.example.test"}).json()
         time.sleep(1.5)
         status = client.get(f"/engagements/{eid}/status").json()
-        assert status["running"]["id"] == first["job_id"]
+        assert [j["id"] for j in status["running"]] == [first["job_id"]]
         assert [j["id"] for j in status["queued"]] == [second["job_id"]]
         assert client.post("/stop-all").json()["stopped"] == 2
         assert wait_for(client, first["job_id"]) == "stopped"
