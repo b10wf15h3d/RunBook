@@ -538,6 +538,8 @@ def jobs_page(engagement_id: int, request: Request, session: Session = Depends(g
                 counts=tab_counts(session, engagement_id), jobs=jobs if show_all else jobs[:10],
                 jobs_matching=len(jobs), jobs_total=len(ended), jobs_status=jobs_status, show_all=show_all,
                 failed_jobs=sum(1 for j in ended if j.status == "failed"),
+                running=[j for j in all_jobs if j.status == "running"],
+                max_concurrent=settings.max_concurrent_jobs,
                 queued=[j for j in reversed(all_jobs) if j.status == "queued"], run_again=run_again_link,
                 modules={m.id: m for m in all_modules()})
 
@@ -1029,13 +1031,13 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
 def engagement_jobs_status(engagement_id: int, session: Session = Depends(get_session)):
     active = list(session.exec(select(Job).where(Job.engagement_id == engagement_id,
                                                  col(Job.status).in_(ACTIVE)).order_by(Job.id)))
-    running = next((j for j in active if j.status == "running"), None)
+    running = [_job_summary(j) for j in active if j.status == "running"]
     latest = session.exec(select(Job).where(Job.engagement_id == engagement_id)
                           .order_by(col(Job.id).desc())).first()
     last_ended = session.exec(select(Job).where(Job.engagement_id == engagement_id, col(Job.finished_at).is_not(None))
                               .order_by(col(Job.finished_at).desc(), col(Job.id).desc())).first()
     return {
-        "running": _job_summary(running) if running else None,
+        "running": running,
         "queued": [_job_summary(j) for j in active if j.status == "queued"],
         "latest": _job_summary(latest) if latest else None,
         "last_ended": _job_summary(last_ended) if last_ended else None,

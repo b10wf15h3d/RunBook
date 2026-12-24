@@ -17,10 +17,30 @@
 </section>
 
 <div id="refreshable">
+{% if running|length > 1 %}
+<section class="card table-card">
+  <div class="row card-head"><span class="panel-title">Running now</span>
+    <span class="pill pill-accent">{{ running|length }} running</span>
+    <span class="muted small">Up to {{ max_concurrent }} jobs run at once, never two on the same host.</span></div>
+  <table class="table">
+    <thead><tr><th>#</th><th>Module</th><th>Target</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+    {% for j in running %}
+    <tr>
+      <td><a href="/jobs/{{ j.id }}">{{ j.id }}</a></td>
+      <td>{{ modules[j.module].name if j.module in modules else j.module }}</td>
+      <td class="mono">{{ j.target }}{% if j.auth_name %} <span class="pill pill-accent" title="Runs with this authentication profile">🔒 {{ j.auth_name }}</span>{% endif %}</td>
+      <td class="actions"><button class="button small-button danger queue-stop" type="button" data-id="{{ j.id }}" aria-label="Stop job {{ j.id }}">Stop</button></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 <section class="card table-card">
   <div class="row card-head"><span class="panel-title">Up next</span>
     {% if queued %}<span class="pill pill-pending">{{ queued|length }} queued</span>{% endif %}
-    <span class="muted small">Jobs run one at a time{{ ', in this order' if queued|length > 1 }}.{% if not queued %} Nothing is waiting.{% endif %}</span></div>
+    <span class="muted small">{% if max_concurrent > 1 %}Up to {{ max_concurrent }} jobs run at once, one per host{{ '; queued in this order' if queued|length > 1 }}.{% else %}Jobs run one at a time{{ ', in this order' if queued|length > 1 }}.{% endif %}{% if not queued %} Nothing is waiting.{% endif %}</span></div>
   {% if queued %}
   <table class="table">
     <thead><tr><th>#</th><th>Module</th><th>Target</th><th><span class="sr-only">Actions</span></th></tr></thead>

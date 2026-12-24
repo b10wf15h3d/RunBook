@@ -100,7 +100,7 @@ def test_queue_is_listed_and_jobs_can_be_removed(client, monkeypatch):
             if status["running"]:
                 break
             time.sleep(0.05)
-        running = status["running"]
+        running = status["running"][0]
         assert running["id"] == first and running["module_id"] == "whatweb" and running["elapsed"] >= 0
         assert running["command"].startswith("whatweb ") and status["ended"] == 0
         queue = client.get(f"/engagements/{eid}/jobs").text.split("Up next", 1)[1].split("History", 1)[0]
@@ -109,7 +109,7 @@ def test_queue_is_listed_and_jobs_can_be_removed(client, monkeypatch):
         # Remove never stops a job that has already started
         assert client.post(f"/jobs/{first}/remove").status_code == 409
         status = client.get(f"/engagements/{eid}/status").json()
-        assert status["running"]["id"] == first and [j["id"] for j in status["queued"]] == [second]
+        assert status["running"][0]["id"] == first and [j["id"] for j in status["queued"]] == [second]
         assert status["ended"] == 1
         page = client.get(f"/engagements/{eid}/jobs").text
         assert "Removed from the queue before it started" in page.split("History", 1)[1]

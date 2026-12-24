@@ -255,7 +255,7 @@ Output appears at the bottom of the page as the tool prints it. Drag its top edg
 
 ![A running job in the terminal at the bottom of the page](docs/screenshots/terminal.png)
 
-Jobs run one at a time, and the rest wait in the queue. The **Jobs** tab shows them all. **Remove** takes a job off the queue, and **Run again…** in the history opens the tool with the same target and options.
+Jobs run one at a time by default (raise [`max_concurrent_jobs`](#settings-configtoml) to run across different hosts in parallel), and the rest wait in the queue. The **Jobs** tab shows them all. **Remove** takes a job off the queue, and **Run again…** in the history opens the tool with the same target and options.
 
 ![The Jobs tab, with a running job and two in the queue](docs/screenshots/jobs.png)
 
@@ -417,6 +417,7 @@ Some of the checks in the last column are off until you choose a fuller option, 
 | `database` | `runbook.db` | Engagements, jobs, findings and the activity log |
 | `backup_dir` | `backups` | Where backups are saved |
 | `backup_keep` | `10` | How many backups to keep |
+| `max_concurrent_jobs` | `1` | How many jobs run at once. The default keeps the one-at-a-time behaviour; 2–3 runs scans against different hosts in parallel. One host is never scanned by two jobs at once, and a Nuclei (network) sweep always runs on its own |
 | `wordlist_dirs` | SecLists' Web-Content, `dirb` and `dirbuster` | Folders searched for `.txt` wordlists. Folders inside them aren't searched |
 
 To use a different file, start RunBook with `RUNBOOK_CONFIG=/path/to/file.toml ./run.sh`.
@@ -483,7 +484,7 @@ sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap
 ### How jobs run
 
 - **One panel per tool.** Each panel has dropdowns for its options and shows the exact command that will run. The preview and the real command come from the same function, so they always match. Only values from the dropdowns are accepted, and commands never pass through a shell.
-- **One job at a time.** Further jobs wait in a queue. Jobs keep running if you close the browser or lose the tunnel. **Stop** ends the current job, and **Stop everything** also clears the queue.
+- **One job at a time by default.** Further jobs wait in a queue. Jobs keep running if you close the browser or lose the tunnel. **Stop** ends a running job, and **Stop everything** stops them all and clears the queue. Raise [`max_concurrent_jobs`](#settings-configtoml) to run jobs against different hosts in parallel: even then, one host is never scanned by two jobs at once and a Nuclei (network) sweep always runs on its own, so no single target is hit harder.
 - **Clean shutdown.** Stopping RunBook stops the running scan too, so a tool doesn't carry on hitting the client after the portal is gone. A single Ctrl+C exits even with a browser watching live output. If RunBook is restarted while a scan was running — say after a crash — and that scan's process is still alive, it's stopped on the next start and the job is marked interrupted, so there's no orphaned scan you can't reach from the UI.
 - **Live output** with terminal colours, streamed as the tool prints it.
 - **Missing tools are flagged.** If a module's tool isn't installed, its panel says so in red, with a link to install it from Tool check, and Run is disabled until it's installed. The options and command preview still show, so you can see what would run.
@@ -578,7 +579,7 @@ Infrastructure tools work on the services Nmap has already found, so the scope i
 - Until Nmap has found a matching service, the panel says to run Nmap, or Nmap UDP, first. UDP services are only offered to the tools that test UDP: SNMP, IPMI, NTP, ike-scan and DNS.
 - A `host:port` target is in scope when its host is: a hostname, IP or network entry. A URL entry doesn't cover other services on the same host.
 - On infrastructure engagements, testssl.sh gets a second panel under Infrastructure for non-web TLS services: ones Nmap saw TLS on (such as `imaps`, `smtps`), and plain-text protocols that can upgrade with STARTTLS (SMTP, submission, IMAP, POP3, FTP, LDAP, XMPP, NNTP, PostgreSQL, MySQL), run with `--starttls <protocol>`. Its Web panel keeps the `https://` services. Non-web traffic isn't sent through the engagement's proxy.
-- When a panel has two or more discovered services, **Run on all N** appears next to Run, and the section's heading says how many of its tools can do it. It lists every target and the options first, and nothing is queued until you confirm. It then queues one job per service, still run one at a time. Every target is checked first, and nothing is queued unless all pass. If the list of services changed since the page loaded, nothing is queued and you're asked to reload. Web tools have it too, with tick boxes (see [Web sections](#web-sections)). The activity log records it as "run on all".
+- When a panel has two or more discovered services, **Run on all N** appears next to Run, and the section's heading says how many of its tools can do it. It lists every target and the options first, and nothing is queued until you confirm. It then queues one job per service, which run under the same concurrency limit as any other jobs. Every target is checked first, and nothing is queued unless all pass. If the list of services changed since the page loaded, nothing is queued and you're asked to reload. Web tools have it too, with tick boxes (see [Web sections](#web-sections)). The activity log records it as "run on all".
 
 ### Authentication profiles
 

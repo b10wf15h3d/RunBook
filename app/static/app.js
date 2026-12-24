@@ -634,7 +634,12 @@
     return {
       openForRun() { if (dock && !open && wanted()) setOpen(true); },
       update(data) {
-        const latest = data.running || (data.latest && data.latest.status !== "queued" ? data.latest : null) || (job ? null : data.latest);
+        const runningList = data.running || [];
+        // Keep showing the job already in the dock while it runs; otherwise follow the newest running
+        // job, falling back to the latest ended one.
+        const stillRunning = job && runningList.find((r) => r.id === job.id);
+        const latest = stillRunning || runningList[runningList.length - 1]
+          || (data.latest && data.latest.status !== "queued" ? data.latest : null) || (job ? null : data.latest);
         if (latest) job = latest;
         if (!job) return;
         const running = job.status === "running";
@@ -650,6 +655,7 @@
         stopBtn.hidden = !(running || job.status === "queued");
         const parts = [];
         if (running && job.elapsed !== null) parts.push(duration(Math.max(0, job.elapsed)));
+        if (runningList.length > 1) parts.push(runningList.length + " running");
         if (!running && job.summary && dock) parts.push(job.summary);
         if (data.queued.length) parts.push(data.queued.length + " queued");
         note.textContent = parts.join(" · ");
@@ -719,15 +725,17 @@
         if (!res.ok) return;
         const data = await res.json();
         showCounts(data.counts);
-        document.getElementById("tab-live").hidden = !data.running;
+        const runningList = data.running || [];
+        document.getElementById("tab-live").hidden = !runningList.length;
         if (lastEnded !== undefined && data.ended !== lastEnded && document.hidden && data.last_ended) {
           const job = data.last_ended;
           endedWhileAway = (job.status === "finished" ? "✓ " : "✗ ") + job.module + " " + job.status;
         }
-        showTitle(data.running ? data.running.module + " running" : "");
+        showTitle(runningList.length === 1 ? runningList[0].module + " running"
+          : runningList.length ? runningList.length + " jobs running" : "");
         if (live) live.update(data);
         if (onStatus) onStatus(data);
-        const queue = [data.ended, data.running ? data.running.id : "", ...data.queued.map((j) => j.id)].join(",");
+        const queue = [data.ended, ...runningList.map((j) => j.id), ...data.queued.map((j) => j.id)].join(",");
         if (lastQueue !== undefined && queue !== lastQueue && onQueue) onQueue();
         if (lastEnded !== undefined && data.ended !== lastEnded && onEnded) onEnded();
         lastQueue = queue;
@@ -1017,7 +1025,7 @@
 
     // Marks the tools, sections and shortcuts with a job running or waiting.
     function showJobs(data) {
-      const jobs = [...data.queued, ...(data.running ? [data.running] : [])];
+      const jobs = [...data.queued, ...(data.running || [])];
       const mark = (pill, state) => {
         if (!pill) return;
         pill.hidden = !state;
@@ -1364,10 +1372,13 @@
   function initJobs(engagementId) {
     initTab(engagementId, { onQueue: refreshContent });
     document.getElementById("refreshable").addEventListener("click", async (ev) => {
-      const btn = ev.target.closest(".queue-remove");
+      const remove = ev.target.closest(".queue-remove");
+      const stop = ev.target.closest(".queue-stop");
+      const btn = remove || stop;
       if (!btn) return;
       btn.disabled = true;
-      try { await post("/jobs/" + btn.dataset.id + "/remove"); await refreshContent(); }
+      const path = remove ? "/remove" : "/stop";
+      try { await post("/jobs/" + btn.dataset.id + path); await refreshContent(); }
       catch (e) { btn.disabled = false; await refreshContent(); showError(document.getElementById("live-title"), e.message); }
     });
   }
@@ -1380,10 +1391,11 @@
     // A job that hasn't started yet: reload when it does, for its start time and output.
     const waiting = document.getElementById("job-status").textContent === "queued";
     const tab = initTab(engagementId, { onStatus: (data) => {
-      if (!data.running || data.running.id !== jobId) return;
+      const mine = (data.running || []).find((r) => r.id === jobId);
+      if (!mine) return;
       if (waiting) { location.reload(); return; }
       const took = document.getElementById("job-took");
-      if (took && data.running.elapsed !== null) took.textContent = duration(Math.max(0, data.running.elapsed));
+      if (took && mine.elapsed !== null) took.textContent = duration(Math.max(0, mine.elapsed));
     } });
     afterSave = tab.poll;
     consoleView.attach(jobId, () => { if (active) setTimeout(() => location.reload(), 600); });
