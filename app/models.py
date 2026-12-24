@@ -72,6 +72,7 @@ class Job(SQLModel, table=True):
     started_at: NaiveDatetime | None = None
     finished_at: NaiveDatetime | None = None
     folder: str = ""
+    pid: int | None = None   # the running tool's process-group leader, while it runs (for orphan cleanup)
     parse_status: str = ""   # ok, empty, failed
     summary: str = ""
     error: str = ""
