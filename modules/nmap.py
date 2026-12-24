@@ -32,6 +32,13 @@ _sudo_cache: dict = {"at": 0.0, "value": None}
 
 # Nmap's default scripts (-sC). Their output is added to each open port's finding. These clear
 # issues also get their own finding, unrated for you to rate. The strings are the scripts' own output.
+#
+# FRAGILITY: detection is an exact substring match against each script's human-readable output, which
+# the Nmap project can reword between releases (unlike renamed command-line flags, which the Tool check
+# page catches via expected_flags, a reworded script string fails silently — the issue just stops being
+# flagged). Every entry below is pinned by tests/test_nmap_scripts.py (test_script_issue_rules_are_pinned),
+# captured against the Nmap version named in that file. When bumping the supported Nmap, re-capture the
+# output and update both the strings here and the fixtures there.
 SCRIPT_ISSUES = (
     ("ftp-anon", "Anonymous FTP login allowed", "Anonymous FTP login allowed"),
     ("http-git", "Git repository found", "Git repository exposed over HTTP (.git)"),

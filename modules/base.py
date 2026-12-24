@@ -168,6 +168,12 @@ class Module:
     # Also offer ports Nmap only named from the port number, if they answered. Just for a tool whose own first
     # request is what identifies the service: Nmap rarely identifies IKE gateways.
     accepts_guessed: bool = False
+    # For service modules: also offer any open port with one of these numbers, whatever Nmap called it.
+    # For services Nmap's -sV labels generically — Elasticsearch, CouchDB and other HTTP-spoken stores
+    # show up as "http" on 9200/5984 — matching by service name alone never fires, so a well-known port
+    # is the reliable trigger. Usually paired with accepts_guessed, so a port named only from the table
+    # (never confirmed by -sV) still qualifies.
+    service_ports: tuple[int, ...] = ()
     # The tool tests one domain: its panel has a Domain option listing the hostnames in scope.
     needs_domain: bool = False
     # Engagement types the module is offered on ("web", "infra"). Empty: every type its group is offered on.

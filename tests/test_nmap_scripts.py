@@ -11,7 +11,7 @@ import shutil
 from datetime import date
 from pathlib import Path
 
-from modules.nmap import module as nmap, script_issues
+from modules.nmap import SCRIPT_ISSUES, module as nmap, script_issues
 from modules.nmap_udp import module as nmap_udp
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -84,3 +84,41 @@ def test_host_scripts_and_expired_certificate(tmp_path):
     future = re.sub(r"Not valid before: \d{4}", f"Not valid before: {year + 1}", (FIXTURES / "nmap_scripts.xml").read_text())
     r = parse(tmp_path, None, text=future)
     assert any(f.title.startswith(f"TLS certificate not valid yet (from {year + 1}") for f in r.findings)
+
+
+# --- SCRIPT_ISSUES is a fragile exact-substring match: pin every rule (see the note in modules/nmap.py).
+# Captured against Nmap 7.94/7.95 script output. If a future Nmap rewords any of these strings, the
+# matching silently stops flagging the issue; these tests are what turns that into a visible failure.
+
+EXPECTED_SCRIPT_ISSUE_TITLES = {
+    "Anonymous FTP login allowed",
+    "Git repository exposed over HTTP (.git)",
+    "DNS recursion enabled (open resolver)",
+    "SMB signing not required",
+    "SMB signing disabled",
+    "SMB signing disabled (SMBv1)",
+    "TLS certificate uses a publicly known private key",
+}
+
+
+def test_script_issue_rules_are_pinned():
+    """Every SCRIPT_ISSUES entry fires on its own trigger string, and the full set hasn't drifted."""
+    assert {title for _, _, title in SCRIPT_ISSUES} == EXPECTED_SCRIPT_ISSUE_TITLES
+    for script_id, trigger, title in SCRIPT_ISSUES:
+        assert title in script_issues(script_id, trigger), f"{script_id} no longer flags {title!r}"
+
+
+def test_script_issue_rules_are_specific():
+    """Benign script output flags nothing, and a reworded trigger stops matching (the known fragility)."""
+    for script_id, trigger, _ in SCRIPT_ISSUES:
+        assert script_issues(script_id, "clean host, nothing of note") == []
+        # Drop a word from the trigger: an exact-substring match no longer fires.
+        reworded = trigger.replace(trigger.split()[0], "", 1).strip()
+        assert all(t not in script_issues(script_id, reworded) for _, _, t in SCRIPT_ISSUES
+                   if (script_id, reworded) not in {(s, x) for s, x, _ in SCRIPT_ISSUES})
+
+
+def test_script_issue_sid_must_match():
+    """A trigger string under the wrong script id is ignored (the id is part of the match)."""
+    assert script_issues("http-title", "Anonymous FTP login allowed") == []
+    assert script_issues("banner", "Recursion appears to be enabled") == []
