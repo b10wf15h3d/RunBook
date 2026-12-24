@@ -102,6 +102,11 @@ pre { font-family: var(--mono); font-size: 12px; line-height: 1.55; margin: 0; w
 .table th { text-align: left; font-weight: 600; font-size: 12px; color: var(--text-2); padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .table td { padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .table tr:last-child td { border-bottom: none; }
+/* Hover feedback: lift the row under the pointer so a long table isn't a flat wall of grey.
+   --neutral-bg is a touch darker than the surface in light mode and a touch lighter in dark.
+   Picked (selected) rows keep their accent background. */
+.table tbody tr { transition: background .12s ease; }
+.table tbody tr:not(.picked):hover > td { background: var(--neutral-bg); }
 .findings input.notes { width: 100%; }
 summary { cursor: pointer; }
 
@@ -197,7 +202,8 @@ input[type="checkbox"] { width: 16px; height: 16px; padding: 0; margin: 2px 0 0;
 .host-block > summary { list-style: none; }
 .host-block > summary::-webkit-details-marker { display: none; }
 .hosthead { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--surface-alt);
-            border-bottom: 1px solid var(--border); font-size: 13px; cursor: pointer; }
+            border-bottom: 1px solid var(--border); font-size: 13px; cursor: pointer; transition: background .12s ease; }
+.hosthead:hover { background: var(--neutral-bg); }
 .hosthead::before { content: "▸"; color: var(--text-2); font-size: 11px; }
 .host-block[open] > .hosthead::before { content: "▾"; }
 .act { display: inline-block; font-size: 11px; padding: 2px 8px; border: 1px solid var(--accent); color: var(--accent); border-radius: 6px;
@@ -355,7 +361,9 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .web-undetected { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 8px 16px 14px 38px; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius); }
 .filter-hide, .filtering .svc-overview, .filtering .svc-missing-box, .filtering .svc-waiting { display: none !important; }
 
-.panel { border-top: 1px solid var(--border); }
+.panel { border-top: 1px solid var(--border); transition: background .12s ease; }
+/* Lift the tool panel under the pointer, so a run tab full of expanded modules isn't a flat grey wall. */
+.panel:hover { background: var(--neutral-bg); }
 .tool-row { display: grid; grid-template-columns: 170px minmax(110px, auto) minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 8px 16px 8px 38px; }
 .tool-name { cursor: pointer; }
 .tool-toggle { display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 126px; }
