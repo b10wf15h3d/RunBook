@@ -29,11 +29,43 @@
 
   async function post(url, data) {
     const body = new URLSearchParams(data || {});
-    const res = await fetch(url, { method: "POST", body });
+    let res;
+    try { res = await fetch(url, { method: "POST", body }); }
+    catch (e) { throw new Error("Couldn't reach RunBook. Check that it's running and that the SSH tunnel is up."); }
     let json = {};
     try { json = await res.json(); } catch (e) { /* not JSON */ }
     if (!res.ok) throw new Error(json.error || json.detail || ("Request failed (" + res.status + ")"));
     return json;
+  }
+
+  // --- errors: shown on the page, beside what went wrong ---------------------------------------
+  // In a table or panel the message goes under the control. For the top bar, the terminal and the selection
+  // bar, which have no room, it goes under the tabs. It stays until it's dismissed or the action is tried again.
+  function clearError(el) {
+    const id = el.dataset.error;
+    const old = id && document.getElementById(id);
+    if (old) old.remove();
+    delete el.dataset.error;
+  }
+  let errorCount = 0;
+  function showError(el, message) {
+    clearError(el);
+    const box = document.createElement("div");
+    box.id = el.dataset.error = "error-" + (++errorCount);
+    box.className = "action-error";
+    box.setAttribute("role", "alert");
+    const text = document.createElement("span");
+    text.textContent = message;
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "link-button";
+    close.textContent = "Dismiss";
+    close.addEventListener("click", () => clearError(el));
+    box.append(text, close);
+    if (el.closest(".topbar, .dock, .bulk, #live, .job-head, .queue")) {
+      box.classList.add("page-error");
+      document.getElementById("page-top").append(box);
+    } else el.insertAdjacentElement("afterend", box);
   }
 
   // --- live output ------------------------------------------------------------
@@ -109,17 +141,22 @@
       ? post(bulkUrl(el), Object.assign({ ids: el.dataset.ids }, data))
       : post("/findings/" + el.dataset.id, data);
     root.querySelectorAll("select.triage").forEach((sel) => {
+      let before = sel.value;
+      sel.addEventListener("focus", () => { before = sel.value; });
       sel.addEventListener("change", () => save(sel, { triage: sel.value }).then(() => {
+        before = sel.value;
         showTriage(sel, sel.value);
+        clearError(sel);
         saved("✓ Saved");
-      }).catch((e) => alert(e.message)));
+      }).catch((e) => { sel.value = before; showError(sel, "Not saved. " + e.message); }));
     });
     root.querySelectorAll("select.severity").forEach((sel) => {
       sel.dataset.saved = sel.value;
       const rate = (value) => save(sel, { severity: value }).then(() => {
         showSeverity(sel, value);
+        clearError(sel);
         saved("✓ Saved");
-      }).catch((e) => { showSeverity(sel, sel.dataset.saved); alert(e.message); });
+      }).catch((e) => { showSeverity(sel, sel.dataset.saved); showError(sel, "Not saved. " + e.message); });
       sel.addEventListener("change", () => rate(sel.value));
       sel.parentElement.querySelector(".severity-reset").addEventListener("click", () => rate("tool"));
     });
@@ -127,7 +164,8 @@
       let last = inp.value;
       inp.addEventListener("change", () => {
         if (inp.value === last) return;
-        save(inp, { notes: inp.value }).then(() => { last = inp.value; saved("✓ Note saved"); }).catch((e) => alert(e.message));
+        save(inp, { notes: inp.value }).then(() => { last = inp.value; clearError(inp); saved("✓ Note saved"); })
+          .catch((e) => showError(inp, "Note not saved. " + e.message));
       });
     });
     root.querySelectorAll("button.copy-md").forEach((btn) => {
@@ -146,7 +184,7 @@
           } else {
             window.open(url, "_blank");
           }
-        } catch (e) { alert(e.message); }
+        } catch (e) { showError(btn, e.message); }
       });
     });
   }
@@ -231,10 +269,12 @@
     if (ev.key === "Escape") openMenus().forEach((menu) => { menu.open = false; menu.querySelector("summary").focus(); });
   });
 
-  // Engagements list: keep the jobs and findings current while the page is in view.
+  // Engagements list: keep the jobs, the findings and the browser tab's title current.
   function initIndex() {
+    const title = () => showTitle([...document.querySelectorAll(".running-pill")].map((p) => p.textContent.trim()).join(", "));
+    title();
     setInterval(async () => {
-      if (document.hidden || !document.querySelector("[data-live]")) return;
+      if (!document.querySelector("[data-live]")) return;
       try {
         const res = await fetch("/");
         const doc = new DOMParser().parseFromString(await res.text(), "text/html");
@@ -246,6 +286,7 @@
           const fresh = doc.querySelector('button.delete-engagement[data-id="' + btn.dataset.id + '"]');
           if (fresh) { btn.dataset.active = fresh.dataset.active; btn.dataset.jobs = fresh.dataset.jobs; }
         });
+        title();
       } catch (e) { /* RunBook may be restarting */ }
     }, 4000);
   }
@@ -276,8 +317,8 @@
   if (stopAll) {
     stopAll.addEventListener("click", async () => {
       if (!confirm("Stop the running job and clear the queue?")) return;
-      try { const r = await post("/stop-all"); stopAll.textContent = "Stopped (" + r.stopped + ")"; setTimeout(() => { stopAll.textContent = "Stop everything"; }, 2500); }
-      catch (e) { alert(e.message); }
+      try { const r = await post("/stop-all"); stopAll.textContent = "Stopped (" + r.stopped + ")"; setTimeout(() => { stopAll.textContent = "Stop everything"; }, 2500); clearError(stopAll); }
+      catch (e) { showError(stopAll, e.message); }
     });
   }
 
@@ -405,6 +446,7 @@
 
     runBtn.addEventListener("click", async () => {
       runError.textContent = "";
+      panel.querySelector(".run-note").hidden = true;
       runBtn.disabled = true;
       try {
         const data = values();
@@ -477,7 +519,7 @@
     });
     stopBtn.addEventListener("click", async () => {
       if (!job) return;
-      try { await post("/jobs/" + job.id + "/stop"); } catch (e) { alert(e.message); }
+      try { await post("/jobs/" + job.id + "/stop"); clearError(stopBtn); } catch (e) { showError(stopBtn, e.message); }
     });
 
     // The dock: one line when closed. Closing it is remembered, so it then stays closed for later jobs.
@@ -570,6 +612,19 @@
     };
   }
 
+  // --- the browser tab's title: what's running, and what ended while you were elsewhere --------
+  const baseTitle = document.title;
+  let endedWhileAway = "";
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !endedWhileAway) return;
+    endedWhileAway = "";
+    document.title = baseTitle;
+  });
+  function showTitle(running) {
+    const title = (running ? "● " + running + " · " : endedWhileAway ? endedWhileAway + " · " : "") + baseTitle;
+    if (document.title !== title) document.title = title;
+  }
+
   // --- tab bar: counts, "new" dots and the running job (every engagement tab) ------
   // onEnded() runs when a job ends, onStatus(data) on every update, onQueue() when any job changes state.
   function initTab(engagementId, { onEnded, onStatus, onQueue } = {}) {
@@ -612,6 +667,11 @@
         const data = await res.json();
         showCounts(data.counts);
         document.getElementById("tab-live").hidden = !data.running;
+        if (lastEnded !== undefined && data.ended !== lastEnded && document.hidden && data.last_ended) {
+          const job = data.last_ended;
+          endedWhileAway = (job.status === "finished" ? "✓ " : "✗ ") + job.module + " " + job.status;
+        }
+        showTitle(data.running ? data.running.module + " running" : "");
         if (live) live.update(data);
         if (onStatus) onStatus(data);
         const queue = [data.ended, data.running ? data.running.id : "", ...data.queued.map((j) => j.id)].join(",");
@@ -690,8 +750,9 @@
         try {
           await post("/engagements/" + bulkEngagement + "/findings/bulk", { ids: boxes.map((c) => c.value).join(","), [field]: value });
           boxes.forEach((c) => show(c.closest("tr").querySelector("select." + field), value));
+          clearError(sel);
           saved("✓ " + boxes.length + " set to " + label);
-        } catch (e) { alert(e.message); }
+        } catch (e) { showError(sel, "Not saved. " + e.message); }
       });
     };
     apply("#bulk-severity", "severity", showSeverity);
@@ -925,18 +986,54 @@
       nav.querySelectorAll("[data-nav]").forEach((a) => { a.querySelector(".live").hidden = forSection[a.dataset.nav] !== "running"; });
     }
 
-    // Opens a tool from the Services tab or the map (?tool=...&target=...).
+    // "Run again" on a job: the same target and options, and what couldn't be carried over.
+    function setUpAgain(panel, select, target, offered, params) {
+      const job = "job #" + params.get("again");
+      const note = panel.querySelector(".run-note");
+      if (!note) return;
+      const missing = [];
+      if (offered) {
+        select.value = target;
+        panel.querySelectorAll("select.opt").forEach((sel) => {
+          const value = params.get(sel.name);
+          if (value === null) return;
+          if ([...sel.options].some((o) => o.value === value)) sel.value = value;
+          else missing.push(sel.closest(".field").firstChild.textContent.trim());
+        });
+        // Updates the command for these options. Changing the target instead would reset them.
+        (panel.querySelector("select.opt:not(:disabled)") || select).dispatchEvent(new Event("change"));
+      }
+      const parts = [offered ? "Set up as in " + job + ". Check the command, then press Run."
+        : "This tool isn't offered " + target + " any more, so " + job + " can't be repeated."];
+      if (missing.length) parts.push("No longer available, so left at the default: " + missing.join(", ") + ".");
+      if (offered && params.get("auth")) parts.push("It ran with the profile " + params.get("auth") + ". Choose it under Authentication if you want it again.");
+      note.textContent = parts.join(" ");
+      note.hidden = false;
+    }
+
+    // Opens a tool from the Services tab or the map (?tool=...&target=...), or to run a job again.
     function openFromLink() {
       const params = new URLSearchParams(location.search);
       const panel = params.get("tool") && document.getElementById("panel-" + params.get("tool"));
-      if (!panel) return;
+      if (!panel) {
+        if (params.get("again")) {
+          const box = document.createElement("div");
+          box.className = "note";
+          box.setAttribute("role", "status");
+          box.textContent = "Job #" + params.get("again") + " can't be set up again: its tool has nothing to test in this engagement now.";
+          layout.querySelector(".run-main").prepend(box);
+        }
+        return;
+      }
       if (panel.closest(".hide-missing") && panel.closest(".svc-missing")) showMissing();
       const section = panel.closest(".svc-section");
       if (section) { openOnly(section); markCurrent(section.dataset.section); }
       expanded.add(panel.dataset.panel);
       save();
       const select = panel.querySelector("select.target"), target = params.get("target");
-      if (select && target && [...select.options].some((o) => o.value === target)) {
+      const offered = select && target && [...select.options].some((o) => o.value === target);
+      if (params.get("again")) setUpAgain(panel, select, target, offered, params);
+      else if (offered) {
         select.value = target;
         select.dispatchEvent(new Event("change"));
       }
@@ -1154,6 +1251,9 @@
           if (!el) return;
           if (el.innerHTML !== fresh.innerHTML) el.innerHTML = fresh.innerHTML;
           if (el.className !== fresh.className) el.className = fresh.className;   // a badge's colour
+          ["href", "title"].forEach((name) => {                                   // and the job it opens
+            if (fresh.hasAttribute(name)) el.setAttribute(name, fresh.getAttribute(name)); else el.removeAttribute(name);
+          });
         });
         const nav = document.getElementById("run-nav-list");
         const current = nav.querySelector("[aria-current]");
@@ -1172,7 +1272,8 @@
             bindPanel(replacement, onQueued);
             return;
           }
-          if (freshSel && sel && freshSel.options.length !== sel.options.length) {
+          // New targets, or a ✓ on one that has just been done
+          if (freshSel && sel && freshSel.innerHTML !== sel.innerHTML) {
             const keep = sel.value;
             sel.innerHTML = freshSel.innerHTML;
             if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
@@ -1214,7 +1315,7 @@
       if (!btn) return;
       btn.disabled = true;
       try { await post("/jobs/" + btn.dataset.id + "/remove"); await refreshContent(); }
-      catch (e) { alert(e.message); await refreshContent(); }
+      catch (e) { btn.disabled = false; await refreshContent(); showError(document.getElementById("live-title"), e.message); }
     });
   }
 
@@ -1222,7 +1323,7 @@
   function initJob(engagementId, jobId, active) {
     const consoleView = Console(document.getElementById("live-output"), document.getElementById("live-pause"));
     const stop = document.getElementById("job-stop");
-    if (stop) stop.addEventListener("click", async () => { try { await post("/jobs/" + jobId + "/stop"); } catch (e) { alert(e.message); } });
+    if (stop) stop.addEventListener("click", async () => { try { await post("/jobs/" + jobId + "/stop"); clearError(stop); } catch (e) { showError(stop, e.message); } });
     // A job that hasn't started yet: reload when it does, for its start time and output.
     const waiting = document.getElementById("job-status").textContent === "queued";
     const tab = initTab(engagementId, { onStatus: (data) => {

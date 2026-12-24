@@ -158,23 +158,25 @@ def infra_services_found(session: Session, engagement: Engagement, in_scope_only
                         .limit(1)).first() is not None
 
 
-def finished_runs(session: Session, engagement: Engagement) -> set[tuple[str, str]]:
-    """(module, target) for every finished job. A sweep job counts for each service in its command."""
+def finished_runs(session: Session, engagement: Engagement) -> dict[tuple[str, str], int]:
+    """{(module, target): its latest finished job}. A sweep job counts for each service in its command."""
     from app.core import SWEEP_TARGET, sweep_command_members
-    runs = set()
-    for j in session.exec(select(Job).where(Job.engagement_id == engagement.id, Job.status == "finished")):
-        if j.target == SWEEP_TARGET:
-            runs.update((j.module, m) for m in sweep_command_members(json.loads(j.command or "[]")))
-        else:
-            runs.add((j.module, j.target))
+    runs = {}
+    for j in session.exec(select(Job).where(Job.engagement_id == engagement.id, Job.status == "finished")
+                          .order_by(col(Job.id))):
+        targets = sweep_command_members(json.loads(j.command or "[]")) if j.target == SWEEP_TARGET else [j.target]
+        runs.update({(j.module, t): j.id for t in targets})
     return runs
 
 
-def _set_status(panel: dict, targets: list[str], finished: set[tuple[str, str]], partial: bool = False) -> None:
-    """Adds "runs" (targets with a finished job), "status" (the panel's badge text) and "status_style".
+def _set_status(panel: dict, targets: list[str], finished: dict[tuple[str, str], int], partial: bool = False) -> None:
+    """Adds "done" ({target: its latest finished job}), "last_job" (the latest of those), "runs" (how many
+    targets have one), "status" (the panel's badge text) and "status_style".
     With partial, a panel run on only some of its targets says so and looks partly done."""
     module = panel["module"]
-    panel["runs"] = sum(1 for t in targets if (module.id, t) in finished)
+    panel["done"] = {t: finished[(module.id, t)] for t in targets if (module.id, t) in finished}
+    panel["last_job"] = max(panel["done"].values(), default=None)
+    panel["runs"] = len(panel["done"])
     panel["status_style"] = "ok" if panel["runs"] else "neutral"
     if not targets:
         panel["status"] = ""

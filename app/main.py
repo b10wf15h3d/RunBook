@@ -36,7 +36,7 @@ from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
 from app import auth, backup, export, toolcheck
 from app.sections import infra_services_found, infra_sections, plain_section, sidebar, web_sections
-from app.views import SEVERITIES, engagement_rows, findings_view, map_view, services_view, tab_counts
+from app.views import SEVERITIES, engagement_rows, findings_view, map_view, run_again_link, services_view, tab_counts
 from modules.httpx import HttpxModule
 
 APP_DIR = Path(__file__).resolve().parent
@@ -151,7 +151,7 @@ def index(request: Request, session: Session = Depends(get_session)):
 def _form_values(engagement: Engagement | None, entries: list[ScopeEntry]) -> dict:
     if engagement is None:
         today = date.today().isoformat()
-        return {"name": "", "client": "", "start_date": today, "end_date": today, "notes": "",
+        return {"name": "", "client": "", "start_date": today, "end_date": "", "notes": "",
                 "proxy": "", "results_dir": "", "prod": "", "nonprod": "", "kind": "web"}
     return {
         "name": engagement.name, "client": engagement.client, "notes": engagement.notes,
@@ -508,7 +508,7 @@ def jobs_page(engagement_id: int, request: Request, session: Session = Depends(g
                 counts=tab_counts(session, engagement_id), jobs=jobs if show_all else jobs[:10],
                 jobs_matching=len(jobs), jobs_total=len(ended), jobs_status=jobs_status, show_all=show_all,
                 failed_jobs=sum(1 for j in ended if j.status == "failed"),
-                queued=[j for j in reversed(all_jobs) if j.status == "queued"],
+                queued=[j for j in reversed(all_jobs) if j.status == "queued"], run_again=run_again_link,
                 modules={m.id: m for m in all_modules()})
 
 
@@ -989,10 +989,13 @@ def engagement_jobs_status(engagement_id: int, session: Session = Depends(get_se
     running = next((j for j in active if j.status == "running"), None)
     latest = session.exec(select(Job).where(Job.engagement_id == engagement_id)
                           .order_by(col(Job.id).desc())).first()
+    last_ended = session.exec(select(Job).where(Job.engagement_id == engagement_id, col(Job.finished_at).is_not(None))
+                              .order_by(col(Job.finished_at).desc(), col(Job.id).desc())).first()
     return {
         "running": _job_summary(running) if running else None,
         "queued": [_job_summary(j) for j in active if j.status == "queued"],
         "latest": _job_summary(latest) if latest else None,
+        "last_ended": _job_summary(last_ended) if last_ended else None,
         "ended": session.exec(select(func.count(Job.id)).where(Job.engagement_id == engagement_id,
                                                               col(Job.status).not_in(ACTIVE))).one(),
         "counts": tab_counts(session, engagement_id),
@@ -1053,7 +1056,8 @@ def job_page(job_id: int, request: Request, session: Session = Depends(get_sessi
     return page(request, "job.html", job=job, engagement=engagement, engagements=all_engagements(session),
                 tab="jobs", counts=tab_counts(session, engagement.id),
                 module=get_module(job.module), command=command_text(json.loads(job.command)),
-                options=_option_labels(get_module(job.module), json.loads(job.options)), took=_took(job), files=files, findings=findings, screenshots=screenshots,
+                options=_option_labels(get_module(job.module), json.loads(job.options)), took=_took(job),
+                again=run_again_link(engagement, job), files=files, findings=findings, screenshots=screenshots,
                 session_checks=checks)
 
 

@@ -365,7 +365,7 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .tool-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 12px; }
 .command-row { display: flex; gap: 10px; align-items: flex-start; }
 .command-row .preview { flex: 1; min-width: 0; min-height: 0; }
-.tool-notes { padding: 0 16px 0 38px; }
+.tool-notes { display: flow-root; padding: 0 16px 0 38px; }
 .tool-notes > :not([hidden]):not(:empty) { margin: 0 0 10px; }
 .not-applicable { border-top: 1px solid var(--border); padding: 9px 16px 9px 38px; }
 .not-applicable ul { margin: 6px 0 0; padding-left: 20px; }
@@ -513,3 +513,12 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 /* Services: tools that have already run on a service */
 .act-done { border-color: var(--border-strong); color: var(--text-2); }
 .all-run { color: var(--success); }
+
+/* Errors beside what went wrong (app.js: showError) */
+.action-error { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-top: 5px; padding: 6px 8px; font-size: 12px;
+                color: var(--danger); background: var(--danger-bg); border-radius: var(--radius); }
+.action-error .link-button { color: inherit; font-size: 12px; }
+.action-error.page-error { margin: 0; padding: 8px 24px; font-size: 13px; border-radius: 0; border-bottom: 1px solid var(--border); }
+a.panel-status { text-decoration: none; }
+a.panel-status[href]:hover { text-decoration: underline; }
+.run-note { white-space: normal; }

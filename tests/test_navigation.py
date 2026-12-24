@@ -115,3 +115,58 @@ def test_a_page_that_does_not_exist(client):
     assert client.get("/engagements/abc").status_code == 422
     # Other errors are unchanged
     assert client.post("/findings/999999", data={"triage": "new"}).status_code == 404
+
+
+def test_finished_targets_are_ticked_and_linked(client):
+    eid = make_engagement(client, name="Ticks", prod="", nonprod="https://a.example.test\nhttps://b.example.test")
+    panel = lambda: client.get(f"/engagements/{eid}").text.split('id="panel-nikto"', 1)[1].split('class="panel"', 1)[0]
+    assert "✓" not in panel().split("tool-body")[0] and "href=" not in panel().split("</a>")[0]
+    run = lambda t: client.post(f"/engagements/{eid}/modules/nikto/run", data={"target": t}).json()["job_id"]
+    first = run("https://a.example.test")
+    wait_for(client, first)
+    assert '<option value="https://a.example.test">✓ https://a.example.test' in panel()
+    assert '<option value="https://b.example.test">https://b.example.test' in panel()
+    assert f'href="/jobs/{first}"' in panel() and "run on 1 of 2" in panel()
+    second = run("https://a.example.test")
+    wait_for(client, second)
+    assert f'href="/jobs/{second}"' in panel()                      # the latest
+
+
+def test_run_again_link(client):
+    from urllib.parse import parse_qs, urlsplit
+    eid = make_engagement(client, name="Again", prod="", nonprod="https://a.example.test")
+    job = client.post(f"/engagements/{eid}/modules/nikto/run",
+                      data={"target": "https://a.example.test", "opt_pause": "2"}).json()["job_id"]
+    wait_for(client, job)
+    page = client.get(f"/jobs/{job}").text
+    link = page.split('title="Opens Nikto with this target', 1)[0].rsplit('href="', 1)[1].split('"', 1)[0].replace("&amp;", "&")
+    assert link in client.get(f"/engagements/{eid}/jobs").text.replace("&amp;", "&")
+    url = urlsplit(link)
+    query = {k: v[0] for k, v in parse_qs(url.query).items()}
+    assert url.path == f"/engagements/{eid}" and url.fragment == "panel-nikto"
+    assert (query["tool"], query["target"], query["again"]) == ("nikto", "https://a.example.test", str(job))
+    with session_scope() as session:
+        import json
+        saved = json.loads(session.get(Job, job).options)
+        engagement = session.get(Engagement, eid)
+        from app.views import run_again_link
+        assert {k[4:]: v for k, v in query.items() if k.startswith("opt_")} == {k: v for k, v in saved.items() if v}
+        make = lambda **kw: run_again_link(engagement, Job(**{"id": 7, "engagement_id": eid, "module": "nikto", "target": "https://a.example.test",
+                                                             "status": "failed", "options": "{}", **kw}))
+        assert make() and not make(status="running") and not make(status="queued")
+        assert not make(module="ssh-audit", target="a:22") and not make(module="gone")      # not offered here
+        assert "auth=Admin" in make(auth_name="Admin") and "auth" not in make()
+        engagement.kind = "infra"                                          # testssl.sh has two panels there
+        assert "tool=testssl%3Aweb&" in make(module="testssl")
+        assert "tool=testssl%3Aservices&" in make(module="testssl", target="a.example.test:25")
+        session.rollback()
+    status = client.get(f"/engagements/{eid}/status").json()
+    assert status["last_ended"]["id"] == job and status["last_ended"]["status"] == "finished"
+
+
+def test_new_engagement_needs_an_end_date(client):
+    page = client.get("/engagements/new").text
+    assert f'name="start_date" value="{date.today()}"' in page and 'name="end_date" value="" required' in page
+    res = client.post("/engagements", data={"name": "No end", "start_date": str(date.today()), "end_date": "",
+                                            "kind": "web", "prod": "a.example.test"})
+    assert "Enter valid start and end dates" in res.text

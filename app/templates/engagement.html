@@ -12,12 +12,12 @@
   <div class="panel" id="panel-{{ p.key }}" data-module="{{ m.id }}" data-panel="{{ p.key }}" data-subset="{{ p.subset }}" data-engagement="{{ engagement.id }}" data-name="{{ m.name }}">
     <div class="tool-row">
       <span class="tool-name panel-title">{{ m.name }}</span>
-      <span class="tool-state">{% if p.status %}<span class="pill pill-{{ p.status_style or 'neutral' }} panel-status" data-live="status-{{ p.key }}">{{ p.status }}</span>{% endif %}<span class="pill job-live" hidden></span>
+      <span class="tool-state">{% if p.status %}<a class="pill pill-{{ p.status_style or 'neutral' }} panel-status" data-live="status-{{ p.key }}"{% if p.last_job %} href="/jobs/{{ p.last_job }}" title="Open the last job: #{{ p.last_job }}"{% endif %}>{{ p.status }}</a>{% endif %}<span class="pill job-live" hidden></span>
         <button class="pill pill-pending warn-count" type="button" hidden></button></span>
       {% if not p.error %}
       <select name="target" class="target" aria-label="{{ m.name }} target">
         {% for value, prod in p.targets %}
-        <option value="{{ value }}">{{ p.labels.get(value, value) }}{{ ' (prod)' if prod else '' }}{{ ' · ' + target_notes[value] if value in target_notes else '' }}{{ ' · ' + p.cms_notes[value] if p.cms_notes.get(value) else '' }}</option>
+        <option value="{{ value }}">{{ '✓ ' if value in p.done }}{{ p.labels.get(value, value) }}{{ ' (prod)' if prod else '' }}{{ ' · ' + target_notes[value] if value in target_notes else '' }}{{ ' · ' + p.cms_notes[value] if p.cms_notes.get(value) else '' }}</option>
         {% endfor %}
       </select>
       {% endif %}
@@ -71,6 +71,7 @@
       <div class="blocked small">{% for b in p.prepared.blocked %}<div class="note note-danger">{{ b }}</div>{% endfor %}</div>
       <div class="scope-state small"></div>
       <div class="run-error small"></div>
+      <div class="run-note note note-info" role="status" hidden></div>
       {% endif %}
     </div>
   </div>

@@ -15,6 +15,7 @@
     {% if job.session_failed_at %}<span class="pill pill-danger">Session expired during the job</span>{% endif %}
     <span class="spacer"></span>
     <span class="save-status small" id="save-status" role="status"></span>
+    {% if again %}<a class="button" href="{{ again }}" title="Opens {{ tool }} with this target and these options. Nothing runs until you press Run.">Run again…</a>{% endif %}
     {% if job.status in ('queued', 'running') %}<button class="button danger" id="job-stop" type="button">Stop</button>{% endif %}
   </div>
   {% if job.summary %}{% if job.parse_status == 'failed' or job.status == 'failed' %}<div class="note note-danger">{{ job.summary }}</div>

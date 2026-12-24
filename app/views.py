@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -164,6 +165,24 @@ def tool_targets(session: Session, engagement: Engagement) -> list[tuple[str, st
             if targets:
                 result.append((key, module.name, targets))
     return result
+
+
+def run_again_link(engagement: Engagement, job: Job) -> str:
+    """A link that opens a job's tool on the Run tab with the same target and options, ready to check before
+    pressing Run. "" while the job is waiting or running, or if the engagement's type doesn't offer the tool.
+    The authentication profile isn't carried over: that's always chosen by hand."""
+    module = next((m for m in all_modules() if m.id == job.module), None)
+    if module is None or job.status in ("queued", "running"):
+        return ""
+    web = "://" in job.target
+    subset = next((s for s in panel_subsets(engagement, module).values() if not s or (s == "web") == web), None)
+    if subset is None:
+        return ""
+    key = module.id + (f":{subset}" if subset else "")
+    options = {f"opt_{name}": value for name, value in json.loads(job.options or "{}").items()}
+    return (f"/engagements/{engagement.id}?" + urlencode({"tool": key, "target": job.target, "again": job.id,
+                                                         **({"auth": job.auth_name} if job.auth_name else {}), **options})
+            + f"#panel-{key}")
 
 
 def services_view(session: Session, engagement: Engagement, args: dict) -> dict:

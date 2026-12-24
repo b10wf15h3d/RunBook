@@ -48,7 +48,7 @@
   </div>
   {% if jobs %}
   <table class="table">
-    <thead><tr><th>#</th><th>Module</th><th>Target</th><th>Status</th><th>Result</th><th>Started</th></tr></thead>
+    <thead><tr><th>#</th><th>Module</th><th>Target</th><th>Status</th><th>Result</th><th>Started</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
     {% for j in jobs %}
     <tr>
@@ -58,6 +58,7 @@
       <td><span class="pill status-{{ j.status }}">{{ j.status }}</span>{% if j.session_failed_at %} <span class="pill pill-danger" title="The session expired during the job">session expired</span>{% endif %}</td>
       <td class="{{ 'warn' if j.parse_status in ('failed', 'empty') else '' }}">{{ j.summary or j.error }}</td>
       <td class="nowrap">{{ j.started_at.strftime('%d %b %H:%M') if j.started_at else '' }}</td>
+      <td class="actions">{% set again = run_again(engagement, j) %}{% if again %}<a class="button small-button" href="{{ again }}" aria-label="Run job {{ j.id }} again" title="Opens the tool with this target and these options. Nothing runs until you press Run.">Run again…</a>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
