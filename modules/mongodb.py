@@ -17,6 +17,7 @@ from pathlib import Path
 
 from app.scope import ScopeError, parse_target
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
+from modules.nmap import ipv6_args
 
 MONGO_INFO = "mongodb-info"
 MONGO_DBS = "mongodb-databases"
@@ -65,7 +66,7 @@ class MongodbModule(Module):
         if t.kind != "service":
             raise ValueError("The MongoDB module needs a host:port service target")
         scripts = ",".join("+" + s for s in CHECK_SCRIPTS[opts["checks"]])
-        return ["nmap", "-sT", "-Pn", f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
+        return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
                 "-oX", "mongodb.xml", "-oN", "mongodb.txt", t.host]
 
     def version_command(self) -> list[str]:
@@ -130,24 +131,17 @@ class MongodbModule(Module):
                     f"mongodb-databases: {out}")
                 parts.append("auth required")
             else:
-                # Count databases
-                db_lines = []
-                total_size = ""
-                for line in out.splitlines():
-                    line = line.strip()
-                    if not line:
-                        continue
-                    if "totalsize" in line.lower():
-                        total_size = line
-                    elif line and not line.startswith("_id") and "totalSize" not in line:
-                        db_lines.append(line)
-
-                if db_lines:
+                # The script prints a nested table — each database spans several lines
+                # (name/empty/sizeOnDisk). Counting non-"_id" lines (the old approach) multiplied
+                # the real count several times over. Each database has exactly one "name = X" line.
+                db_names = re.findall(r"\bname\s*=\s*(\S+)", out)
+                if db_names:
+                    listed = ", ".join(db_names[:20]) + (" …" if len(db_names) > 20 else "")
                     add("MongoDB: unauthenticated database access", "high",
                         f"mongodb-databases:\n{out}\n\n"
-                        f"{len(db_lines)} database(s) accessible without authentication. "
-                        "An attacker can read and modify all data.")
-                    parts.append(f"NO AUTH — {len(db_lines)} databases exposed")
+                        f"{len(db_names)} database(s) accessible without authentication "
+                        f"({listed}). An attacker can read and modify all data.")
+                    parts.append(f"NO AUTH — {len(db_names)} databases exposed")
                 else:
                     add("MongoDB databases response", "info",
                         f"mongodb-databases:\n{out}")

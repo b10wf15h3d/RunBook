@@ -96,3 +96,14 @@ def test_engagement_status():
     assert engagement_status(ENG, date(2026, 12, 16)) == ("Day 3 of 5", "ok")
     assert engagement_status(ENG, date(2026, 12, 13)) == ("Starts in 1 day", "pending")
     assert engagement_status(ENG, date(2026, 12, 19)) == ("Ended", "ended")
+
+
+def test_normalise_is_cached():
+    """The Run page parses the same scope entries thousands of times, which took seconds on a large scope."""
+    normalise.cache_clear()
+    for _ in range(50):
+        normalise("https://portal.example.test/app")
+    assert normalise.cache_info().misses == 1
+    for _ in range(2):      # an invalid entry is refused every time
+        with pytest.raises(ScopeError):
+            normalise("ftp://portal.example.test")

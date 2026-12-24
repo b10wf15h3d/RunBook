@@ -1,0 +1,219 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Thu Dec 24 13:00:56 2026 as: /usr/bin/nmap -sT -Pn -T3 -p 5432 -&#45;script +banner,+ssl-cert,+ssl-enum-ciphers -oX cap/pg.xml 127.0.0.1 -->
+<nmaprun scanner="nmap" args="/usr/bin/nmap -sT -Pn -T3 -p 5432 -&#45;script +banner,+ssl-cert,+ssl-enum-ciphers -oX cap/pg.xml 127.0.0.1" start="1798117256" startstr="Thu Dec 24 13:00:56 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1" services="5432"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1798117257" endtime="1798117267"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="127.0.0.1" addrtype="ipv4"/>
+<hostnames>
+<hostname name="localhost" type="PTR"/>
+</hostnames>
+<ports><port protocol="tcp" portid="5432"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="postgresql" method="table" conf="3"/><script id="ssl-cert" output="Subject: commonName=db.acme-client.com&#xa;Issuer: commonName=db.acme-client.com&#xa;Public Key type: rsa&#xa;Public Key bits: 2048&#xa;Signature Algorithm: sha256WithRSAEncryption&#xa;Not valid before: 2026-12-24T04:00:26&#xa;Not valid after:  2027-12-24T04:00:26&#xa;MD5:   4fef:3c45:71cc:420c:e36b:3ffc:e947:1169&#xa;SHA-1: f653:1b95:3b19:ba4c:461f:3d2c:6127:52b5:01f5:16e1"><table key="subject">
+<elem key="commonName">db.acme-client.com</elem>
+</table>
+<table key="issuer">
+<elem key="commonName">db.acme-client.com</elem>
+</table>
+<table key="pubkey">
+<elem key="type">rsa</elem>
+<elem key="bits">2048</elem>
+<elem key="modulus">97AF717568D8B8606E02A8BCA8360CEFB138E6B56682AC805F6B6E1CA8C3CEEE782192B9619562EB61BD8DC5D896B22CA856147631FDA4CFCC86FCDB6EE8E4C3CE4F5776FE3B670C2F2AF621F0A0A35D36A0CFEF15C54CBC34C975A55BA0027298EF67D2FFDDE6026A0612A371DFBCC3B986A0517834D63874F29D6E074028A7B16686ABD8EA04949B854B6DFDC267A8B315570A111E3363CA2560F8E1327F9AA07C5388391CD2ECD13B16303251DD28646CF3A1D683B55D4B81685A27B56604240D0E2504117E35419C2D2C1F31D74D6204B018083981BB924D74A7C6C33BBBE695B7803A09600DB003E0BAF83C61F41ADDE2820E1F4A014832646715D9CC29</elem>
+<elem key="exponent">65537</elem>
+</table>
+<table key="extensions">
+<table>
+<elem key="name">X509v3 Subject Key Identifier</elem>
+<elem key="value">1A:7D:E7:0F:74:9A:4D:91:2B:B7:BA:B4:82:CE:0E:9D:8D:D7:AD:39</elem>
+</table>
+<table>
+<elem key="name">X509v3 Authority Key Identifier</elem>
+<elem key="value">1A:7D:E7:0F:74:9A:4D:91:2B:B7:BA:B4:82:CE:0E:9D:8D:D7:AD:39</elem>
+</table>
+<table>
+<elem key="name">X509v3 Basic Constraints</elem>
+<elem key="value">CA:TRUE</elem>
+<elem key="critical">true</elem>
+</table>
+</table>
+<elem key="sig_algo">sha256WithRSAEncryption</elem>
+<table key="validity">
+<elem key="notBefore">2026-12-24T04:00:26</elem>
+<elem key="notAfter">2027-12-24T04:00:26</elem>
+</table>
+<elem key="md5">4fef3c4571cc420ce36b3ffce9471169</elem>
+<elem key="sha1">f6531b953b19ba4c461f3d2c612752b501f516e1</elem>
+<elem key="pem">-&#45;&#45;&#45;&#45;BEGIN CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;MIIDGzCCAgOgAwIBAgIUBGsA2GTUc0Qq1iFUy+rf45q6q7swDQYJKoZIhvcNAQEL&#xa;BQAwHTEbMBkGA1UEAwwSZGIuYWNtZS1jbGllbnQuY29tMB4XDTI2MTIyNDA0MDAy&#xa;NloXDTI3MTIyNDA0MDAyNlowHTEbMBkGA1UEAwwSZGIuYWNtZS1jbGllbnQuY29t&#xa;MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAl69xdWjYuGBuAqi8qDYM&#xa;77E45rVmgqyAX2tuHKjDzu54IZK5YZVi62G9jcXYlrIsqFYUdjH9pM/Mhvzbbujk&#xa;w85PV3b+O2cMLyr2IfCgo102oM/vFcVMvDTJdaVboAJymO9n0v/d5gJqBhKjcd+8&#xa;w7mGoFF4NNY4dPKdbgdAKKexZoar2OoElJuFS239wmeosxVXChEeM2PKJWD44TJ/&#xa;mqB8U4g5HNLs0TsWMDJR3ShkbPOh1oO1XUuBaFontWYEJA0OJQQRfjVBnC0sHzHX&#xa;TWIEsBgIOYG7kk10p8bDO7vmlbeAOglgDbAD4Lr4PGH0Gt3igg4fSgFIMmRnFdnM&#xa;KQIDAQABo1MwUTAdBgNVHQ4EFgQUGn3nD3SaTZErt7q0gs4OnY3XrTkwHwYDVR0j&#xa;BBgwFoAUGn3nD3SaTZErt7q0gs4OnY3XrTkwDwYDVR0TAQH/BAUwAwEB/zANBgkq&#xa;hkiG9w0BAQsFAAOCAQEAaIh/mfIxc16Xttf4AVq/yF9DV//oUhQHl2v87Ql4fZXH&#xa;bGLPsHwBgjpzL2NsheRkOtVoegOgoPCzfCmZaA7LvW+IbMRQtRd12PbWeiVdhoWd&#xa;WUYiboCDq5OKZo76uOJwEIzMqzMRUXrp+rcs1XHl8mi9ze4OfFQfUqhtIk1YMl4P&#xa;bQJfLCArd7WYp88VZtezE4NoBKier2WmGJv1FDQ7SjkPK73H/eT9tXNazr8DPF26&#xa;5PCL+JS0ZWuum1zQeZ65bZyzKVbimIHWpYK21jGw1NPMI+G6QYMGBzhTKOWEjp2g&#xa;220IRN5XgZD8lNHLxCdteb70qO91WOejb5zwWvrx0g==&#xa;-&#45;&#45;&#45;&#45;END CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;</elem>
+</script><script id="ssl-enum-ciphers" output="&#xa;  TLSv1.2: &#xa;    ciphers: &#xa;      TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 (secp256r1) - A&#xa;      TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 (secp256r1) - A&#xa;      TLS_ECDHE_RSA_WITH_ARIA_256_GCM_SHA384 (secp256r1) - A&#xa;      TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 (secp256r1) - A&#xa;      TLS_ECDHE_RSA_WITH_ARIA_128_GCM_SHA256 (secp256r1) - A&#xa;      TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384 (secp256r1) - A&#xa;      TLS_ECDHE_RSA_WITH_CAMELLIA_256_CBC_SHA384 (secp256r1) - A&#xa;      TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256 (secp256r1) - A&#xa;      TLS_ECDHE_RSA_WITH_CAMELLIA_128_CBC_SHA256 (secp256r1) - A&#xa;      TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA (secp256r1) - A&#xa;      TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA (secp256r1) - A&#xa;      TLS_RSA_WITH_AES_256_GCM_SHA384 (rsa 2048) - A&#xa;      TLS_RSA_WITH_AES_256_CCM_8 (rsa 2048) - A&#xa;      TLS_RSA_WITH_AES_256_CCM (rsa 2048) - A&#xa;      TLS_RSA_WITH_ARIA_256_GCM_SHA384 (rsa 2048) - A&#xa;      TLS_RSA_WITH_AES_128_GCM_SHA256 (rsa 2048) - A&#xa;      TLS_RSA_WITH_AES_128_CCM_8 (rsa 2048) - A&#xa;      TLS_RSA_WITH_AES_128_CCM (rsa 2048) - A&#xa;      TLS_RSA_WITH_ARIA_128_GCM_SHA256 (rsa 2048) - A&#xa;      TLS_RSA_WITH_AES_256_CBC_SHA256 (rsa 2048) - A&#xa;      TLS_RSA_WITH_CAMELLIA_256_CBC_SHA256 (rsa 2048) - A&#xa;      TLS_RSA_WITH_AES_128_CBC_SHA256 (rsa 2048) - A&#xa;      TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256 (rsa 2048) - A&#xa;      TLS_RSA_WITH_AES_256_CBC_SHA (rsa 2048) - A&#xa;      TLS_RSA_WITH_CAMELLIA_256_CBC_SHA (rsa 2048) - A&#xa;      TLS_RSA_WITH_AES_128_CBC_SHA (rsa 2048) - A&#xa;      TLS_RSA_WITH_CAMELLIA_128_CBC_SHA (rsa 2048) - A&#xa;    compressors: &#xa;      NULL&#xa;    cipher preference: server&#xa;  TLSv1.3: &#xa;    ciphers: &#xa;      TLS_AKE_WITH_AES_256_GCM_SHA384 (secp256r1) - A&#xa;      TLS_AKE_WITH_CHACHA20_POLY1305_SHA256 (secp256r1) - A&#xa;      TLS_AKE_WITH_AES_128_GCM_SHA256 (secp256r1) - A&#xa;    cipher preference: server&#xa;  least strength: A"><table key="TLSv1.2">
+<table key="ciphers">
+<table>
+<elem key="name">TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_RSA_WITH_ARIA_256_GCM_SHA384</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_RSA_WITH_ARIA_128_GCM_SHA256</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_RSA_WITH_CAMELLIA_256_CBC_SHA384</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_RSA_WITH_CAMELLIA_128_CBC_SHA256</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_AES_256_GCM_SHA384</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_AES_256_CCM_8</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_AES_256_CCM</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_ARIA_256_GCM_SHA384</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_AES_128_GCM_SHA256</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_AES_128_CCM_8</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_AES_128_CCM</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_ARIA_128_GCM_SHA256</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_AES_256_CBC_SHA256</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_CAMELLIA_256_CBC_SHA256</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_AES_128_CBC_SHA256</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_AES_256_CBC_SHA</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_CAMELLIA_256_CBC_SHA</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_AES_128_CBC_SHA</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_RSA_WITH_CAMELLIA_128_CBC_SHA</elem>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+<table key="compressors">
+<elem>NULL</elem>
+</table>
+<elem key="cipher preference">server</elem>
+</table>
+<table key="TLSv1.3">
+<table key="ciphers">
+<table>
+<elem key="name">TLS_AKE_WITH_AES_256_GCM_SHA384</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_AKE_WITH_CHACHA20_POLY1305_SHA256</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_AKE_WITH_AES_128_GCM_SHA256</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+<elem key="cipher preference">server</elem>
+</table>
+<elem key="least strength">A</elem>
+</script></port>
+</ports>
+<times srtt="96" rttvar="5000" to="100000"/>
+</host>
+<runstats><finished time="1798117267" timestr="Thu Dec 24 13:01:07 2026" summary="Nmap done at Thu Dec 24 13:01:07 2026; 1 IP address (1 host up) scanned in 10.49 seconds" elapsed="10.49" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

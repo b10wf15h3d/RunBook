@@ -234,7 +234,7 @@ To test one target, choose it in the tool's menu, check the options and the comm
 ![Nikto open, with its options, the exact command and a warning about a WAF](docs/screenshots/tool.png)
 
 - The command shown is exactly what runs.
-- Every tool starts with gentle settings: slower timings, low request rates, and without its riskiest checks. Choose faster or fuller options when the engagement allows it.
+- Every tool starts with gentle settings: low request rates, and without its riskiest checks. Choose faster or fuller options when the engagement allows it. The TCP port scan is the exception: it uses Nmap's normal timing, because polite timing takes hours on hosts that drop packets.
 - A ✓ in the target menu marks targets the tool has finished on. *run on 1 of 6* opens the last job.
 
 ### 4. Test infrastructure services
@@ -347,7 +347,9 @@ All of these run on web targets, and all can go through Burp. *Login* means the 
 
 ### Infrastructure
 
-RDP, VNC, Telnet, SMTP, FTP, Rsync, LDAP, NTP, IPMI and the databases use Nmap's scripts. SNMP uses `snmp-check`, Mail DNS records uses `dig`, and the rest use the tool they're named after.
+RDP, VNC, Telnet, SMTP, FTP, LDAP, NTP, IPMI and the databases use Nmap's scripts. SNMP uses `snmp-check`, Mail DNS records uses `dig`, Rsync uses the `rsync` client (its module listing is reliable where Nmap's `rsync-list-modules` script fails against a current rsyncd), and the rest use the tool they're named after.
+
+An IPv6 target (an address like `2001:db8::10`, or a `host:port` service on one) is scanned with `nmap -6`; the Nmap-based modules add it automatically.
 
 | Section | Tool | Nmap service names | Usual ports | What it checks |
 |---|---|---|---|---|
@@ -419,7 +421,7 @@ To use a different file, start RunBook with `RUNBOOK_CONFIG=/path/to/file.toml .
 1. installs Python's venv support (`python3-venv`), which a fresh Kali doesn't include
 2. creates the `.venv` virtual environment and installs RunBook's Python packages. A broken `.venv` left by an earlier failed attempt is detected and rebuilt.
 3. creates `config.toml` from `config.example.toml`, if there isn't one
-4. checks for every testing tool and, after one confirmation, installs the missing ones with apt: `nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan subfinder snmp-check enum4linux-ng netexec ike-scan dnsrecon`. It then installs shcheck and droopescan with pipx and downloads Nuclei's templates.
+4. checks for every testing tool and, after one confirmation, installs the missing ones with apt: `nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan subfinder snmp-check enum4linux-ng netexec ike-scan dnsrecon rsync`. It then installs shcheck and droopescan with pipx and downloads Nuclei's templates.
 5. offers to give nmap raw socket capabilities, so Nmap UDP and SYN scans run without sudo (see [UDP and SYN scans](#udp-and-syn-scans))
 6. offers to add the optional sudo rule that lets the Tool check page install tools later (see [Installing missing tools](#installing-missing-tools)). If you added the rule with an older RunBook, it offers to update it so it covers the newer tools.
 7. runs the test suite, which uses stand-in tools and doesn't touch the network or any target
@@ -441,7 +443,7 @@ There's also an **Environment** section: whether the results folder is writable,
 RunBook runs as your normal user, so it can't install packages by itself. When you run `setup.sh` in a terminal, it asks whether RunBook may install missing tools. If you answer yes, it adds `/etc/sudoers.d/runbook-installs`, a sudo rule that lets your user run these commands without a password, and no others:
 
 - `apt-get update`
-- `apt-get install -y` followed by one of: `nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan subfinder snmp-check enum4linux-ng netexec ike-scan dnsrecon`
+- `apt-get install -y` followed by one of: `nmap httpx-toolkit katana wafw00f whatweb testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan subfinder snmp-check enum4linux-ng netexec ike-scan dnsrecon rsync`
 - `setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap`, exactly, for the Set capabilities button
 - `nmap` with **any** options, as root. RunBook uses it for UDP and SYN scans when nmap's capabilities aren't set
 
@@ -479,7 +481,7 @@ sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap
 - **One job at a time.** Further jobs wait in a queue. Jobs keep running if you close the browser or lose the tunnel. **Stop** ends the current job, and **Stop everything** also clears the queue.
 - **Live output** with terminal colours, streamed as the tool prints it.
 - **Missing tools are flagged.** If a module's tool isn't installed, its panel says so in red, with a link to install it from Tool check, and Run is disabled until it's installed. The options and command preview still show, so you can see what would run.
-- **No false "clean".** If a parser can't read a tool's output, the job says *Parse failed: check raw output*. RunBook never shows a clean result it couldn't confirm.
+- **No false "clean".** If a parser can't read a tool's output, the job says *Parse failed: check raw output*. RunBook never shows a clean result it couldn't confirm. A tool that stops at its own time limit (ffuf or Nikto hitting its time budget) is marked *Partial: … results may be incomplete* rather than clean, the same way a job you stop early is.
 - **Burp support.** Set an upstream proxy on the engagement and httpx, Katana, wafw00f, WhatWeb, shcheck, Web checks, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf, WPScan, droopescan and JoomScan send their traffic through it. Nmap can't use a proxy, and its panel says so.
 
 ### Engagement types
@@ -697,6 +699,8 @@ Everything RunBook knows is in two places: its database (`runbook.db`) and the e
 ### Notes on the tools
 
 - **Nmap** defaults to a TCP connect scan (`-sT`), so it doesn't need root. SYN scans (`-sS`) need raw socket access: see [UDP and SYN scans](#udp-and-syn-scans).
+  - The default timing is Nmap's own (`-T3`). *Polite* (`-T2`) waits 0.4 seconds between probes to a host. On a host that drops packets, the top 1000 ports take about 35 minutes with Polite and about 3 with Normal. The panel warns you when Polite will take hours. Choose it for fragile hosts, or where the rules of engagement ask for it.
+  - Nmap and Nmap UDP run with `-v`, so the live output shows how far a long scan has got, when it should finish, and each open port as it's found.
 - **Default scripts** (`-sC`) are on by default in Nmap and Nmap UDP. They're Nmap's "default" category: 126 scripts in Nmap 7.94, none of them intrusive, brute-force or exploit scripts. They report things such as TLS certificates, SSH host keys, HTTP titles, SMB signing and SNMP details. Be aware that `ftp-anon` logs in anonymously when it can, the SNMP scripts try the community string `public`, and the HTTP scripts send a few extra requests per web port. Turn them off in the panel if the engagement rules require.
   - Each open port's finding includes its script output.
   - These clear issues also get their own finding, *unrated* for you to rate: anonymous FTP login allowed, a Git repository exposed over HTTP, DNS recursion enabled, SMB signing not required or disabled, a TLS certificate using a publicly known key, and a TLS certificate that has expired or isn't valid yet. The job summary counts them.
@@ -735,7 +739,7 @@ Everything RunBook knows is in two places: its database (`runbook.db`) and the e
 - **ffuf** fuzzes the path beneath the selected target (`https://host/app` becomes `https://host/app/FUZZ`) and shares Feroxbuster's wordlists and sensitive-path rules.
   - Options: extensions, match codes, auto-calibration (`-ac`, on by default, to filter wildcard responses), recursion, request rate and a time limit. By default, recursion is off and the rate is 10 per second.
   - With a Burp proxy set, *All requests* (`-x`) sends every request through Burp. *Matches only* (`-replay-proxy`) sends just the paths ffuf found, which keeps Burp's history manageable.
-  - ffuf writes `ffuf.json` when it finishes, so an empty result list means it completed and matched nothing. If there's no file at all (for example after Stop), the job says to check the raw output.
+  - ffuf writes `ffuf.json` when it finishes, so an empty result list means it completed and matched nothing. If there's no file at all (for example after Stop), the job says to check the raw output. If ffuf hits its own time limit before finishing the wordlist, the job is marked partial rather than clean.
   - ffuf skips TLS certificate checks by default.
 - **ssh-audit** audits an SSH service's key exchange, host key, cipher and MAC algorithms.
   - Runs with `-j` (JSON). It has no output-file option, so RunBook saves its raw output as `ssh-audit.out` and reads the JSON from there.

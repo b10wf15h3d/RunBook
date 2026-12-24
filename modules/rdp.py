@@ -23,6 +23,7 @@ from pathlib import Path
 
 from app.scope import ScopeError, parse_target
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
+from modules.nmap import ipv6_args
 
 ENUM_ENC = "rdp-enum-encryption"
 VULN_MS12 = "rdp-vuln-ms12-020"
@@ -72,7 +73,7 @@ class RdpModule(Module):
         if t.kind != "service":
             raise ValueError("The RDP module needs a host:port service target")
         scripts = ",".join("+" + s for s in CHECK_SCRIPTS[opts["checks"]])
-        return ["nmap", "-sT", "-Pn", f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
+        return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
                 "-oX", "rdp.xml", "-oN", "rdp.txt", t.host]
 
     def version_command(self) -> list[str]:
@@ -110,32 +111,37 @@ class RdpModule(Module):
         def add(title: str, severity: str, detail: str) -> None:
             findings.append(FindingData(title, severity, target, detail, "rdp.txt"))
 
-        # Encryption enumeration
+        # Encryption enumeration. rdp-enum-encryption lists each security layer with SUCCESS or
+        # FAILURE. The old code saw "CredSSP (NLA)" anywhere in the output and called NLA "required",
+        # which is backwards: that line only means the layer was *offered*. NLA is required only when
+        # the layers that skip it (Native RDP / SSL / RDSTLS) all fail; if any of them succeed, the
+        # server accepts connections without NLA — the finding worth flagging.
         out = outputs.get(ENUM_ENC)
         if out is not None:
-            nla_required = "requires nla" in out.lower() or "credSSP (NLA)" in out
-            # Look for supported protocols
-            protocols = []
+            layers: dict[str, str] = {}
             for line in out.splitlines():
-                line = line.strip()
-                if not line or line.startswith("RDP"):
-                    continue
-                protocols.append(line)
-
+                m = re.match(r"\s*(CredSSP \(NLA\)|CredSSP with Early User Auth|Native RDP|SSL|RDSTLS)"
+                             r"\s*:\s*(\w+)", line)
+                if m:
+                    layers[m.group(1)] = m.group(2).upper()
+            without_nla = [p for p in ("Native RDP", "SSL", "RDSTLS") if layers.get(p) == "SUCCESS"]
+            nla_offered = layers.get("CredSSP (NLA)") == "SUCCESS" \
+                or layers.get("CredSSP with Early User Auth") == "SUCCESS"
             detail = f"rdp-enum-encryption:\n{out}"
 
-            if "ssl" in out.lower() and "nla" not in out.lower():
-                add("RDP: SSL/TLS without NLA", "unrated", detail +
-                    "\nThe server supports SSL/TLS encryption but doesn't require Network Level "
-                    "Authentication. Consider enabling NLA to protect against unauthenticated attacks.")
-                parts.append("SSL/TLS, no NLA")
-            elif "native rdp" in out.lower() and "ssl" not in out.lower():
-                add("RDP: native encryption only (no SSL/TLS)", "unrated", detail +
-                    "\nThe server uses only native RDP encryption, which is weaker than SSL/TLS. "
-                    "The RDP host certificate is self-signed and can be MitM'd.")
-                parts.append("native RDP only, no SSL/TLS")
-            elif nla_required:
-                add("RDP: NLA required", "info", detail)
+            if without_nla:
+                note = ("\nThe server accepts RDP connections without Network Level Authentication "
+                        f"(via {', '.join(without_nla)}). Without NLA an unauthenticated attacker "
+                        "reaches the login screen and the host is exposed to pre-auth attacks.")
+                if without_nla == ["Native RDP"]:
+                    note += (" It offers only native RDP encryption (no TLS), whose self-signed host "
+                             "certificate can be man-in-the-middled.")
+                add("RDP: connections allowed without NLA", "unrated", detail + note)
+                parts.append("no NLA required")
+            elif nla_offered:
+                add("RDP: NLA required", "info", detail +
+                    "\nOnly CredSSP (NLA) succeeded, so the server requires Network Level "
+                    "Authentication — connections without valid credentials are refused.")
                 parts.append("NLA required")
             else:
                 add(f"RDP encryption: {out.splitlines()[0][:100] if out else 'check raw output'}",

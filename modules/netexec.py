@@ -22,6 +22,7 @@ import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
+from modules._netexec import banner_fields, strip_prefix, version_command as nxc_version
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
 # Vulnerability modules and their severities.
@@ -64,7 +65,7 @@ class NetexecModule(Module):
     order = 57
     stdout_file = "nxc.out"
     ok_exit_codes = (0, 1)
-    expected_flags = ("smb", "-u", "-p", "--shares", "--users", "--groups",
+    expected_flags = ("smb", "-u", "-p", "--shares", "--users",
                       "--pass-pol", "-M", "--timeout")
 
     def options(self) -> list[Option]:
@@ -72,7 +73,7 @@ class NetexecModule(Module):
             Option("checks", "Check", [
                 Choice("enum-all", "All enumeration (shares, users, groups, password policy)"),
                 Choice("shares", "Shares only"),
-                Choice("users", "Users and groups"),
+                Choice("users", "Users"),
                 Choice("pass-pol", "Password policy"),
                 Choice("zerologon", "ZeroLogon (CVE-2020-1472)"),
                 Choice("printnightmare", "PrintNightmare (CVE-2021-34527)"),
@@ -99,12 +100,13 @@ class NetexecModule(Module):
         cmd = ["nxc", "smb", t.host, "-u", "", "-p", ""]
 
         checks = opts["checks"]
+        # --groups was removed from nxc smb ("moved to the ldap protocol"), so it isn't passed.
         if checks == "enum-all":
-            cmd += ["--shares", "--pass-pol", "--users", "--groups"]
+            cmd += ["--shares", "--pass-pol", "--users"]
         elif checks == "shares":
             cmd.append("--shares")
         elif checks == "users":
-            cmd += ["--users", "--groups"]
+            cmd.append("--users")
         elif checks == "pass-pol":
             cmd.append("--pass-pol")
         elif checks == "zerologon":
@@ -118,6 +120,12 @@ class NetexecModule(Module):
 
         cmd += ["--timeout", opts["timeout"]]
         return cmd
+
+    def version_command(self) -> list[str]:
+        return nxc_version()
+
+    def help_command(self) -> list[str]:
+        return ["nxc", "smb", "-h"]
 
     @staticmethod
     def _infer_checks(folder: Path) -> str:
@@ -280,66 +288,80 @@ class NetexecModule(Module):
             if ("[*]" in line or "[+]" in line) and "share" not in line.lower():
                 in_shares = False
                 continue
-            # Strip the nxc prefix (protocol + IP + port + hostname + whitespace).
-            content = re.sub(r"^\S+\s+\S+\s+\d+\s+\S+\s+", "", line).strip()
+            content = strip_prefix(line)
             if not content or content.startswith("Share ") or content.startswith("-----"):
                 continue
-            # Match: SHARENAME  PERMISSIONS  REMARK (permissions may be absent).
+            # Match: SHARENAME  PERMISSIONS  [TYPE]  REMARK.  Current nxc adds a Type column
+            # (DISKTREE/IPC/...); older versions don't.  Shares with no READ/WRITE (ADMIN$, IPC$)
+            # don't match and aren't reported as accessible, which is correct.
             share_match = re.match(
-                r"(\S+)\s+(READ,\s*WRITE|READ|WRITE)\s*(.*)", content)
+                r"(\S+)\s+(READ,\s*WRITE|READ|WRITE)\s+(.*)", content)
             if share_match:
                 share_name = share_match.group(1)
                 perms = share_match.group(2).replace(" ", "")
+                remark = re.sub(r"^(DISKTREE|IPC|PRINTQ|DEVICE|CLUSTER\S*)\s+", "",
+                                share_match.group(3)).strip()
                 if share_name not in seen_shares:
                     seen_shares.add(share_name)
                     findings.append(FindingData(
                         title=f"Accessible share: {share_name}",
                         severity="unrated",
                         target=target,
-                        detail=f"Share: {share_name} — Permissions: {perms}",
+                        detail=f"Share: {share_name} — Permissions: {perms}"
+                               + (f" — {remark}" if remark else ""),
                         raw_file=self.stdout_file,
                     ))
 
     def _parse_users(self, lines: list[str], target: str,
                      findings: list[FindingData]) -> None:
-        """Parse enumerated users/groups from nxc output."""
-        users: list[str] = []
-        groups: list[str] = []
-        for line in lines:
-            # Users: [*] user1  or  Enumerated domain user: ...
-            user_match = re.search(r"Enumerated.*user.*?:\s*(.+)", line, re.I)
-            if user_match:
-                users.append(user_match.group(1).strip())
-            group_match = re.search(r"Enumerated.*group.*?:\s*(.+)", line, re.I)
-            if group_match:
-                groups.append(group_match.group(1).strip())
-            # Alternate format: badpwdcount lines.
-            rid_match = re.search(r"(\S+\\[\w\s.$-]+)\s+\(.*?badpwdcount:", line)
-            if rid_match:
-                users.append(rid_match.group(1).strip())
+        """Parse enumerated users from nxc's users table.
 
+        nxc prints a header row and then one row per user, and a count line afterwards:
+            -Username-                    -Last PW Set-       -BadPW- -Description-
+            Administrator                 2026-01-02 10:00:00 0       Built-in account
+            [*] Enumerated 3 local users: CORP
+        The count line's trailing word is the domain, not a user — reading it as a username was the bug.
+        """
+        users: list[str] = []
+        reported: int | None = None
+        in_table = False
+        for line in lines:
+            msg = strip_prefix(line)
+            count = re.search(r"Enumerated\s+(\d+)\s+(?:local|domain)\s+users", msg, re.I)
+            if count:
+                reported = int(count.group(1))
+                in_table = False
+                continue
+            if msg.startswith("-Username-"):
+                in_table = True
+                continue
+            if in_table:
+                if not msg or msg[0] in "[+-" or msg.startswith("Writing "):
+                    in_table = False
+                    continue
+                name = msg.split()[0]
+                if name and not name.startswith("-"):
+                    users.append(name)
+
+        total = len(users) or reported or 0
+        if total == 0:
+            return
         if users:
-            capped = users[:50]
+            capped = users[:100]
             detail = "Users enumerated:\n" + "\n".join(f"  • {u}" for u in capped)
-            if len(users) > 50:
-                detail += f"\n  … and {len(users) - 50} more"
-            findings.append(FindingData(
-                title=f"Enumerated {len(users)} domain user{'s' if len(users) != 1 else ''}",
-                severity="info",
-                target=target,
-                detail=detail,
-                raw_file=self.stdout_file,
-            ))
-        if groups:
-            capped = groups[:30]
-            detail = "Groups enumerated:\n" + "\n".join(f"  • {g}" for g in capped)
-            findings.append(FindingData(
-                title=f"Enumerated {len(groups)} domain group{'s' if len(groups) != 1 else ''}",
-                severity="info",
-                target=target,
-                detail=detail,
-                raw_file=self.stdout_file,
-            ))
+            if len(users) > 100:
+                detail += f"\n  … and {len(users) - 100} more"
+        else:
+            # A null session often can't read the SAMR user list, so the count is 0 and no rows print.
+            detail = ("nxc reported users but printed no usernames — a null session usually can't read "
+                      "the SAMR user list. Re-run with credentials to enumerate users.")
+        findings.append(FindingData(
+            title=f"Enumerated {total} domain user{'s' if total != 1 else ''}",
+            severity="info",
+            target=target,
+            detail=detail,
+            raw_file=self.stdout_file,
+        ))
 
     def _parse_pass_pol(self, lines: list[str], target: str,
                         findings: list[FindingData]) -> None:
@@ -352,9 +374,10 @@ class NetexecModule(Module):
                                                    "lockout duration",
                                                    "lockout observation",
                                                    "password complexity",
+                                                   "domain password complex",
                                                    "minimum password age",
                                                    "maximum password age")):
-                clean = re.sub(r"^.*?\]\s*", "", line).strip()
+                clean = strip_prefix(line)
                 if clean:
                     policy_lines.append(clean)
 
@@ -397,7 +420,9 @@ class NetexecModule(Module):
                            "allowing unlimited brute-force attempts.",
                     raw_file=self.stdout_file,
                 ))
-            if re.search(r"password complexity:\s*(disabled|0)", joined, re.I):
+            if (re.search(r"password complexity:\s*(disabled|0)", joined, re.I)
+                    or re.search(r"password complexity flags:\s*0+\b", joined, re.I)
+                    or re.search(r"domain password complex:\s*0\b", joined, re.I)):
                 findings.append(FindingData(
                     title="Password complexity not enforced",
                     severity="unrated",
@@ -410,57 +435,55 @@ class NetexecModule(Module):
                     findings: list[FindingData]) -> None:
         """Parse vulnerability module results."""
         vuln_name, default_severity = VULN_MODULES.get(vuln_key, (vuln_key, "high"))
+        messages = [strip_prefix(line) for line in lines]
 
-        # coerce_plus reports individual methods — parse those specifically.
+        # coerce_plus prints the verb first, then the method: "VULNERABLE, PetitPotam".
+        # The old regex expected method-first, never matched, and reported exploitable hosts as safe.
         if vuln_key == "coerce_plus":
-            any_vuln = False
-            for line in lines:
-                coerce_match = re.search(
-                    r"(PetitPotam|DFSCoerce|ShadowCoerce|"
-                    r"MSEFSRPCCoerce|PrinterBug|MSFSSAgent)"
-                    r".*?(VULNERABLE|Not vulnerable)", line, re.I)
-                if coerce_match:
-                    method = coerce_match.group(1)
-                    is_vuln = coerce_match.group(2).upper() == "VULNERABLE"
-                    if is_vuln:
-                        any_vuln = True
-                        findings.append(FindingData(
-                            title=f"Coerce: {method} is exploitable",
-                            severity="high",
-                            target=target,
-                            detail=f"{method} coerce attack vector is available.",
-                            raw_file=self.stdout_file,
-                        ))
-            if not any_vuln:
+            methods: list[str] = []
+            for msg in messages:
+                match = re.search(r"VULNERABLE,\s*([A-Za-z]+)", msg)
+                if match:
+                    methods.append(match.group(1))
+            if methods:
+                for method in dict.fromkeys(methods):   # de-duplicate, keep order
+                    findings.append(FindingData(
+                        title=f"Coerce: {method} is exploitable",
+                        severity="high",
+                        target=target,
+                        detail=f"nxc coerce_plus reported {method} as VULNERABLE.",
+                        raw_file=self.stdout_file,
+                    ))
+            else:
                 findings.append(FindingData(
                     title=f"{vuln_name}: not vulnerable",
                     severity="info",
                     target=target,
-                    detail="No coerce attack vectors found.",
+                    detail="No coerce attack vectors were reported.",
                     raw_file=self.stdout_file,
                 ))
             return
 
-        # Single-CVE modules: ZeroLogon, PrintNightmare, SMBGhost.
-        for line in lines:
-            upper = line.upper()
-            if "VULNERABLE" in upper and "NOT VULNERABLE" not in upper:
-                findings.append(FindingData(
-                    title=f"{vuln_name}: VULNERABLE",
-                    severity=default_severity,
-                    target=target,
-                    detail=re.sub(r"^.*?\]\s*", "", line).strip(),
-                    raw_file=self.stdout_file,
-                ))
-                return  # one finding per CVE is enough
-            elif "NOT VULNERABLE" in upper:
-                findings.append(FindingData(
-                    title=f"{vuln_name}: not vulnerable",
-                    severity="info",
-                    target=target,
-                    detail=re.sub(r"^.*?\]\s*", "", line).strip(),
-                    raw_file=self.stdout_file,
-                ))
+        # Single-CVE modules: ZeroLogon, PrintNightmare, SMBGhost.  As well as VULNERABLE / NOT
+        # VULNERABLE, these report "probably patched" and, for a non-DC, a DCERPCException — neither
+        # of which the old code recognised, so a patched host produced no finding at all.
+        for msg in messages:
+            upper = msg.upper()
+            if "NOT VULNERABLE" in upper:
+                findings.append(FindingData(f"{vuln_name}: not vulnerable", "info",
+                                            target, msg, self.stdout_file))
+                return
+            if "PATCHED" in upper:
+                findings.append(FindingData(f"{vuln_name}: not vulnerable (target appears patched)",
+                                            "info", target, msg, self.stdout_file))
+                return
+            if "PROBABLY NOT A DC" in upper or "DCERPCEXCEPTION" in upper:
+                findings.append(FindingData(f"{vuln_name}: could not be tested", "info",
+                                            target, msg, self.stdout_file))
+                return
+            if "VULNERABLE" in upper:   # also matches "Potentially vulnerable" (SMBGhost)
+                findings.append(FindingData(f"{vuln_name}: VULNERABLE", default_severity,
+                                            target, msg, self.stdout_file))
                 return
 
 

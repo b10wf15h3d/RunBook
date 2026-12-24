@@ -1,0 +1,2 @@
+[1;34mRDP[0m           127.0.0.1       3390   127.0.0.1        [1;34m[*][0m Probably old, doesn't not support HYBRID or HYBRID_EX ([1;33mnla:False[0m)
+[1;34mRDP[0m           127.0.0.1       3390   127.0.0.1        [1;31m[-][0m No login screen data after 5s, try a longer --screentime

@@ -16,7 +16,7 @@ tools. Ports that replied, or that service detection identified, are recorded as
 from __future__ import annotations
 
 from modules.base import Choice, Context, Option
-from modules.nmap import SCRIPTS_OPTION, NmapModule, udp_blocked, udp_scan_command
+from modules.nmap import PROGRESS, SCRIPTS_OPTION, NmapModule, ipv6_args, udp_blocked, udp_scan_command
 
 # DNS, DHCP, TFTP, RPC, NTP, NetBIOS, SNMP, IKE, IPMI, MS-SQL browser, OpenVPN, SSDP, NAT-T, SIP, mDNS, memcached
 COMMON_UDP = "53,67,69,111,123,137,161,500,623,1194,1434,1900,4500,5060,5353,11211"
@@ -28,7 +28,7 @@ class NmapUdpModule(NmapModule):
     description = "UDP port and service discovery: DNS, SNMP, NTP, IKE and more. Slow; needs nmap's capabilities."
     order = 11
     engagement_types = ("infra",)
-    expected_flags = ("-sU", "-sV", "-sC", "--version-light", "-Pn", "--top-ports", "--open", "-oX", "-oN", "--privileged")
+    expected_flags = ("-sU", "-sV", "-sC", "--version-light", "-Pn", "--top-ports", "--open", "-v", "-oX", "-oN", "--privileged")
     xml_file, text_file = "nmap-udp.xml", "nmap-udp.txt"
 
     def options(self) -> list[Option]:
@@ -56,6 +56,7 @@ class NmapUdpModule(NmapModule):
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
         cmd = udp_scan_command()
         cmd.append("-Pn")
+        cmd += ipv6_args(target)
         if opts["version"] != "off":
             cmd.append("-sV")
             if opts["version"] == "light":
@@ -67,7 +68,10 @@ class NmapUdpModule(NmapModule):
             cmd += ["-p", COMMON_UDP]
         else:
             cmd += ["--top-ports", opts["ports"][3:]]
-        return cmd + ["--open", "-oX", self.xml_file, "-oN", self.text_file, target]
+        return cmd + PROGRESS + ["--open", "-oX", self.xml_file, "-oN", self.text_file, target]
+
+    def notes(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
+        return []   # Nmap's notes are about TCP timing
 
     def blocked(self, opts: dict[str, str]) -> list[str]:
         return udp_blocked()

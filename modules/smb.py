@@ -134,19 +134,18 @@ class SmbModule(Module):
             findings.append(FindingData(title, severity, target, detail, "enum4linux-ng.json"))
 
         # --- Sessions: null session, guest session ---
+        # enum4linux-ng reports each session type as a boolean under "sessions"
+        # ({"sessions_possible": true, "null": true, "guest": true, ...}), not as a nested object.
+        # The old code expected a dict per type and so never reported null or guest sessions.
         sessions = data.get("sessions") or {}
         if isinstance(sessions, dict):
-            for session_type in ("null", "guest", "user"):
-                session_info = sessions.get(session_type)
-                if not isinstance(session_info, dict):
-                    continue
-                if session_info.get("sessions_possible"):
-                    if session_type in ("null", "guest"):
-                        add(f"SMB {session_type} session allowed", "unrated",
-                            f"The server allows {session_type} session access. "
-                            "This may expose shares, users and other information "
-                            "to unauthenticated attackers.")
-                        parts.append(f"{session_type} session")
+            for session_type in ("null", "guest"):
+                if sessions.get(session_type) is True:
+                    add(f"SMB {session_type} session allowed", "unrated",
+                        f"The server allows {session_type} session access (no credentials). "
+                        "This may expose shares, users and other information to "
+                        "unauthenticated attackers.")
+                    parts.append(f"{session_type} session")
 
         # --- OS information ---
         os_info = data.get("os_info") or {}
@@ -251,15 +250,14 @@ class SmbModule(Module):
                                         f"The domain password policy allows short passwords ({k}: {v}).")
                             except (ValueError, IndexError):
                                 pass
-                        if "account lockout threshold" in k.lower():
-                            try:
-                                threshold = int(str(v).split()[0])
-                                if threshold == 0:
-                                    add("SMB: no account lockout threshold", "unrated",
-                                        f"No account lockout is configured ({k}: {v}). "
-                                        "Brute-force attacks won't trigger lockouts.")
-                            except (ValueError, IndexError):
-                                pass
+                        # enum4linux-ng's key is "Lockout threshold" and its value is "None" when
+                        # no lockout is set (not 0), so match the shorter key and treat None/0 alike.
+                        if "lockout threshold" in k.lower():
+                            first = str(v).split()[0] if str(v).split() else ""
+                            if first.lower() in ("none", "0"):
+                                add("SMB: no account lockout threshold", "unrated",
+                                    f"No account lockout is configured ({k}: {v}). "
+                                    "Brute-force attacks won't trigger lockouts.")
             add("SMB password policy", "info",
                 "Password and lockout policy:\n" + "\n".join(detail_lines))
             parts.append("password policy")

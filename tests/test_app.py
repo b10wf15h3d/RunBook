@@ -70,15 +70,15 @@ def test_check_target_endpoint(client):
 def test_full_flow_nmap_feeds_web_modules(client):
     eid = make_engagement(client, scope="portal.example.test", proxy="http://127.0.0.1:8080")
     page = client.get(f"/engagements/{eid}").text
-    assert "Nmap" in page and "Feroxbuster" in page and "-T2" in page   # the default timing, in the preview
+    assert "Nmap" in page and "Feroxbuster" in page and "-T3" in page   # the default timing, in the preview
 
     preview = client.get(f"/engagements/{eid}/modules/nmap/preview",
-                         params={"target": "portal.example.test", "opt_timing": "T3"}).json()
-    assert preview["allowed"] and "-T3" in preview["command"]
+                         params={"target": "portal.example.test", "opt_timing": "T4"}).json()
+    assert preview["allowed"] and "-T4" in preview["command"]
     assert any("Burp" in w for w in preview["warnings"])
 
     res = client.post(f"/engagements/{eid}/modules/nmap/run",
-                      data={"target": "portal.example.test", "opt_timing": "T3",
+                      data={"target": "portal.example.test", "opt_timing": "T4",
                             "expected_command": preview["command"]}).json()
     assert res["matches_preview"], res
     assert wait_for(client, res["job_id"]) == "finished"

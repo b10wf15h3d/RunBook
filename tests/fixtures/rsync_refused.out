@@ -1,0 +1,2 @@
+rsync: [Receiver] failed to connect to 127.0.0.1 (127.0.0.1): Connection refused (111)
+rsync error: error in socket IO (code 10) at clientserver.c(164) [Receiver=3.2.8]

@@ -29,7 +29,7 @@ HELP = """stand-in help
 -sU -sV -sC -Pn --top-ports --open -oX -oN --privileged --version-light
 -a, --aggression=LEVEL  --log-json=FILE  --proxy <host:port>
 --jsonfile <file> --warnings <batch|off> --ip <ip> --starttls <protocol> -p, --protocols -U, --vulnerable -S, --server-defaults
--h -Tuning -Pause -maxtime -Format -output -ask -nointeractive -useproxy
+-host+ -Tuning -Pause -maxtime -Format -output -ask -nointeractive -useproxy
 -u -tags -as -s -etags -rl -ni -proxy -duc -jle
 -d -fs -cs -jc -kf -hl -ct -j -o
 -w -k -p --rate-limit --json --no-state --quiet

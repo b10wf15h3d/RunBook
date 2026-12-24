@@ -32,7 +32,7 @@ class NetexecWinrmModule(Module):
     order = 52
     stdout_file = "nxc-winrm.out"
     ok_exit_codes = (0, 1)
-    expected_flags = ("winrm", "-u", "-p", "--timeout")
+    expected_flags = ("winrm", "-u", "-p", "--port", "--check-proto", "--timeout")
 
     def options(self) -> list[Option]:
         return [
@@ -51,18 +51,13 @@ class NetexecWinrmModule(Module):
         if t.kind != "service":
             raise ValueError("The NetExec WinRM module needs a host:port service target")
 
-        cmd = ["nxc", "winrm", t.host]
-
-        # Use the correct port if non-standard
-        if t.port not in (5985, 5986):
-            cmd += ["-p", str(t.port)]
-
-        # Use HTTPS for port 5986
-        if t.port == 5986:
-            cmd.append("--ssl")
-
-        cmd += ["-u", "", "-p", ""]
-        cmd += ["--timeout", opts["timeout"]]
+        # nxc winrm has no --ssl flag, and -p is the password, not the port: the old command
+        # ("--ssl", "-p <port>") failed on 5986 and silently ignored the port elsewhere.
+        # --port sets the port and --check-proto picks HTTP or HTTPS.
+        https = t.port == 5986 or ctx.service_tls
+        cmd = ["nxc", "winrm", t.host, "--port", str(t.port),
+               "--check-proto", "https" if https else "http",
+               "-u", "", "-p", "", "--timeout", opts["timeout"]]
         return cmd
 
     def version_command(self) -> list[str]:

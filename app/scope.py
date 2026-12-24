@@ -18,6 +18,7 @@ import ipaddress
 import re
 from dataclasses import dataclass
 from datetime import date
+from functools import lru_cache
 from typing import Iterable
 from urllib.parse import urlsplit
 
@@ -69,8 +70,13 @@ def _host_kind(host: str) -> tuple[str, str]:
     raise ScopeError(f"'{host}' is not a valid hostname or IP address")
 
 
+@lru_cache(maxsize=16384)
 def normalise(value: str) -> Target:
-    """Turn a URL, hostname, IP address or CIDR network into a canonical Target."""
+    """Turn a URL, hostname, IP address or CIDR network into a canonical Target.
+
+    Cached: the Run page checks every tool's targets against every scope entry, so the same few strings are
+    parsed again and again. The result depends only on the text, and Target can't be changed.
+    """
     text = (value or "").strip()
     if not text:
         raise ScopeError("target is empty")

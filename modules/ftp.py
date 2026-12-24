@@ -19,6 +19,7 @@ from pathlib import Path
 
 from app.scope import ScopeError, parse_target
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
+from modules.nmap import ipv6_args
 
 ANON = "ftp-anon"
 BOUNCE = "ftp-bounce"
@@ -73,7 +74,7 @@ class FtpModule(Module):
         if t.kind != "service":
             raise ValueError("The FTP module needs a host:port service target")
         scripts = ",".join("+" + s for s in CHECK_SCRIPTS[opts["checks"]])
-        return ["nmap", "-sT", "-Pn", f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
+        return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
                 "-oX", "ftp.xml", "-oN", "ftp.txt", t.host]
 
     def version_command(self) -> list[str]:
@@ -160,15 +161,16 @@ class FtpModule(Module):
             elif "not vulnerable" in out.lower():
                 parts.append("vsftpd backdoor: not vulnerable")
 
-        # ProFTPD backdoor
+        # ProFTPD 1.3.3c backdoor. On a hit the script prints "This installation has been
+        # backdoored." (with the command output), not the word "vulnerable" — so the old
+        # "vulnerable" check recorded nothing on a confirmed backdoor. The CVE is CVE-2010-20103.
         out = outputs.get(PROFTPD)
         if out is not None:
-            if "vulnerable" in out.lower() and "not vulnerable" not in out.lower():
-                add("ProFTPD backdoor (CVE-2011-4130)", "critical",
-                    f"ftp-proftpd-backdoor: {out}\nA backdoor in ProFTPD allows remote code execution.")
-                parts.append("ProFTPD backdoor VULNERABLE")
-            elif "not vulnerable" in out.lower():
-                parts.append("ProFTPD backdoor: not vulnerable")
+            if "backdoor" in out.lower():
+                add("ProFTPD 1.3.3c backdoor (CVE-2010-20103)", "critical",
+                    f"ftp-proftpd-backdoor: {out}\nThe ProFTPD 1.3.3c source backdoor is present: "
+                    "sending the HELP ACIDBITCHEZ command opens a root shell. Remote code execution.")
+                parts.append("ProFTPD backdoor present")
 
         # CVE-2010-4221
         out = outputs.get(VULN_CVE)

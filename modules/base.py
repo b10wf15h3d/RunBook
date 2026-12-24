@@ -293,6 +293,11 @@ class Module:
         """Files the job reads (e.g. wordlists). Their SHA-256 is recorded in versions.txt."""
         return []
 
+    def partial_reason(self, folder: Path) -> str:
+        """A short note when the tool stopped at its own limit (e.g. a time budget) rather than
+        finishing, so a partial scan isn't shown as a clean result. Empty means it ran to completion."""
+        return ""
+
     # --- shared helpers -------------------------------------------------------
     def installed(self) -> bool:
         return self.resolved_path() is not None

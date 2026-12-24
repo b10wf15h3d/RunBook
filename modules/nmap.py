@@ -14,6 +14,10 @@ from modules.base import (Choice, Context, FindingData, Module, Option, ParseErr
 
 WEB_PORTS = "80,443,8000,8008,8080,8081,8443,8888,9000,9443"
 
+# Prints how far the scan has got and each open port as it's found, so a long scan doesn't look stuck.
+# Not --stats-every: Nmap ignores it without a controlling terminal, which RunBook's jobs don't have.
+PROGRESS = ["-v"]
+
 # SYN (-sS) and UDP (-sU) scans need raw sockets. RunBook runs as a normal user, so nmap is given the
 # capabilities instead (setup.sh or Tool check: setcap CAPABILITIES <nmap>). With them, nmap still
 # refuses these scans unless it's told it's privileged, so those commands include --privileged.
@@ -121,6 +125,13 @@ def nmap_needs_sudo() -> bool:
     return not raw_sockets_available() and sudo_nmap_available()
 
 
+def ipv6_args(host: str) -> list[str]:
+    """nmap refuses an IPv6 target unless it's told to use IPv6 with -6. A hostname or IPv4
+    address needs nothing. Without this, an IPv6 target parses fine, scans nothing, and is
+    reported as "0 hosts up" — a clean result for a host that was never scanned."""
+    return ["-6"] if ":" in host else []
+
+
 def udp_scan_command() -> list[str]:
     """The start of an nmap UDP scan command. Without capabilities, but with the sudo rule, it uses sudo."""
     return ["sudo", "-n", "nmap", "-sU"] if nmap_needs_sudo() else ["nmap", "-sU", "--privileged"]
@@ -153,7 +164,7 @@ class NmapModule(Module):
     supports_proxy = False
     order = 10
     apt_package = "nmap"
-    expected_flags = ("-sT", "-sS", "-sV", "-sC", "-Pn", "--top-ports", "--open", "-oX", "-oN", "--privileged")
+    expected_flags = ("-sT", "-sS", "-sV", "-sC", "-Pn", "--top-ports", "--open", "-v", "-oX", "-oN", "--privileged")
     xml_file, text_file = "nmap.xml", "nmap.txt"
 
     def help_command(self) -> list[str]:
@@ -183,7 +194,8 @@ class NmapModule(Module):
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
                 Choice("T4", "Aggressive (-T4)"),
-            ], default="T2"),
+            ], default="T3", help="Polite waits 0.4 seconds between probes to a host, and is about 10 times slower on "
+                                  "hosts that drop packets"),
             SCRIPTS_OPTION,
         ]
 
@@ -200,6 +212,7 @@ class NmapModule(Module):
             cmd.append("-sC")
         if opts["ping"] == "skip":
             cmd.append("-Pn")
+        cmd += ipv6_args(target)
         cmd.append(f"-{opts['timing']}")
         if opts["ports"] == "web":
             cmd += ["-p", WEB_PORTS]
@@ -207,8 +220,18 @@ class NmapModule(Module):
             cmd.append("-p-")
         else:
             cmd += ["--top-ports", "1000"]
-        cmd += ["--open", "-oX", "nmap.xml", "-oN", "nmap.txt", target]
+        cmd += PROGRESS + ["--open", "-oX", "nmap.xml", "-oN", "nmap.txt", target]
         return cmd
+
+    def notes(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
+        if opts.get("timing") != "T2":
+            return []
+        if opts.get("ports") == "all":
+            return ["Polite timing with all ports takes at least 7 hours a host: 65,535 ports, 0.4 seconds apart."]
+        if "/" in target and opts.get("ports") == "top1000":
+            return ["Polite timing is slow on a network: allow about 35 minutes for each address that drops packets, "
+                    "one after another."]
+        return []
 
     def blocked(self, opts: dict[str, str]) -> list[str]:
         if opts.get("scan") == "sS" and not raw_sockets_available() and not sudo_nmap_available():

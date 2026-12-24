@@ -92,7 +92,7 @@
             "/engagements/" + e.engagement_id + "/findings?sev=critical,high");
         } else if (p.jobs) {
           const verb = { finished: "finished", failed: "failed", stopped: "was stopped" }[e.status] || e.status;
-          const problem = e.parse_status === "failed" || e.parse_status === "empty" ? " (check the raw output)" : "";
+          const problem = ["failed", "empty", "partial"].includes(e.parse_status) ? " (check the raw output)" : "";
           show(e.tool + " " + verb + problem, { body: where + "\n" + (e.summary || ""), tag: "runbook-job-" + e.job_id },
             "/jobs/" + e.job_id);
         }

@@ -58,6 +58,7 @@ class JobRunner:
         self._queue: "queue.Queue[int]" = queue.Queue()
         self._lock = threading.Lock()
         self._output: dict[int, list[str]] = {}
+        self._dropped: dict[int, int] = {}   # lines trimmed from the front of each job's buffer
         self._proc: subprocess.Popen | None = None
         self._current: int | None = None
         self._stop_requested: set[int] = set()
@@ -104,6 +105,7 @@ class JobRunner:
         """Drop all kept live output, after the database was replaced by a restore."""
         with self._lock:
             self._output.clear()
+            self._dropped.clear()
 
     def remove(self, job_id: int) -> bool:
         """Take a job off the queue. Never touches a job that has started, even a moment ago."""
@@ -172,10 +174,14 @@ class JobRunner:
 
     # --- output ---------------------------------------------------------------
     def lines(self, job_id: int, start: int = 0) -> list[str]:
-        """Output lines from index `start`. Falls back to stdout.log for jobs from earlier sessions."""
+        """Output lines from absolute index `start`. Falls back to stdout.log for jobs from earlier
+        sessions. `start` counts every line ever emitted; the buffer keeps only the most recent
+        MAX_MEMORY_LINES, so a dropped-line offset maps `start` onto what's still in memory. Without
+        it, once lines were trimmed the stream's index ran off the end and the live view froze."""
         with self._lock:
             if job_id in self._output:
-                return self._output[job_id][start:]
+                offset = self._dropped.get(job_id, 0)
+                return self._output[job_id][max(0, start - offset):]
         with session_scope() as session:
             job = session.get(Job, job_id)
             folder = Path(job.folder) if job and job.folder else None
@@ -192,6 +198,7 @@ class JobRunner:
         with self._lock:
             for job_id in job_ids:
                 self._output.pop(job_id, None)
+                self._dropped.pop(job_id, None)
 
     def _trim_output(self) -> None:
         """Keep live output in memory only for the most recent jobs."""
@@ -206,7 +213,9 @@ class JobRunner:
             buf = self._output.setdefault(job_id, [])
             buf.append(line)
             if len(buf) > MAX_MEMORY_LINES:
-                del buf[: len(buf) - MAX_MEMORY_LINES]
+                trimmed = len(buf) - MAX_MEMORY_LINES
+                del buf[:trimmed]
+                self._dropped[job_id] = self._dropped.get(job_id, 0) + trimmed
 
     # --- worker ---------------------------------------------------------------
     def _worker(self) -> None:
@@ -253,6 +262,7 @@ class JobRunner:
             with self._lock:
                 self._current = job_id
                 self._output[job_id] = []
+                self._dropped[job_id] = 0
             session.refresh(job)
 
             # Scope and dates are checked again now, not just when Run was pressed: the scope may
@@ -350,6 +360,16 @@ class JobRunner:
                 summary = f"Parse failed: check raw output ({exc})"
         if stopped and parse_status not in ("failed", ""):
             summary = f"Stopped early, results may be partial. {summary}"
+        elif not stopped and parse_status in ("ok", "empty"):
+            # The tool finished on its own, but may have stopped at its own time limit with only
+            # part of the work done. Flag that, so a partial scan isn't mistaken for a clean result.
+            try:
+                partial = module.partial_reason(folder)
+            except Exception:
+                partial = ""
+            if partial:
+                parse_status = "partial"
+                summary = f"Partial: {partial}, results may be incomplete. {summary}"
         # Session values a tool printed or echoed into its findings are replaced too.
         for f in findings:
             f.title, f.detail = auth.redact(f.title, pairs), auth.redact(f.detail, pairs)

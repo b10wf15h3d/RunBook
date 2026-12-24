@@ -559,7 +559,7 @@
         ended = true;
         if (end.summary) {
           const div = document.createElement("div");
-          div.className = end.parse_status === "failed" || end.parse_status === "empty" ? "a-33" : "a-92";
+          div.className = ["failed", "empty", "partial"].includes(end.parse_status) ? "a-33" : "a-92";
           div.textContent = "── " + end.status + ": " + end.summary;
           out.appendChild(div);
           if (!consoleView.isPaused()) out.scrollTop = out.scrollHeight;

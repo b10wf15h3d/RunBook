@@ -1,56 +1,42 @@
-"""Rsync: Nmap's rsync scripts against one file-sharing service: module listing.
+"""Rsync: list the modules (shared directories) an rsync daemon exposes without authentication.
 
-Offered the services Nmap identified as rsync (usually TCP 873). The scripts are prefixed
-with "+" so they run on the identified port whatever its number.
-
-Findings:
-- rsync-list-modules lists the rsync modules (shared directories) available on the server.
-  Modules accessible without authentication are flagged as unrated (the tester should assess
-  whether the exposed content is sensitive).
+Uses the rsync client itself (`rsync rsync://host:port/`), not Nmap's rsync-list-modules script.
+Against a current rsyncd the NSE script returns "Failed to connect to rsync server" while the
+client lists every module, so the client is the reliable choice. The listing is anonymous and
+read-only — it names the modules, it doesn't read their contents.
 """
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
-from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
-
-RSYNC_LIST = "rsync-list-modules"
-
-CHECK_SCRIPTS = {
-    "all":     [RSYNC_LIST],
-    "safe":    [RSYNC_LIST],
-    "minimal": [RSYNC_LIST],
-}
+from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
 
 class RsyncModule(Module):
     id = "rsync"
     name = "Rsync"
-    description = "Nmap's rsync scripts: list available modules (shared directories)."
-    binary = "nmap"
-    apt_package = "nmap"
+    description = "Lists the modules (shared directories) an rsync daemon exposes anonymously."
+    binary = "rsync"
+    apt_package = "rsync"
     target_type = "service"
     group = "infra"
     service_names = ("rsync",)
     service_label = "Rsync"
     family = "files"
     order = 58
-    expected_flags = ("-sT", "-Pn", "-p", "--script", "-oX", "-oN")
+    stdout_file = "rsync.out"
+    # rsync exits 0 after listing; 10 is a socket/connection error (host down, refused).
+    ok_exit_codes = (0, 10)
+    expected_flags = ("--contimeout",)
 
     def options(self) -> list[Option]:
         return [
-            Option("checks", "Checks", [
-                Choice("all", "Full: list modules"),
-                Choice("safe", "Safe: list modules (read-only)"),
-                Choice("minimal", "Minimal: list modules"),
-            ], default="safe",
-               help="The rsync-list-modules script is read-only and safe for live systems."),
-            Option("timing", "Timing", [
-                Choice("T2", "Polite (-T2)"),
-                Choice("T3", "Normal (-T3)"),
-            ], default="T2"),
+            Option("timeout", "Connection timeout", [
+                Choice("10", "10 seconds (default)"),
+                Choice("30", "30 seconds"),
+                Choice("60", "60 seconds"),
+            ], default="10"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
@@ -60,85 +46,52 @@ class RsyncModule(Module):
             raise ValueError(str(exc)) from exc
         if t.kind != "service":
             raise ValueError("The Rsync module needs a host:port service target")
-        scripts = ",".join("+" + s for s in CHECK_SCRIPTS[opts["checks"]])
-        return ["nmap", "-sT", "-Pn", f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
-                "-oX", "rsync.xml", "-oN", "rsync.txt", t.host]
+        host = f"[{t.host}]" if ":" in t.host else t.host
+        # A trailing slash and no module name asks the daemon for its module list. (--no-motd is
+        # not used: in current rsync it suppresses the whole listing, not just the MOTD banner.)
+        return ["rsync", f"--contimeout={opts['timeout']}", f"rsync://{host}:{t.port}/"]
 
     def version_command(self) -> list[str]:
-        return ["nmap", "--version"]
+        return ["rsync", "--version"]
 
     def help_command(self) -> list[str]:
-        return ["nmap", "-h"]
+        return ["rsync", "-h"]
 
     def parse(self, folder: Path, target: str) -> ParseResult:
-        try:
-            root = ET.fromstring(self.read_text(folder, "rsync.xml"))
-        except ET.ParseError as exc:
-            raise ParseError(f"rsync.xml is not valid XML ({exc})") from exc
-        if root.tag != "nmaprun":
-            raise ParseError("rsync.xml is not Nmap XML output")
-        if root.find("runstats/finished") is None:
-            raise ParseError("rsync.xml is incomplete (the scan did not finish)")
-        try:
-            port_number = parse_target(target).port
-        except ScopeError:
-            port_number = None
-        port = next((p for p in root.iter("port") if p.get("portid") == str(port_number)), None)
-        if port is None:
-            return ParseResult("empty", f"Nmap didn't report port {port_number}: nothing was tested. "
+        raw = strip_ansi(self.read_text(folder, self.stdout_file))
+        # Strip only line endings, not trailing tabs — a module with no comment is "name<TAB>".
+        lines = [ln.rstrip("\r\n") for ln in raw.splitlines()]
+        text_lower = raw.lower()
+        if "@error" in text_lower or "failed to connect" in text_lower or "connection refused" in text_lower:
+            return ParseResult("empty", "Couldn't connect to the rsync daemon: nothing was listed. "
                                "Check the raw output.")
-        state = port.find("state")
-        if state is None or state.get("state") != "open":
-            how = f"{state.get('state')} ({state.get('reason')})" if state is not None else "not open"
-            return ParseResult("empty", f"Port {port_number} is {how}: nothing was tested.")
 
-        outputs = {s.get("id"): (s.get("output") or "").strip() for s in port.findall("script")}
-        findings: list[FindingData] = []
-        parts: list[str] = []
+        modules_found: list[tuple[str, str]] = []
+        for line in lines:
+            # Each module row is "name<TAB>comment" (the comment may be empty). A daemon MOTD, if
+            # one is configured, prints as plain lines with no tab, so keying on the tab skips it.
+            if "\t" not in line:
+                continue
+            name, _, comment = line.partition("\t")
+            name = name.strip()
+            if name:
+                modules_found.append((name, comment.strip()))
 
-        def add(title: str, severity: str, detail: str) -> None:
-            findings.append(FindingData(title, severity, target, detail, "rsync.txt"))
+        if not modules_found:
+            return ParseResult("empty", "The rsync daemon listed no modules. Check the raw output.")
 
-        # rsync-list-modules
-        out = outputs.get(RSYNC_LIST)
-        if out is not None:
-            # Parse module names and descriptions
-            modules_found: list[tuple[str, str]] = []
-            for line in out.splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                # Format: "module_name    description text"
-                parts_line = line.split(None, 1)
-                if parts_line:
-                    name = parts_line[0]
-                    desc = parts_line[1] if len(parts_line) > 1 else ""
-                    if name and not name.startswith("@"):
-                        modules_found.append((name, desc))
-
-            if modules_found:
-                detail_lines = [f"  {name}" + (f" — {desc}" if desc else "")
-                               for name, desc in modules_found]
-                n = len(modules_found)
-                add(f"Rsync: {n} module{'s' if n != 1 else ''} listed (anonymous access)",
-                    "unrated",
-                    f"The rsync server lists {n} module(s) accessible without authentication:\n"
-                    + "\n".join(detail_lines) +
-                    "\n\nAnonymously listed modules may contain sensitive data. "
-                    "Check whether authentication is required to read their contents.")
-                parts.append(f"{n} module{'s' if n != 1 else ''} listed")
-            else:
-                add("Rsync: no modules listed", "info",
-                    f"rsync-list-modules:\n{out}\n"
-                    "The server responded but listed no modules.")
-                parts.append("no modules")
-
-        if not findings:
-            return ParseResult("empty", "No Rsync results: the scripts didn't run or gave no answer. "
-                               "Check the raw output.", findings)
-
-        summary = "; ".join(parts) if parts else f"{len(findings)} finding(s)"
-        return ParseResult("ok", summary, findings)
+        detail_lines = [f"  {name}" + (f" — {desc}" if desc else "") for name, desc in modules_found]
+        n = len(modules_found)
+        finding = FindingData(
+            title=f"Rsync: {n} module{'s' if n != 1 else ''} listed (anonymous access)",
+            severity="unrated", target=target,
+            detail=f"The rsync daemon lists {n} module(s) without authentication:\n"
+                   + "\n".join(detail_lines) +
+                   "\n\nAnonymously listed modules may expose sensitive data. Check whether reading "
+                   "their contents also needs no authentication.",
+            raw_file=self.stdout_file,
+        )
+        return ParseResult("ok", f"{n} module{'s' if n != 1 else ''} listed", [finding])
 
 
 module = RsyncModule()

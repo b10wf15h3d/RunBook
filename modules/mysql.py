@@ -19,6 +19,7 @@ from pathlib import Path
 
 from app.scope import ScopeError, parse_target
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
+from modules.nmap import ipv6_args
 
 INFO = "mysql-info"
 EMPTY_PW = "mysql-empty-password"
@@ -70,7 +71,7 @@ class MysqlModule(Module):
         if t.kind != "service":
             raise ValueError("The MySQL module needs a host:port service target")
         scripts = ",".join("+" + s for s in CHECK_SCRIPTS[opts["checks"]])
-        return ["nmap", "-sT", "-Pn", f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
+        return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
                 "-oX", "mysql.xml", "-oN", "mysql.txt", t.host]
 
     def version_command(self) -> list[str]:

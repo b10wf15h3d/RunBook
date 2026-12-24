@@ -1,0 +1,3 @@
+[1;34mSMB[0m           127.0.0.1       445    VM               [1;34m[*][0m Unix - Samba (name:VM) (domain:VM) ([1;31msigning:False[0m) ([1;36mSMBv1:False[0m)[1;33m (Null Auth:True)[0m
+[1;34mSMB[0m           127.0.0.1       445    VM               [1;32m[+][0m VM\: 
+[1;36mZEROLOGON[0m     127.0.0.1       445    VM               [1;31m[-][0m Error while connecting to host: DCERPCException, which means this is probably not a DC!
