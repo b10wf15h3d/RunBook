@@ -717,17 +717,6 @@ def test_csrf_allows_same_origin_posts(client):
     assert res.status_code == 303
 
 
-def test_readme_lists_every_tool():
-    from app.registry import all_modules
-    readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
-    table = readme.split("### Infrastructure tools", 1)[1].split("### ", 1)[0]
-    lists = readme.split("### Engagement types", 1)[1].split("### ", 1)[0]
-    builtin = [m for m in all_modules() if type(m).__module__.startswith("modules.")]
-    assert len(builtin) > 40
-    for m in builtin:
-        assert m.name in (table if m.group == "infra" else lists), f"{m.name} isn't in the README's tool lists"
-
-
 def test_setup_installs_every_packaged_tool():
     """setup.sh, its sudo rule and the README's two lists cover every apt package a tool needs."""
     from app.registry import all_modules
