@@ -257,7 +257,7 @@ def _sweep_findings(session: Session, engagement: Engagement, module_ids: set[st
     return sorted(kept, key=lambda f: (SEVERITY_RANK.get(f.rated_severity, 9), f.id))
 
 
-# --- Web engagements: the Web group in stages, a suggested order ---------------------------------------------
+# --- The Web group in stages, a suggested order ---------------------------------------------
 
 @dataclass(frozen=True)
 class WebFamily:
@@ -371,12 +371,12 @@ def web_sections(session: Session, engagement: Engagement, panels: list[dict]) -
 
 # --- Groups shown as a single section, and the sidebar ---------------------------------------------
 
-def plain_section(session: Session, engagement: Engagement, panels: list[dict], web: bool = False) -> dict:
-    """A group that isn't split up (Discovery, and Web on infrastructure engagements): its progress."""
+def plain_section(session: Session, engagement: Engagement, panels: list[dict]) -> dict:
+    """A group that isn't split up (Discovery): its progress."""
     finished = finished_runs(session, engagement)
     for panel in panels:
-        _set_status(panel, list(panel["targets"]), finished, partial=web)
-    done, total = progress(panels, every_target=web)
+        _set_status(panel, list(panel["targets"]), finished)
+    done, total = progress(panels)
     return {"progress": (done, total), "badge": progress_badge(done, total, any(p["runs"] for p in panels))}
 
 

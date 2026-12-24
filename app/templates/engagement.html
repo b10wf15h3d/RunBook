@@ -111,7 +111,7 @@
   </div>
 {% endmacro %}
 
-{# Web engagements: the site every web tool runs on. app.js marks the chosen one (Sites). #}
+{# The site every web tool runs on. app.js marks the chosen one (Sites). #}
 {% macro site_row(s) %}
   <label class="site-row"><input type="radio" name="site" value="{{ s.url }}">
     <span class="site-status">{% if s.status %}<span class="pill {{ 'pill-ok' if s.status < 400 else 'pill-pending' }}">{{ s.status }}</span>{% elif s.answered == False %}<span class="pill pill-neutral">none</span>{% endif %}</span>
@@ -130,7 +130,7 @@
         <span class="site-name"><strong>All {{ sites.main|length }} sites</strong><small>Each tool lists the sites and asks before it runs</small></span><span></span>
         <span class="site-done"><progress value="{{ sites.runs_done }}" max="{{ sites.runs_total or 1 }}" aria-hidden="true"></progress><small>{{ sites.runs_done }} of {{ sites.runs_total }} runs done</small></span><span></span></label>{% endif %}
       {% for s in sites.main %}{{ site_row(s) }}{% endfor %}
-      {% if not sites.probed and sites.main %}<div class="site-tip muted small">Not checked yet: some of these may not exist. Run httpx, in Discovery, to see which ones answer.</div>{% endif %}
+      {% if not sites.probed and sites.main %}<div class="site-tip muted small">{{ 'Not checked yet: some of these may not exist. Run httpx, in Discovery, to see which ones answer.' if sites.guessed else 'Run httpx, in Discovery, to see what each one is and which ones redirect.' }}</div>{% endif %}
       {% if sites.apart %}<div class="site-aparts">{% for label, group in sites.apart %}<details class="site-apart" data-apart="{{ group[0].state }}"><summary class="small">{{ group|length }} {{ label }}</summary>{% for s in group %}{{ site_row(s) }}{% endfor %}</details>{% endfor %}</div>{% endif %}
     </div>
     <script type="application/json" id="web-data" data-live="web-data">{{ sites.data|tojson }}</script>

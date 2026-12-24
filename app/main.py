@@ -312,11 +312,11 @@ def engagement_page(engagement_id: int, request: Request, session: Session = Dep
         if group_id == "infra" and kind == "infra" and not group["placeholder"]:
             # Infrastructure engagements: one section per kind of service the tools test
             group["sections"] = infra_sections(session, engagement, group["panels"])
-        elif group_id == "web" and kind == "web":
-            # Web engagements: one section per kind of test, with progress
+        elif group_id == "web":
+            # The sites to choose from, and one section per kind of test, with progress
             group["web_sections"] = web_sections(session, engagement, group["panels"])
         else:
-            group["plain"] = plain_section(session, engagement, group["panels"], web=group_id == "web")
+            group["plain"] = plain_section(session, engagement, group["panels"])
 
     statuses = list(session.exec(select(Job.module, Job.status).where(Job.engagement_id == engagement_id)))
     return page(request, "engagement.html", engagement=engagement, engagements=all_engagements(session),
@@ -602,7 +602,6 @@ def _panel(session: Session, engagement: Engagement, module, subset: str = "") -
              "labels": ({SWEEP_TARGET: f"All {len(targets) - 1} discovered {module.service_label} services"}
                         if module.sweep and targets else {}),
              "run_all": "" if not label or len(targets) < 2 else
-                        f"Run on all {len(targets)} web targets" if label == "web" else
                         f"Run on all {len(targets)} discovered {label} services"}
     try:
         if targets:
@@ -938,11 +937,11 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
         if not module:
             raise HTTPException(404, "Unknown module")
         subset = str(form.get("subset", ""))
-        chosen = form.get("targets")      # web engagements: the sites ticked in the confirmation, one per line
+        chosen = form.get("targets")      # web tools: the sites ticked in the confirmation, one per line
         if chosen is not None:
-            offered = target_choices(session, engagement, module)
+            offered = in_subset(target_choices(session, engagement, module), "web")
             targets = list(dict.fromkeys(str(chosen).split()))
-            if engagement_type(engagement) != "web" or module.target_type != "url" or not targets:
+            if module.target_type != "url" or not targets:
                 return JSONResponse({"error": "Choose at least one site"}, status_code=400)
             gone = [t for t in targets if t not in offered]
             if gone:

@@ -218,22 +218,29 @@ def test_run_on_all_refusals(client):
     assert client.post(f"/engagements/{web}/modules/whatweb/run-all", data={}).status_code == 400
 
 
-def test_run_on_all_web_services_on_infra(client):
+def test_web_tools_run_on_ticked_sites_on_infra(client):
     eid = infra(client, "Infra web run all", scope="portal.example.test")
     discover(client, eid, target="portal.example.test", fixture="nmap.xml")
     page = client.get(f"/engagements/{eid}").text
-    assert "Run on all 3 web targets" in panel(page, "whatweb")
+    # The same list of sites and stages as web engagements, instead of "Run on all"
+    assert 'id="sites"' in page and 'data-section="web-fingerprint"' in page
+    assert "Run on all" not in panel(page, "whatweb") and 'class="button run-sites"' in panel(page, "whatweb")
     # testssl.sh's Web panel has the two HTTPS services; its TLS panel has none (SSH isn't TLS)
-    assert offered(page, "testssl:web") == ["https://portal.example.test", "https://portal.example.test:8443"]
-    assert "Run on all 2 web targets" in panel(page, "testssl:web")
+    https = ["https://portal.example.test", "https://portal.example.test:8443"]
+    assert offered(page, "testssl:web") == https
     assert 'data-panel="testssl:services"' not in page and "No TLS services discovered yet" in page
-    res = client.post(f"/engagements/{eid}/modules/whatweb/run-all", data={"expected_count": "3"}).json()
+    sites = offered(page, "whatweb")
+    assert len(sites) == 3
+    res = client.post(f"/engagements/{eid}/modules/whatweb/run-all", data={"targets": "\n".join(sites)}).json()
     assert len(res["job_ids"]) == 3
     for job_id in res["job_ids"]:
         assert wait_for(client, job_id) == "finished"
-    res = client.post(f"/engagements/{eid}/modules/testssl/run-all", data={"subset": "web", "expected_count": "2"})
-    assert res.status_code == 200 and len(res.json()["job_ids"]) == 2
-    for job_id in res.json()["job_ids"]:
-        assert wait_for(client, job_id) == "finished"
+    res = client.post(f"/engagements/{eid}/modules/testssl/run-all", data={"subset": "web", "targets": https[1]})
+    assert res.status_code == 200 and len(res.json()["job_ids"]) == 1
+    assert wait_for(client, res.json()["job_ids"][0]) == "finished"
+    # Only web targets can be ticked, and only for web tools
+    for module, target, code in (("testssl", "portal.example.test:22", 409), ("whatweb", "https://other.example.test", 409),
+                                 ("ssh-audit", "portal.example.test:22", 400), ("whatweb", "", 400)):
+        assert client.post(f"/engagements/{eid}/modules/{module}/run-all", data={"targets": target}).status_code == code
     wrong = client.post(f"/engagements/{eid}/modules/testssl/run-all", data={"subset": "everything"})
     assert wrong.status_code == 400

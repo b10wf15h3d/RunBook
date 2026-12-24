@@ -1,8 +1,9 @@
-"""The sites on a web application engagement's Run tab: choose one, and every web tool runs on it.
+"""The sites on the Run tab: choose one, and every web tool runs on it.
 
-A site is an address the web tools are offered. Most are worked out from the scope (http:// and https:// on
-each hostname and IP) or found by Nmap, so some lead nowhere. Once httpx has checked them, the ones that
-redirect to another site, didn't answer or weren't checked are listed apart, closed. An address that's in the
+A site is an address the web tools are offered. On web application engagements most are worked out from the
+scope (http:// and https:// on each hostname and IP), so some lead nowhere. Once httpx has checked them, the
+ones that redirect to another site, didn't answer or weren't checked are listed apart, closed. On infrastructure
+engagements nothing is guessed, so a web service httpx hasn't checked yet stays in the main list. An address that's in the
 scope as a URL, or that a tool has finished on, always stays in the main list."""
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from urllib.parse import urljoin
 
 from sqlmodel import Session, col, select
 
-from app.core import scope_entries
+from app.core import engagement_type, scope_entries
 from app.merge import merge_findings
 from app.models import Engagement, Finding, Service
 from app.scope import ScopeError, normalise, parse_target
@@ -95,6 +96,7 @@ def web_sites(session: Session, engagement: Engagement, panels: list[dict]) -> d
 
     redirects = _redirects(session, engagement.id)
     probed = any(services[u].probe_live is not None for u in urls if u in services)
+    guessed = engagement_type(engagement) == "web"
     sites = []
     for url in urls:
         svc = services.get(url)
@@ -108,7 +110,7 @@ def web_sites(session: Session, engagement: Engagement, panels: list[dict]) -> d
             leads = ""
         state = "site"
         if probed and url not in entered and not any(i["done"] for i in offered):
-            state = "redirect" if leads else "unchecked" if live is None else "down" if live is False else "site"
+            state = "redirect" if leads else "unchecked" if live is None and guessed else "down" if live is False else "site"
         sites.append({"url": url, "state": state, "to": to, "status": svc.probe_status if live else None,
                       "answered": live, "about": " · ".join(x for x in ((svc.probe_title, svc.probe_tech) if live else ()) if x),
                       "waf": wafs.get(url, ""), "done": done, "tools": len(offered), "rate": _unrated(found[url]),
@@ -125,7 +127,7 @@ def web_sites(session: Session, engagement: Engagement, panels: list[dict]) -> d
         if group:
             apart.append((one if len(group) == 1 else several, group))
             left.append(f"{len(group)} {short}")
-    return {"main": main_sites, "apart": apart, "probed": probed,
+    return {"main": main_sites, "apart": apart, "probed": probed, "guessed": guessed,
             "runs_done": sum(s["done"] for s in main_sites), "runs_total": sum(s["tools"] for s in main_sites),
             "data": {"sites": [s["url"] for s in main_sites], "others": [s["url"] for s in sites if s["state"] != "site"],
                      "left": ", ".join(left), "tools": tools}}

@@ -115,10 +115,18 @@ def test_cms_section_names_what_was_detected(client, monkeypatch):
     assert "https://blog.example.test/wp" in data["tools"]["wpscan"]["https://blog.example.test"]["targets"]
 
 
-def test_infrastructure_engagements_unchanged(client):
-    eid = make_engagement(client, name="Web sections infra", scope="127.0.0.1", kind="infra")
+def test_infrastructure_engagements(client):
+    eid = make_engagement(client, name="Web sections infra", scope="192.0.2.0/29", kind="infra")
     page = client.get(f"/engagements/{eid}").text
-    assert 'data-section="web-' not in page
+    assert 'data-section="web-' not in page and 'id="sites"' not in page      # nothing until Nmap finds a web service
+    def service(ip, **probe):
+        return Service(job_id=0, host=ip, port=443, name="https", in_scope=True, url=f"https://{ip}", **probe)
+    add(eid, service("192.0.2.1", probe_live=True, probe_status=200), service("192.0.2.2"), service("192.0.2.3", probe_live=False))
+    page = client.get(f"/engagements/{eid}").text
+    # Nmap found them all, so one httpx hasn't checked isn't a guess and stays in the main list.
+    data = site_data(page)
+    assert data["sites"] == ["https://192.0.2.1", "https://192.0.2.2"] and data["others"] == ["https://192.0.2.3"]
+    assert "1 Identify" in page and ">Web</div>" in page
 
 
 def add(eid, *rows):

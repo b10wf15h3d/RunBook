@@ -227,7 +227,7 @@ Start in **Discovery**. What it finds becomes targets for the other tools.
 3. Run **wafw00f** and **WhatWeb** on each web target. If there's a WAF, RunBook warns you on the heavier tools.
 4. Run the rest. Run **Katana** before **Web checks**, which also tests the pages Katana found.
 
-On a web application engagement, choose a site under **Sites** first: every web tool below runs on it. The stages, from *Identify* to *CMS*, are a suggested order, and each shows what's been done on that site. On an infrastructure engagement, choose the target in each tool.
+Choose a site under **Sites** first: every web tool below runs on it. The stages, from *Identify* to *CMS*, are a suggested order, and each shows what's been done on that site. On an infrastructure engagement, the sites appear once Nmap finds a web service.
 
 Then open a tool with **Show options**, check the options and the command, and press **Run**.
 
@@ -522,11 +522,11 @@ Each engagement has six tabs, which stay in view on its job, activity log and ed
 
 - **Run**: the tools, in sections that start closed. Discovery starts open until Nmap has run.
   - **Sidebar.** Lists every section with its progress, such as *1/2*. Click one to open it and close the others. Type in *Filter tools* to find a tool by name; Enter opens the first match, and Escape clears it.
-  - **Tools.** Click a section's name to open it and close the others. It shows every tool in it with its options, and the exact command. On web application engagements it shows one line per tool, and *Show options* opens one. *Hide options* collapses a tool to one row with its state, target, *Run on all* and Run, and RunBook remembers it, in every engagement, until you press *Show options*. *Collapse tools* in a section's heading collapses all its tools until you next open the section. A collapsed tool still shows why it can't run and how many warnings it has, and pointing at Run shows the command.
+  - **Tools.** Click a section's name to open it and close the others. It shows every tool in it with its options, and the exact command. Web stages show one line per tool, and *Show options* opens one. *Hide options* collapses a tool to one row with its state, target, *Run on all* and Run, and RunBook remembers it, in every engagement, until you press *Show options*. *Collapse tools* in a section's heading collapses all its tools until you next open the section. A collapsed tool still shows why it can't run and how many warnings it has, and pointing at Run shows the command.
   - **Not applicable.** Tools with nothing to test are listed on one line at the end of their section; click it for the reasons. They don't count towards progress.
-  - **What's done.** On infrastructure engagements, a ✓ marks the targets a tool has finished on in its target menu, and its state, such as *run on 1 of 4*, opens the last of those jobs.
+  - **What's done.** On infrastructure tools, a ✓ marks the targets a tool has finished on in its target menu, and its state, such as *run on 1 of 4*, opens the last of those jobs.
   - Your browser remembers which sections are open for each engagement. *Open all* and *Close all* are next to the scope; *Open all* opens every section with all its tools expanded, even ones you've hidden. The *Authentication* button opens the profiles.
-  - On an infrastructure engagement, the Infrastructure group is split by kind of service (see [Infrastructure sections](#infrastructure-sections)). On a web application engagement, the Web group has a list of sites and five stages (see [Web sections](#web-sections)).
+  - On an infrastructure engagement, the Infrastructure group is split by kind of service (see [Infrastructure sections](#infrastructure-sections)). The Web group has a list of sites and five stages (see [Web sections](#web-sections)).
 - **Jobs**: the running job's command and full output, the queue (*Remove* takes a waiting job off it, and never stops one that has started), and the history. Click a job's number for its own page: its findings, which you can rate and triage there, its output, the command, how long it took, its options and its raw files. *Run again…*, there and in the history, opens the tool with the same target and options for you to check; nothing runs until you press Run, and an authentication profile is never chosen for you. History shows the latest 10 (with *Show all*) and can be filtered by status.
 - **The terminal** is docked at the bottom of every other tab. It opens when you press Run. *Minimise* shrinks it to one line showing the job, its running time and the queue, and it then stays that way for later jobs until you press *Show output*. When a job has finished, **✕** dismisses it until there's another one. Drag its top edge to resize it, or use the up and down arrow keys on it.
 - **Services**: what Nmap and httpx found, grouped by host, with filters (TCP or UDP, in scope only, web only, identified only, and a search). *Run a tool on it* lists the tools that haven't run on that service yet first, and says how many have (*3 of 10 run*). Those that have are under *more…*, with a tick. Each opens the Run tab with that tool and service selected; nothing runs until you press Run. Web services show their httpx screenshot.
@@ -551,17 +551,17 @@ TLS services are found by testssl.sh's own rule (identified TLS or STARTTLS serv
 
 ### Web sections
 
-On a Web application engagement, you choose a site and every web tool runs on it. The tools are in five stages: **Identify** (wafw00f, WhatWeb), **Content** (Katana, Feroxbuster, ffuf), **Configuration** (Web checks, shcheck, testssl.sh), **Vulnerabilities** (Nikto, Nuclei) and **CMS** (WPScan, droopescan, JoomScan). Discovery stays above them.
+You choose a site and every web tool runs on it. The tools are in five stages: **Identify** (wafw00f, WhatWeb), **Content** (Katana, Feroxbuster, ffuf), **Configuration** (Web checks, shcheck, testssl.sh), **Vulnerabilities** (Nikto, Nuclei) and **CMS** (WPScan, droopescan, JoomScan). Discovery stays above them.
 
 - **Sites.** Each shows what httpx found (status, title and technologies), any WAF, how many of its tools have run and how many findings are left to rate. Your browser remembers the one you chose for each engagement, and it stays in view above the stages as you scroll. Choosing another keeps the options you've set, but never the login. With eight or more sites, there's a search box.
-- **Sites listed apart.** Once httpx has checked them, sites that redirect to another site, weren't checked or didn't respond are in closed lists under the others. You can still open and choose them. A site that's in the scope as a URL, or that a tool has finished on, always stays in the main list.
+- **Sites listed apart.** Once httpx has checked them, sites that redirect to another site, weren't checked or didn't respond are in closed lists under the others. On infrastructure engagements, sites that weren't checked stay in the main list, because Nmap found them. You can still open and choose them. A site that's in the scope as a URL, or that a tool has finished on, always stays in the main list.
 - **Stages.** The number turns to a ✓ when every tool in the stage has finished on the chosen site. The first stage with something left is highlighted, and opens when you choose a site. The order is only a suggestion: run anything at any time. A tool that can't run on the site says why, such as *Needs an https:// site*.
 - **All sites.** Counts cover every site in the main list. Each tool has **Run on N**, which asks which sites to run on (those already done start unticked) and lists the options first. It queues one job per site, never with a login. Sites listed apart are left out.
 - **CMS.** The section shows the scanners for what was detected on the chosen site. If a CMS was found on several paths of a site, the scanner has a menu to choose one. Scanners whose CMS hasn't been detected anywhere are in a dashed *Not detected* box.
 
 Everything updates as jobs finish, without reloading the page or resetting your options.
 
-A module chooses its section with `web_family`; CMS scanners go in CMS automatically (see `modules/README.md`). Infrastructure engagements are unchanged.
+A module chooses its section with `web_family`; CMS scanners go in CMS automatically (see `modules/README.md`). On an External infrastructure engagement, all this appears by itself once Nmap finds an in-scope web service, or straight away if there's a URL in scope.
 
 ### Service targets and "Run on all"
 
@@ -571,7 +571,7 @@ Infrastructure tools work on the services Nmap has already found, so the scope i
 - Until Nmap has found a matching service, the panel says to run Nmap, or Nmap UDP, first. UDP services are only offered to the tools that test UDP: SNMP, IPMI, NTP, ike-scan and DNS.
 - A `host:port` target is in scope when its host is: a hostname, IP or network entry. A URL entry doesn't cover other services on the same host.
 - On infrastructure engagements, testssl.sh gets a second panel under Infrastructure for non-web TLS services: ones Nmap saw TLS on (such as `imaps`, `smtps`), and plain-text protocols that can upgrade with STARTTLS (SMTP, submission, IMAP, POP3, FTP, LDAP, XMPP, NNTP, PostgreSQL, MySQL), run with `--starttls <protocol>`. Its Web panel keeps the `https://` services. Non-web traffic isn't sent through the engagement's proxy.
-- When a panel has two or more discovered services, **Run on all N** appears next to Run, and the section's heading says how many of its tools can do it. It lists every target and the options first, and nothing is queued until you confirm. It then queues one job per service, still run one at a time. Every target is checked first, and nothing is queued unless all pass. If the list of services changed since the page loaded, nothing is queued and you're asked to reload. This is offered on service tools, and on the web tools on infrastructure engagements. On web tools it covers the URLs in scope as well as the discovered web services. The activity log records it as "run on all".
+- When a panel has two or more discovered services, **Run on all N** appears next to Run, and the section's heading says how many of its tools can do it. It lists every target and the options first, and nothing is queued until you confirm. It then queues one job per service, still run one at a time. Every target is checked first, and nothing is queued unless all pass. If the list of services changed since the page loaded, nothing is queued and you're asked to reload. Web tools have **All sites** instead (see [Web sections](#web-sections)). The activity log records it as "run on all".
 
 ### Authentication profiles
 
