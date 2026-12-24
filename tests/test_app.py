@@ -311,10 +311,22 @@ def test_tool_check_reports_missing_flags(client):
     try:
         page = client.get("/tools?refresh=1").text
         assert "Not found: -e -ac -recursion" in page
-        assert "need attention." in page and "Used by SMTP. This version" in page     # which module is affected
+        assert "need attention." in page and re.search(r"Used by [^.<]*\bSMTP\b[^<]* This version", page)     # which modules are affected
+        assert page.count("Not found: -sT -Pn -p --script -oX -oN<") == 1      # once, however many modules use them
     finally:
         del os.environ["FAKE_HELP"]
         client.get("/tools?refresh=1")
+
+
+def test_flags_in_shorthand_help():
+    """Nmap's help lists its scan types and output formats as one word."""
+    from app.toolcheck import flag_present
+    text = ("  -sS/sT/sA/sW/sM: TCP SYN/Connect()/ACK/Window/Maimon scans\n  -n/-R: Never do DNS resolution\n"
+            "  -oN/-oX/-oS/-oG <file>: Output scan\n  --min-hostgroup/max-hostgroup <size>: Group sizes\n -recursion-depth 2")
+    for flag in ("-sS", "-sT", "-sM", "-R", "-oX", "--min-hostgroup", "--max-hostgroup"):
+        assert flag_present(flag, text), flag
+    for flag in ("-sU", "--sT", "-max-hostgroup", "-Connect", "-s", "-recursion"):
+        assert not flag_present(flag, text), flag
 
 
 @pytest.fixture

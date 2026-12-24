@@ -81,6 +81,14 @@ class Program:
         return [t for t in self.tools if t.missing_flags]
 
     @property
+    def missing_by(self) -> list[tuple[list[str], list[ToolStatus]]]:
+        """The options that are missing, each set of them once, with the tools that use it."""
+        groups: dict[tuple[str, ...], list[ToolStatus]] = {}
+        for t in self.missing_flags:
+            groups.setdefault(tuple(t.missing_flags), []).append(t)
+        return [(list(flags), tools) for flags, tools in groups.items()]
+
+    @property
     def help_error(self) -> str:
         return next((t.help_error for t in self.tools if t.help_error), "")
 
@@ -122,8 +130,13 @@ def _version_line(text: str, prefer: str = "") -> str:
 
 
 def flag_present(flag: str, help_text: str) -> bool:
-    """True if the flag appears as a whole option in help text (so -recursion doesn't match -recursion-depth)."""
-    return re.search(r"(?<![\w-])" + re.escape(flag) + r"(?![\w-])", help_text) is not None
+    """True if the flag appears as a whole option in help text (so -recursion doesn't match -recursion-depth),
+    or in a shorthand list: Nmap's help writes -sS, -sT and -sA as "-sS/sT/sA"."""
+    if re.search(r"(?<![\w-])" + re.escape(flag) + r"(?![\w-])", help_text):
+        return True
+    dashes, name = re.match(r"(-*)(.*)", flag).groups()
+    return any(dashes == group[1] and name in group[2].split("/")
+               for group in re.finditer(r"(?<![\w/-])(-{1,2})(\w[\w-]*(?:/\w[\w-]*)+)", help_text))
 
 
 def check_tool(module: Module) -> ToolStatus:

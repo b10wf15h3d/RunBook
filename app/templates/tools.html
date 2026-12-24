@@ -51,8 +51,8 @@
           {% endif %}</td>
       <td>
         {% if not p.path %}
-        {% elif p.missing_flags %}{% for t in p.missing_flags %}<div class="missing-flags"><span class="pill verdict-fail">Not found: {{ t.missing_flags|join(' ') }}</span>
-          <br><span class="small muted">{% if p.tools|length > 1 %}Used by {{ t.module.name }}. {% endif %}This version may not support these options. Check <span class="mono">{{ t.module.help_command()|join(' ') }}</span>.</span></div>{% endfor %}
+        {% elif p.missing_flags %}{% for flags, users in p.missing_by %}<div class="missing-flags"><span class="pill verdict-fail">Not found: {{ flags|join(' ') }}</span>
+          <br><span class="small muted">{% if p.tools|length > 1 %}Used by {{ users|map(attribute='module.name')|join(', ') }}. {% endif %}This version may not support these options. Check <span class="mono">{{ users[0].module.help_command()|join(' ') }}</span>.</span></div>{% endfor %}
         {% elif p.help_error %}<span class="pill verdict-warn">Couldn't check</span><br><span class="small muted">{{ p.help_error }}</span>
         {% elif p.flags %}<span class="pill verdict-ok">All {{ p.flags }} found</span>
         {% else %}<span class="pill verdict-ok">Ready</span>{% endif %}
