@@ -43,8 +43,8 @@ def discover(client, eid, target="127.0.0.1", fixture="nmap_infra.xml"):
         del os.environ["FAKE_NMAP_FIXTURE"]
 
 
-def infra(client, name, prod="", nonprod="127.0.0.1"):
-    return make_engagement(client, name=name, prod=prod, nonprod=nonprod, kind="infra")
+def infra(client, name, scope="127.0.0.1"):
+    return make_engagement(client, name=name, scope=scope, kind="infra")
 
 
 def test_service_modules_before_nmap(client):
@@ -91,8 +91,7 @@ def test_out_of_scope_services_not_offered(client):
     discover(client, eid)
     assert 'data-module="ssh-audit"' in client.get(f"/engagements/{eid}").text
     client.post(f"/engagements/{eid}", data={
-        "name": "Infra rescoped", "client": "ACME", "start_date": "2000-01-01", "end_date": "2999-01-01",
-        "prod": "", "nonprod": "192.0.2.1", "kind": "infra"}, follow_redirects=False)
+        "name": "Infra rescoped", "client": "ACME", "start_date": "2000-01-01", "end_date": "2999-01-01", "scope": "192.0.2.1", "kind": "infra"}, follow_redirects=False)
     page = client.get(f"/engagements/{eid}").text
     assert "Nmap found services, but none of them are in scope." in page
     assert 'data-module="ssh-audit"' not in page
@@ -139,7 +138,7 @@ def test_smtp_job(client):
     eid = infra(client, "Infra smtp")
     discover(client, eid)
     preview = client.get(f"/engagements/{eid}/modules/smtp/preview", params={"target": "127.0.0.1:2525"}).json()
-    assert "--script +smtp-commands,+smtp-open-relay,+smtp-enum-users" in preview["command"]
+    assert "--script +smtp-commands,+smtp-open-relay " in preview["command"]
     res = client.post(f"/engagements/{eid}/modules/smtp/run", data={"target": "127.0.0.1:2525"}).json()
     assert wait_for(client, res["job_id"]) == "finished"
     assert "Open mail relay: 14 of 16 relay tests accepted" in findings_text(client, eid)
@@ -149,7 +148,7 @@ def test_smtp_job(client):
 
 
 def test_mail_dns_job(client):
-    eid = make_engagement(client, name="Infra mail DNS", prod="", nonprod="good.test\n192.0.2.1", kind="infra")
+    eid = make_engagement(client, name="Infra mail DNS", scope="good.test\n192.0.2.1", kind="infra")
     page = client.get(f"/engagements/{eid}").text
     assert offered(page, "mail-dns") == ["good.test"]
     res = client.post(f"/engagements/{eid}/modules/mail-dns/run", data={"target": "good.test"}).json()
@@ -180,14 +179,14 @@ def test_run_on_all_services(client):
     assert f"ssh-audit: 2 job(s) queued, one per SSH target (jobs #{ids[0]} to #{ids[1]})" in log
 
 
-def test_run_on_all_keeps_production_gentle(client):
-    eid = infra(client, "Infra run all prod", prod="127.0.0.1", nonprod="")
+def test_run_on_all_uses_the_options_shown(client):
+    eid = infra(client, "Infra run all options")
     discover(client, eid)
     res = client.post(f"/engagements/{eid}/modules/ssh-audit/run-all", data={"opt_rate": "run", "opt_timeout": "5"})
     ids = res.json()["job_ids"]
     for job_id in ids:
         wait_for(client, job_id)
-        assert "--skip-rate-test" in client.get(f"/jobs/{job_id}/files/command.txt").text
+        assert "--skip-rate-test" not in client.get(f"/jobs/{job_id}/files/command.txt").text
 
 
 def test_run_on_all_refusals(client):
@@ -200,12 +199,12 @@ def test_run_on_all_refusals(client):
     assert bad.status_code == 400 and "Nothing was queued" in bad.json()["error"]
     jobs = client.get(f"/engagements/{eid}/status").json()
     assert not jobs["queued"]
-    web = make_engagement(client, name="Web run all", prod="portal.example.test")
+    web = make_engagement(client, name="Web run all", scope="portal.example.test")
     assert client.post(f"/engagements/{web}/modules/whatweb/run-all", data={}).status_code == 400
 
 
 def test_run_on_all_web_services_on_infra(client):
-    eid = infra(client, "Infra web run all", nonprod="portal.example.test")
+    eid = infra(client, "Infra web run all", scope="portal.example.test")
     discover(client, eid, target="portal.example.test", fixture="nmap.xml")
     page = client.get(f"/engagements/{eid}").text
     assert "Run on all 3 web targets" in panel(page, "whatweb")

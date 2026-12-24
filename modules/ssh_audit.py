@@ -55,9 +55,8 @@ class SshAuditModule(Module):
             Option("rate", "Connection rate test", [
                 Choice("run", "Run (opens many connections quickly to check DHEat throttling)"),
                 Choice("skip", "Skip (--skip-rate-test)"),
-            ], default="run", production_default="skip",
-               help="ssh-audit's default rate test briefly opens many connections. It's skipped by default "
-                    "on production targets."),
+            ], default="skip",
+               help="ssh-audit's default rate test briefly opens many connections. It's skipped by default."),
             Option("timeout", "Timeout", [
                 Choice("5", "5 seconds (default)"),
                 Choice("15", "15 seconds"),

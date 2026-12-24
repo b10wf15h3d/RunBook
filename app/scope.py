@@ -174,23 +174,19 @@ def matches(scope: Target, candidate: Target) -> bool:
 class ScopeResult:
     allowed: bool
     reason: str
-    production: bool = False
     target: str = ""
 
 
-def in_scope(entries: Iterable, candidate: Target) -> tuple[bool, bool]:
-    """Return (matched, production) for a candidate against scope entries (objects with .value/.production)."""
-    matched = False
-    production = False
+def in_scope(entries: Iterable, candidate: Target) -> bool:
+    """Is a candidate covered by any of the scope entries (objects with .value)?"""
     for entry in entries:
         try:
             scope_target = normalise(entry.value)
         except ScopeError:
             continue
         if matches(scope_target, candidate):
-            matched = True
-            production = production or bool(entry.production)
-    return matched, production
+            return True
+    return False
 
 
 def check_target(engagement, entries: Iterable, target: str, today: date | None = None) -> ScopeResult:
@@ -201,17 +197,14 @@ def check_target(engagement, entries: Iterable, target: str, today: date | None 
     except ScopeError as exc:
         return ScopeResult(False, f"Invalid target: {exc}")
 
-    matched, production = in_scope(entries, candidate)
-    if not matched:
+    if not in_scope(entries, candidate):
         return ScopeResult(False, f"Not in scope: {candidate}", target=str(candidate))
     if today < engagement.start_date:
         return ScopeResult(False, f"Engagement hasn't started (starts {engagement.start_date:%d %b %Y})",
-                           production, str(candidate))
+                           str(candidate))
     if today > engagement.end_date:
-        return ScopeResult(False, f"Engagement ended on {engagement.end_date:%d %b %Y}",
-                           production, str(candidate))
-    label = "production" if production else "non-production"
-    return ScopeResult(True, f"Allowed ({label} target)", production, str(candidate))
+        return ScopeResult(False, f"Engagement ended on {engagement.end_date:%d %b %Y}", str(candidate))
+    return ScopeResult(True, "Allowed (in scope)", str(candidate))
 
 
 def engagement_status(engagement, today: date | None = None) -> tuple[str, str]:

@@ -26,26 +26,15 @@
         <span><strong>External infrastructure</strong><br><small>Discovery, Infrastructure and Web tools. Web tools are offered the URLs in scope and the in-scope web services Nmap or httpx find, never guessed http:// or https:// versions of hostnames or IPs.</small></span></label>
       {% if engagement %}<small>Changing the type later only changes which tools are offered. Jobs, findings and discovered services are kept.</small>{% endif %}
     </fieldset>
-    <div class="grid-2">
-      <label>Production targets
-        <textarea name="prod" id="scope-prod" rows="6" placeholder="https://portal.acme-client.com&#10;api.acme-client.com&#10;203.0.113.10">{{ values.prod }}</textarea>
-        <small>One per line. Gentler defaults are used for these.</small>
-        <span class="upload-row">
-          <span class="button upload-button" role="button" tabindex="0">Upload .txt
-            <input type="file" class="scope-upload" data-target="scope-prod" accept=".txt,text/plain" aria-label="Upload production targets from a .txt file"></span>
-          <span class="upload-result small" aria-live="polite"></span>
-        </span>
-      </label>
-      <label>Non-production targets
-        <textarea name="nonprod" id="scope-nonprod" rows="6" placeholder="https://staging.acme-client.com">{{ values.nonprod }}</textarea>
-        <small>One per line.</small>
-        <span class="upload-row">
-          <span class="button upload-button" role="button" tabindex="0">Upload .txt
-            <input type="file" class="scope-upload" data-target="scope-nonprod" accept=".txt,text/plain" aria-label="Upload non-production targets from a .txt file"></span>
-          <span class="upload-result small" aria-live="polite"></span>
-        </span>
-      </label>
-    </div>
+    <label>Scope / Targets
+      <textarea name="scope" id="scope-targets" rows="8" placeholder="https://portal.acme-client.com&#10;api.acme-client.com&#10;203.0.113.10&#10;198.51.100.0/28">{{ values.scope }}</textarea>
+      <small>One per line.</small>
+      <span class="upload-row">
+        <span class="button upload-button" role="button" tabindex="0">Upload .txt
+          <input type="file" class="scope-upload" data-target="scope-targets" accept=".txt,text/plain" aria-label="Upload targets from a .txt file"></span>
+        <span class="upload-result small" aria-live="polite"></span>
+      </span>
+    </label>
     <p class="muted small">To upload targets, use a plain .txt file with one target per line. Blank lines and lines starting with # are skipped, and targets are added to the box so you can check them before saving.
       Scope entries can be URLs, hostnames, IP addresses or CIDR networks. A URL allows only that URL and paths beneath it. A hostname or IP also allows port scanning that host and any web service on it. No DNS lookups are made, so a hostname never matches an IP entry.</p>
     <div class="grid-2">

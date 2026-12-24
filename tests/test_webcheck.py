@@ -222,21 +222,22 @@ def test_parser_never_reports_a_clean_result_it_cannot_confirm(tmp_path):
 # --- The module ------------------------------------------------------------------------------
 
 def opts(**changes):
-    values = webcheck.resolve_options({}, production=False, use_defaults=True)
+    values = webcheck.resolve_options({}, use_defaults=True)
     values.update(changes)
     return values
 
 
 def test_command_with_crawl_redirect_and_proxy():
+    full = opts(hostheader="on")
     ctx = Context(proxy="http://127.0.0.1:8080", crawl_file="/r/katana/job6/katana.jsonl", crawl_job=6,
                   allowed=lambda url: url == "http://portal.example.test")
-    cmd = webcheck.build_command("https://portal.example.test", opts(), ctx)
+    cmd = webcheck.build_command("https://portal.example.test", full, ctx)
     assert cmd == ["runbook-webcheck", "--url", "https://portal.example.test",
                    "--checks", "cookies,cors,methods,redirect,securitytxt,hostheader",
                    "--pages-file", "/r/katana/job6/katana.jsonl", "--max-pages", "25",
                    "--exclude", "/logout,/logoff,/signout,/sign-out,/log-out", "--cors-origins", "all",
                    "--http-url", "http://portal.example.test", "--proxy", "http://127.0.0.1:8080",
-                   "--rate", "5", "--json", "webcheck.json", "--log", "webcheck-requests.txt"]
+                   "--rate", "2", "--json", "webcheck.json", "--log", "webcheck-requests.txt"]
     assert webcheck.command_targets(cmd) == ["http://portal.example.test"]
     assert any("Katana job #6" in n for n in webcheck.notes("https://portal.example.test", opts(), ctx))
 
@@ -254,8 +255,8 @@ def test_command_without_crawl_or_http_scope():
     assert only[only.index("--checks") + 1] == "cookies" and "--cors-origins" not in only
 
 
-def test_production_defaults():
-    values = webcheck.resolve_options({}, production=True, use_defaults=True)
+def test_gentle_defaults():
+    values = webcheck.resolve_options({}, use_defaults=True)
     assert values["rate"] == "2" and values["hostheader"] == "off"
     assert "hostheader" not in webcheck.checks(values)
 
@@ -298,7 +299,7 @@ def client():
 def test_full_run_through_the_app(client, bad):
     port = urlsplit(bad.url).port
     target = f"https://127.0.0.1:{port}"
-    eid = make_engagement(client, name="Web checks run", prod="", nonprod=f"127.0.0.1\n{target}")
+    eid = make_engagement(client, name="Web checks run", scope=f"127.0.0.1\n{target}")
     # A finished Katana crawl of the target: Web checks uses the endpoints it found.
     with session_scope() as session:
         job = Job(engagement_id=eid, module="katana", target=target, status="finished")
@@ -315,7 +316,7 @@ def test_full_run_through_the_app(client, bad):
     assert "--pages-file" in preview["command"] and f"Katana job #{crawl_id}" in json.dumps(preview)
     # http://127.0.0.1 is in scope (an IP entry), so the redirect check is included and checked.
     assert "--http-url http://127.0.0.1" in preview["command"]
-    res = client.post(f"/engagements/{eid}/modules/webcheck/run", data={"target": target, "opt_rate": "10"})
+    res = client.post(f"/engagements/{eid}/modules/webcheck/run", data={"target": target, "opt_rate": "10", "opt_hostheader": "on"})
     assert res.status_code == 200, res.text
     job_id = res.json()["job_id"]
     assert wait_for(client, job_id, timeout=60) == "finished"
@@ -333,7 +334,7 @@ def test_full_run_through_the_app(client, bad):
 def test_redirect_url_out_of_scope_is_left_out_and_refused_at_start(client, bad):
     port = urlsplit(bad.url).port
     target = f"https://127.0.0.1:{port}"
-    eid = make_engagement(client, name="Web checks scope", prod="", nonprod=target)
+    eid = make_engagement(client, name="Web checks scope", scope=target)
     preview = client.get(f"/engagements/{eid}/modules/webcheck/preview", params={"target": target}).json()
     assert "--http-url" not in preview["command"]
     assert "http://127.0.0.1 isn't in scope" in json.dumps(preview)

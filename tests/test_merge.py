@@ -96,7 +96,7 @@ def test_merging_is_by_host_and_port():
 
 @pytest.fixture(scope="module")
 def merged(client):
-    eid = make_engagement(client, name="Merge test", prod="", nonprod="portal.example.test")
+    eid = make_engagement(client, name="Merge test", scope="portal.example.test")
     with session_scope() as session:
         for f in HSTS + [F("shcheck", "Missing security header: Strict-Transport-Security",
                            "https://portal.example.test:8443", job_id=2)]:

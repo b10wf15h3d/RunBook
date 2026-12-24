@@ -115,7 +115,7 @@ def test_found_services_without_a_tool_get_a_section(client):
 
 
 def test_web_engagements_get_web_sections(client):
-    eid = make_engagement(client, name="Sections web", prod="", nonprod="127.0.0.1")
+    eid = make_engagement(client, name="Sections web", scope="127.0.0.1")
     page = client.get(f"/engagements/{eid}").text
     # The Web group is in sections by kind of test; no infrastructure sections on a web engagement.
     for sid in ("web-fingerprint", "web-crawl", "web-headers", "web-vuln", "web-cms"):

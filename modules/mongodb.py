@@ -48,13 +48,13 @@ class MongodbModule(Module):
                 Choice("all", "Full: info and database listing"),
                 Choice("safe", "Safe: info only (no database listing)"),
                 Choice("minimal", "Minimal: info only"),
-            ], default="all", production_default="safe",
+            ], default="safe",
                help="The database listing enumerates all databases without authentication. "
-                    "'Safe' skips it on production targets."),
+                    "'Safe' skips it."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:

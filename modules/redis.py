@@ -47,12 +47,12 @@ class RedisModule(Module):
                 Choice("all", "Full: server info"),
                 Choice("safe", "Safe: server info"),
                 Choice("minimal", "Minimal: server info"),
-            ], default="all", production_default="safe",
-               help="The redis-info script is read-only and safe for production systems."),
+            ], default="safe",
+               help="The redis-info script is read-only and safe for live systems."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:

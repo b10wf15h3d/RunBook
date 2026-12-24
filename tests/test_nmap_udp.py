@@ -60,20 +60,20 @@ def normal_user(monkeypatch):
 
 
 def test_udp_command(with_caps):
-    prod = nmap_udp.resolve_options({}, production=True)
-    assert nmap_udp.build_command("192.0.2.5", prod, Context()) == [
+    opts = nmap_udp.resolve_options({})
+    assert nmap_udp.build_command("192.0.2.5", opts, Context()) == [
         "nmap", "-sU", "--privileged", "-Pn", "-sV", "--version-light", "-sC", "-T2", "--top-ports", "20", "--open",
         "-oX", "nmap-udp.xml", "-oN", "nmap-udp.txt", "192.0.2.5"]
-    opts = nmap_udp.resolve_options({"ports": "common", "version": "off", "scripts": "off"}, production=False)
+    opts = nmap_udp.resolve_options({"ports": "common", "version": "off", "scripts": "off"})
     cmd = nmap_udp.build_command("192.0.2.5", opts, Context())
-    assert "-T3" in cmd and "-sV" not in cmd and "-sC" not in cmd and cmd[cmd.index("-p") + 1] == COMMON_UDP
+    assert "-T2" in cmd and "-sV" not in cmd and "-sC" not in cmd and cmd[cmd.index("-p") + 1] == COMMON_UDP
     assert "all" not in {c.value for c in nmap_udp.options()[0].choices}      # no "all ports" for UDP
 
 
 def test_syn_scan_adds_privileged(with_caps):
-    opts = nmap.resolve_options({"scan": "sS"}, production=False)
+    opts = nmap.resolve_options({"scan": "sS"})
     assert nmap.build_command("h", opts, Context())[:3] == ["nmap", "-sS", "--privileged"]
-    opts = nmap.resolve_options({}, production=False)
+    opts = nmap.resolve_options({})
     assert "--privileged" not in nmap.build_command("h", opts, Context())
 
 
@@ -109,18 +109,18 @@ def test_raw_socket_detection(monkeypatch, normal_user, tmp_path):
 
 
 def test_udp_offered_on_infra_only(client):
-    web = make_engagement(client, name="Web no UDP", prod="portal.example.test")
+    web = make_engagement(client, name="Web no UDP", scope="portal.example.test")
     assert 'data-panel="nmap-udp"' not in client.get(f"/engagements/{web}").text
     res = client.post(f"/engagements/{web}/modules/nmap-udp/run", data={"target": "portal.example.test"})
     assert res.status_code == 400 and "isn't offered on Web application engagements" in res.json()["error"]
-    infra = make_engagement(client, name="Infra UDP", nonprod="127.0.0.1", prod="", kind="infra")
+    infra = make_engagement(client, name="Infra UDP", scope="127.0.0.1", kind="infra")
     page = client.get(f"/engagements/{infra}").text
     discovery = page.split('data-group="discovery"', 1)[1].split('class="panel-group"', 1)[0]
     assert discovery.index('data-panel="nmap"') < discovery.index('data-panel="nmap-udp"') < discovery.index('data-panel="httpx"')
 
 
 def test_udp_job_records_udp_services(client, with_caps):
-    eid = make_engagement(client, name="Infra UDP job", nonprod="127.0.0.1", prod="", kind="infra")
+    eid = make_engagement(client, name="Infra UDP job", scope="127.0.0.1", kind="infra")
     res = client.post(f"/engagements/{eid}/modules/nmap-udp/run", data={"target": "127.0.0.1"}).json()
     assert wait_for(client, res["job_id"]) == "finished"
     page = client.get(f"/engagements/{eid}").text
@@ -132,7 +132,7 @@ def test_udp_job_records_udp_services(client, with_caps):
 
 
 def test_udp_and_syn_blocked_without_capabilities(client, no_caps):
-    eid = make_engagement(client, name="Infra no caps", nonprod="127.0.0.1", prod="", kind="infra")
+    eid = make_engagement(client, name="Infra no caps", scope="127.0.0.1", kind="infra")
     page = client.get(f"/engagements/{eid}").text
     udp = page.split('data-panel="nmap-udp"', 1)[1].split('class="panel"', 1)[0]
     assert "A UDP scan needs raw socket access" in udp and "Tool check page" in udp

@@ -43,7 +43,7 @@ class DnsreconModule(Module):
                 Choice("std", "Standard enumeration (records + zone transfer)"),
                 Choice("zonewalk", "DNSSEC zone walk (NSEC)"),
                 Choice("axfr", "Zone transfer only"),
-            ], default="std", production_default="std",
+            ], default="std",
                help="Standard enumeration tries common record types and a zone transfer. "
                     "Zone walk uses NSEC records to enumerate a DNSSEC-signed zone."),
             Option("timeout", "Timeout", [

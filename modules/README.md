@@ -21,7 +21,7 @@ A module file defines a subclass of `Module` (from `base.py`) and ends with `mod
 | `target_type` | `"url"` for web tools, `"host"` for host or network tools such as Nmap, `"service"` for tools that test one discovered service (`host:port`) |
 | `supports_proxy` | Whether it can send traffic through the engagement's proxy |
 | `ok_exit_codes` | Exit codes that count as success |
-| `options()` | The dropdowns. Only these values are ever accepted. `production_default` sets gentler values for production targets |
+| `options()` | The dropdowns. Only these values are ever accepted. `default` is what's selected first, so make it a gentle value that's safe on a live system |
 | `build_command()` | Returns the command as a list of arguments. Used for both the preview and the real run. Write output files with relative names: jobs run inside their evidence folder |
 | `parse()` | Reads the tool's output and returns a `ParseResult`. Raise `ParseError` if the output can't be read, so the job shows "parse failed" instead of a clean result |
 | `version_command()` | Records the tool version in `versions.txt` |

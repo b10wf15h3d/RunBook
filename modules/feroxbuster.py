@@ -64,12 +64,12 @@ class FeroxbusterModule(Module):
                 Choice("1", "1 (no recursion)"),
                 Choice("2", "2"),
                 Choice("4", "4"),
-            ], default="2", production_default="1"),
+            ], default="1"),
             Option("rate", "Request rate", [
                 Choice("10", "10 req/s per directory"),
                 Choice("50", "50 req/s per directory"),
                 Choice("150", "150 req/s per directory"),
-            ], default="50", production_default="10"),
+            ], default="10"),
             Option("status", "Status codes", [
                 Choice("200,204,301,302,307,308,401,403,405", "Common (2xx, 3xx, 401, 403, 405)"),
                 Choice("200,204,301,302,307,308", "Success and redirects"),

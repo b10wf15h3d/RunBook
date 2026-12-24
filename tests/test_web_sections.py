@@ -24,7 +24,7 @@ def client():
 
 @pytest.fixture
 def site(client):
-    return make_engagement(client, name="Web sections", prod="", nonprod="a.example.test\nb.example.test")
+    return make_engagement(client, name="Web sections", scope="a.example.test\nb.example.test")
 
 
 def web_group(page: str) -> str:
@@ -90,7 +90,7 @@ def test_progress_badges(client, site):
 
 
 def test_cms_section_names_what_was_detected(client, monkeypatch):
-    eid = make_engagement(client, name="Web sections CMS", prod="", nonprod="blog.example.test")
+    eid = make_engagement(client, name="Web sections CMS", scope="blog.example.test")
     monkeypatch.setenv("FAKE_WHATWEB_FIXTURE", "whatweb_wordpress.json")
     _, status = run(client, eid, "whatweb", "https://blog.example.test")
     assert status == "finished"
@@ -104,6 +104,6 @@ def test_cms_section_names_what_was_detected(client, monkeypatch):
 
 
 def test_infrastructure_engagements_unchanged(client):
-    eid = make_engagement(client, name="Web sections infra", prod="", nonprod="127.0.0.1", kind="infra")
+    eid = make_engagement(client, name="Web sections infra", scope="127.0.0.1", kind="infra")
     page = client.get(f"/engagements/{eid}").text
     assert 'data-section="web-' not in page

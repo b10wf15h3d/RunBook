@@ -26,7 +26,7 @@ def client():
 @pytest.fixture(scope="module")
 def engagement(client):
     """Two real jobs (Nuclei and testssl.sh) on one target, so their findings merge and have evidence."""
-    eid = make_engagement(client, name="Export test", prod="", nonprod="portal.example.test")
+    eid = make_engagement(client, name="Export test", scope="portal.example.test")
     for module_id in ("nuclei", "testssl"):
         job = client.post(f"/engagements/{eid}/modules/{module_id}/run",
                           data={"target": "https://portal.example.test"}).json()["job_id"]
@@ -70,7 +70,7 @@ def test_zip_has_everything_and_a_valid_manifest(client, engagement):
     log = client.get(f"/engagements/{engagement}/activity").text
     assert "evidence exported" in log and manifest_hash in log
     scope = json.loads(zf.read("engagement.json"))["scope"]
-    assert scope == [{"value": "portal.example.test", "production": False}]
+    assert scope == [{"value": "portal.example.test"}]
 
 
 def test_zip_without_evidence(client, engagement):

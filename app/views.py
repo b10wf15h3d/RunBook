@@ -127,7 +127,6 @@ def host_of(target: str) -> str:
 class ServiceRow:
     service: Service
     in_scope: bool
-    production: bool
     actions: list[tuple[str, str]] = field(default_factory=list)   # (tool name, link to the Run tab): not run yet
     done: list[tuple[str, str]] = field(default_factory=list)      # the same, for tools with a finished job on it
 
@@ -136,16 +135,15 @@ class ServiceRow:
 class HostBlock:
     host: str
     rows: list[ServiceRow]
-    production: bool
     jobs: list[int]
 
 
-def service_scope(entries, svc: Service) -> tuple[bool, bool]:
-    """(in scope, production) for a discovered service: its URL if it's a web service, else its host."""
+def service_scope(entries, svc: Service) -> bool:
+    """Is a discovered service in scope? Checks its URL if it's a web service, else its host."""
     try:
         candidate = parse_target(svc.url) if svc.url else parse_target(svc.host)
     except ScopeError:
-        return False, False
+        return False
     return in_scope(entries, candidate)
 
 
@@ -157,7 +155,7 @@ def tool_targets(session: Session, engagement: Engagement) -> list[tuple[str, st
             key = module.id + (f":{subset}" if subset else "")
             if module.target_type == "host":
                 continue   # host tools take whole hosts, not a single service
-            targets = {t for t, _ in target_choices(session, engagement, module)}
+            targets = set(target_choices(session, engagement, module))
             if subset == "web":
                 targets = {t for t in targets if "://" in t}
             elif subset == "services":
@@ -200,7 +198,7 @@ def services_view(session: Session, engagement: Engagement, args: dict) -> dict:
               "udp": sum(s.protocol == "udp" for s in services)}
     blocks: dict[str, HostBlock] = {}
     for svc in services:
-        scoped, production = service_scope(entries, svc)
+        scoped = service_scope(entries, svc)
         if proto in ("tcp", "udp") and svc.protocol != proto:
             continue
         if scope_only and not scoped:
@@ -213,7 +211,7 @@ def services_view(session: Session, engagement: Engagement, args: dict) -> dict:
                                          svc.url, svc.probe_title)).lower()
         if query and query not in text:
             continue
-        row = ServiceRow(svc, scoped, production)
+        row = ServiceRow(svc, scoped)
         if scoped and svc.protocol == "tcp":
             target = svc.url or service_target(svc.host, svc.port)
             for key, name, targets in tools:
@@ -221,9 +219,8 @@ def services_view(session: Session, engagement: Engagement, args: dict) -> dict:
                     ran = (key.split(":")[0], target) in finished
                     (row.done if ran else row.actions).append((name, f"/engagements/{engagement.id}?"
                                               + urlencode({"tool": key, "target": target}) + f"#panel-{key}"))
-        block = blocks.setdefault(svc.host, HostBlock(svc.host, [], False, []))
+        block = blocks.setdefault(svc.host, HostBlock(svc.host, [], []))
         block.rows.append(row)
-        block.production = block.production or production
         if svc.job_id and svc.job_id not in block.jobs:
             block.jobs.append(svc.job_id)
     return {"blocks": list(blocks.values()), "proto_counts": counts, "shown": sum(len(b.rows) for b in blocks.values()),
@@ -351,7 +348,7 @@ def map_view(session: Session, engagement: Engagement) -> dict:
     hosts: dict[str, dict] = {}
     base = f"/engagements/{engagement.id}"
     for svc in services:
-        scoped, production = service_scope(entries, svc)
+        scoped = service_scope(entries, svc)
         if not scoped:
             continue
         actions = []
@@ -364,12 +361,11 @@ def map_view(session: Session, engagement: Engagement) -> dict:
         # Findings on a web service are keyed by its URL's port, always TCP
         count = issues.get((svc.host, svc.port, svc.protocol), 0)
         host = hosts.setdefault(svc.host, {
-            "host": svc.host, "subnet": subnet_of(svc.host), "production": False, "ports": [],
+            "host": svc.host, "subnet": subnet_of(svc.host), "ports": [],
             "issues": issues.get((svc.host, None, ""), 0),
             "services_link": f"{base}/services?" + urlencode({"q": svc.host, "scope": "0"}),
             "findings_link": f"{base}/findings?" + urlencode({"host": svc.host}),
         })
-        host["production"] = host["production"] or production
         host["ports"].append({
             "id": svc.id, "port": svc.port, "proto": svc.protocol, "name": svc.name or "unknown",
             "product": " ".join(p for p in (svc.product, svc.version) if p), "tls": svc.tls, "url": svc.url,

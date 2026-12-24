@@ -238,7 +238,7 @@
       + (h.open ? "" : " · ▸ open");
     const w = Math.max(110, measure(h.host, 12, c.mono) + 22, measure(sub, 10, c.font) + 22);
     el("rect", { x: node.x - w / 2, y: node.y - 22, width: w, height: 44, rx: 10, fill: c.surface,
-                 stroke: h.production ? c.danger : c.line, "stroke-width": 2 }, g);
+                 stroke: c.line, "stroke-width": 2 }, g);
     text(g, node.x, node.y - 4, h.host, { "text-anchor": "middle", "font-size": 12, "font-weight": 600, "font-family": c.mono, fill: c.text });
     text(g, node.x, node.y + 12, sub, { "text-anchor": "middle", "font-size": 10, fill: c.text2 });
     const choose = () => {
@@ -329,7 +329,6 @@
     const kv = html("div", { class: "kv" });
     kv.append(html("div", {}, [html("b", {}, "Ports "), h.ports.map((p) => p.port + "/" + p.proto).join(", ")]));
     kv.append(html("div", {}, [html("b", {}, "Findings "), h.issues + " (not info, not false positives)"]));
-    kv.append(html("div", {}, [html("b", {}, "Scope "), h.production ? "production" : "non-production"]));
     details.append(kv);
     details.append(html("p", { class: "muted small" }, state.focus === h.host ? "Focused: click the host again, or ⤢, to see everything." : "Click the host again to focus on it."));
     details.append(html("div", { class: "row map-links" }, links([["Open in Services", h.services_link], ["View findings", h.findings_link]])));

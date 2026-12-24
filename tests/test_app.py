@@ -20,11 +20,11 @@ def client():
         yield c
 
 
-def make_engagement(client, prod="portal.example.test\nhttps://portal.example.test", nonprod="", **extra):
+def make_engagement(client, scope="portal.example.test\nhttps://portal.example.test", **extra):
     data = {"name": extra.get("name", "ACME test"), "client": "ACME",
             "start_date": extra.get("start", (TODAY - timedelta(days=1)).isoformat()),
             "end_date": extra.get("end", (TODAY + timedelta(days=3)).isoformat()),
-            "prod": prod, "nonprod": nonprod, "proxy": extra.get("proxy", ""), "kind": extra.get("kind", "web")}
+            "scope": scope, "proxy": extra.get("proxy", ""), "kind": extra.get("kind", "web")}
     res = client.post("/engagements", data=data, follow_redirects=False)
     assert res.status_code == 303, res.text
     return int(res.headers["location"].rsplit("/", 1)[1])
@@ -53,7 +53,7 @@ def wait_for(client, job_id, timeout=20):
 
 def test_form_validation(client):
     res = client.post("/engagements", data={"name": "", "start_date": "2026-12-10", "end_date": "2026-12-01",
-                                            "prod": "ftp://bad", "nonprod": "", "proxy": "socks"})
+                                            "scope": "ftp://bad", "proxy": "socks"})
     assert "Name is required" in res.text
     assert "End date is before the start date" in res.text
     assert "ftp://bad" in res.text
@@ -68,9 +68,9 @@ def test_check_target_endpoint(client):
 
 
 def test_full_flow_nmap_feeds_web_modules(client):
-    eid = make_engagement(client, prod="portal.example.test", proxy="http://127.0.0.1:8080")
+    eid = make_engagement(client, scope="portal.example.test", proxy="http://127.0.0.1:8080")
     page = client.get(f"/engagements/{eid}").text
-    assert "Nmap" in page and "Feroxbuster" in page and "-T2" in page   # production default in preview
+    assert "Nmap" in page and "Feroxbuster" in page and "-T2" in page   # the default timing, in the preview
 
     preview = client.get(f"/engagements/{eid}/modules/nmap/preview",
                          params={"target": "portal.example.test", "opt_timing": "T3"}).json()
@@ -133,7 +133,7 @@ def test_full_flow_nmap_feeds_web_modules(client):
 
 
 def test_run_refuses_out_of_scope_and_bad_options(client):
-    eid = make_engagement(client, prod="https://portal.example.test")
+    eid = make_engagement(client, scope="https://portal.example.test")
     bad_target = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "https://evil.test"})
     assert bad_target.status_code == 400 and "in-scope" in bad_target.json()["error"]
     bad_opt = client.post(f"/engagements/{eid}/modules/whatweb/run",
@@ -247,7 +247,7 @@ def test_delete_engagement_is_on_the_edit_page_only(client):
     assert 'id="delete"' not in client.get("/engagements/new").text       # nothing to delete yet
     # Still there when a save is refused
     refused = client.post(f"/engagements/{eid}", data={"name": "Where is delete", "start_date": "2026-02-01",
-                                                       "end_date": "2026-01-01", "kind": "web", "prod": "a.example.test"})
+                                                       "end_date": "2026-01-01", "kind": "web", "scope": "a.example.test"})
     assert "Fix these before saving" in refused.text and 'id="delete"' in refused.text
 
 
@@ -469,7 +469,7 @@ def test_queued_job_rechecks_scope_when_it_starts(client):
     os.environ["FAKE_DELAY"] = "0.4"
     os.environ["FAKE_LINES"] = "8"
     try:
-        eid = make_engagement(client, name="Rescope", prod="portal.example.test\nhttps://portal.example.test")
+        eid = make_engagement(client, name="Rescope", scope="portal.example.test\nhttps://portal.example.test")
         first = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
         queued = client.post(f"/engagements/{eid}/modules/whatweb/run",
                              data={"target": "https://portal.example.test"}).json()
@@ -477,7 +477,7 @@ def test_queued_job_rechecks_scope_when_it_starts(client):
         today = TODAY
         client.post(f"/engagements/{eid}", data={
             "name": "Rescope", "client": "ACME", "start_date": (today - timedelta(days=1)).isoformat(),
-            "end_date": (today + timedelta(days=3)).isoformat(), "prod": "other.example.test", "nonprod": "", "kind": "web"})
+            "end_date": (today + timedelta(days=3)).isoformat(), "scope": "other.example.test", "kind": "web"})
         wait_for(client, first["job_id"])
         assert wait_for(client, queued["job_id"]) == "failed"
         page = client.get(f"/jobs/{queued['job_id']}").text
@@ -493,8 +493,7 @@ def test_renaming_engagement_keeps_evidence_folder(client):
     today = TODAY
     client.post(f"/engagements/{eid}", data={
         "name": "After rename", "client": "ACME", "start_date": (today - timedelta(days=1)).isoformat(),
-        "end_date": (today + timedelta(days=3)).isoformat(), "prod": "portal.example.test\nhttps://portal.example.test",
-        "nonprod": "", "kind": "web"})
+        "end_date": (today + timedelta(days=3)).isoformat(), "scope": "portal.example.test\nhttps://portal.example.test", "kind": "web"})
     b = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "https://portal.example.test"}).json()
     wait_for(client, b["job_id"])
     root_a = _job_folder(client, a["job_id"]).parent.parent
@@ -543,9 +542,9 @@ def test_deleted_engagement_not_shown_in_other_engagements_logs(client):
 
 def test_engagement_form_has_txt_only_upload(client):
     page = client.get("/engagements/new").text
-    assert page.count('class="scope-upload"') == 2
-    assert page.count('accept=".txt,text/plain"') == 2
-    assert 'data-target="scope-prod"' in page and 'data-target="scope-nonprod"' in page
+    assert page.count('class="scope-upload"') == 1
+    assert page.count('accept=".txt,text/plain"') == 1
+    assert 'data-target="scope-targets"' in page and 'id="scope-targets"' in page
 
 
 def test_delete_from_engagements_list(client):
@@ -651,7 +650,7 @@ def test_not_installed_warning_for_any_module(client, uninstalled_module):
 
 
 def test_httpx_updates_services_and_web_targets(client):
-    eid = make_engagement(client, name="Probe flow", prod="portal.example.test")
+    eid = make_engagement(client, name="Probe flow", scope="portal.example.test")
     nmap = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
     wait_for(client, nmap["job_id"])
     # httpx is given the web services Nmap found
@@ -664,9 +663,9 @@ def test_httpx_updates_services_and_web_targets(client):
     page = client.get(f"/engagements/{eid}").text
     nikto = page.split('data-module="nikto"', 1)[1].split('class="panel"', 1)[0]
     # Port 3000 looked like "ppp" to Nmap; httpx found a web app there, so it's now a web target
-    assert "http://portal.example.test:3000 (prod) · HTTP 302 · Grafana</option>" in nikto
-    assert "https://portal.example.test (prod) · HTTP 200 · Customer Portal</option>" in nikto
-    assert "https://portal.example.test:8443 (prod) · no HTTP response</option>" in nikto
+    assert "http://portal.example.test:3000 · HTTP 302 · Grafana</option>" in nikto
+    assert "https://portal.example.test · HTTP 200 · Customer Portal</option>" in nikto
+    assert "https://portal.example.test:8443 · no HTTP response</option>" in nikto
     services = services_text(client, eid)
     assert "Grafana" in services and "No response" in services
 
@@ -713,7 +712,7 @@ def test_csrf_allows_same_origin_posts(client):
         "name": "Same-origin test", "client": "Test", "kind": "web",
         "start_date": (TODAY - timedelta(days=1)).isoformat(),
         "end_date": (TODAY + timedelta(days=3)).isoformat(),
-        "prod": "example.test", "nonprod": ""
+        "scope": "example.test"
     }, headers=headers, follow_redirects=False)
     assert res.status_code == 303
 

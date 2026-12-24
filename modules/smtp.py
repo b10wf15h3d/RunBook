@@ -7,8 +7,7 @@ and 587). They try TLS themselves, so implicit TLS (usually 465) works too.
 
 smtp-open-relay sends MAIL FROM and RCPT TO combinations, with external addresses at
 nmap.scanme.org, and stops before DATA, so no message is sent. smtp-enum-users tries Nmap's
-built-in list of common account names with RCPT, VRFY and EXPN; it's off by default on production
-targets.
+built-in list of common account names with RCPT, VRFY and EXPN; it's off by default.
 
 Every check reports one of three outcomes: a result, a confirmed negative, or "inconclusive" when
 the script didn't run, errored or gave an answer RunBook doesn't recognise. Inconclusive is never
@@ -48,12 +47,12 @@ class SmtpModule(Module):
                 Choice("all", "Extensions, open relay and user enumeration"),
                 Choice("relay", "Extensions and open relay"),
                 Choice("commands", "Extensions only"),
-            ], default="all", production_default="relay",
+            ], default="relay",
                help="User enumeration tries common account names with RCPT, VRFY and EXPN"),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
         ]
 
     @staticmethod

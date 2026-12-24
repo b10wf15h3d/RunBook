@@ -152,14 +152,13 @@ def _form_values(engagement: Engagement | None, entries: list[ScopeEntry]) -> di
     if engagement is None:
         today = date.today().isoformat()
         return {"name": "", "client": "", "start_date": today, "end_date": "", "notes": "",
-                "proxy": "", "results_dir": "", "prod": "", "nonprod": "", "kind": "web"}
+                "proxy": "", "results_dir": "", "scope": "", "kind": "web"}
     return {
         "name": engagement.name, "client": engagement.client, "notes": engagement.notes,
         "kind": engagement_type(engagement),
         "start_date": engagement.start_date.isoformat(), "end_date": engagement.end_date.isoformat(),
         "proxy": engagement.proxy, "results_dir": engagement.results_dir,
-        "prod": "\n".join(e.value for e in entries if e.production),
-        "nonprod": "\n".join(e.value for e in entries if not e.production),
+        "scope": "\n".join(e.value for e in entries),
     }
 
 
@@ -182,14 +181,14 @@ def edit_engagement(engagement_id: int, request: Request, session: Session = Dep
     return _edit_page(request, session, engagement, _form_values(engagement, scope_entries(session, engagement_id)), [])
 
 
-def _parse_scope(text: str, production: bool, errors: list[str]) -> list[tuple[str, bool]]:
+def _parse_scope(text: str, errors: list[str]) -> list[str]:
     result = []
     for raw in text.splitlines():
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
         try:
-            result.append((str(normalise(line)), production))
+            result.append(str(normalise(line)))
         except ScopeError as exc:
             errors.append(f"{line}: {exc}")
     return result
@@ -214,11 +213,11 @@ def _validate_proxy(proxy: str, errors: list[str]) -> str:
 def save_engagement(request: Request, engagement_id: int | None = None,
                     name: str = Form(""), client: str = Form(""), start_date: str = Form(""),
                     end_date: str = Form(""), notes: str = Form(""), proxy: str = Form(""),
-                    results_dir: str = Form(""), prod: str = Form(""), nonprod: str = Form(""),
+                    results_dir: str = Form(""), scope: str = Form(""),
                     kind: str = Form(""), session: Session = Depends(get_session)):
     engagement = get_engagement(session, engagement_id) if engagement_id else None
     values = {"name": name, "client": client, "start_date": start_date, "end_date": end_date, "notes": notes,
-              "proxy": proxy, "results_dir": results_dir, "prod": prod, "nonprod": nonprod, "kind": kind}
+              "proxy": proxy, "results_dir": results_dir, "scope": scope, "kind": kind}
     errors: list[str] = []
     if not name.strip():
         errors.append("Name is required")
@@ -232,9 +231,9 @@ def save_engagement(request: Request, engagement_id: int | None = None,
         errors.append("Enter valid start and end dates")
         start = end = date.today()
     proxy = _validate_proxy(proxy, errors)
-    scope = _parse_scope(prod, True, errors) + _parse_scope(nonprod, False, errors)
+    targets = _parse_scope(scope, errors)
     seen = set()
-    for value, _ in scope:
+    for value in targets:
         if value in seen:
             errors.append(f"{value} is listed more than once")
         seen.add(value)
@@ -254,20 +253,20 @@ def save_engagement(request: Request, engagement_id: int | None = None,
     session.commit()
     session.refresh(engagement)
 
-    old = {(e.value, e.production) for e in scope_entries(session, engagement.id)}
-    new = set(scope)
+    old = {e.value for e in scope_entries(session, engagement.id)}
+    new = set(targets)
     if old != new:
         for entry in scope_entries(session, engagement.id):
             session.delete(entry)
-        for value, production in scope:
-            session.add(ScopeEntry(engagement_id=engagement.id, value=value, production=production))
+        for value in targets:
+            session.add(ScopeEntry(engagement_id=engagement.id, value=value))
         session.commit()
         for svc in session.exec(select(Service).where(Service.engagement_id == engagement.id)):
-            svc.in_scope = bool(svc.url) and in_scope(scope_entries(session, engagement.id), normalise(svc.url))[0]
+            svc.in_scope = bool(svc.url) and in_scope(scope_entries(session, engagement.id), normalise(svc.url))
             session.add(svc)
         session.commit()
-        added = sorted(f"{v}{' (prod)' if p else ''}" for v, p in new - old)
-        removed = sorted(f"{v}{' (prod)' if p else ''}" for v, p in old - new)
+        added = sorted(new - old)
+        removed = sorted(old - new)
         log_activity(session, engagement.id, "scope changed",
                      f"Added: {', '.join(added) or 'none'}. Removed: {', '.join(removed) or 'none'}.")
     if old_kind and old_kind != kind:
@@ -337,8 +336,7 @@ def _auth_rows(session: Session, engagement: Engagement) -> list[dict]:
         used[pid] = used.get(pid, 0) + 1
     rows = []
     for p in auth.profiles(session, engagement.id):
-        production = next((prod for url, prod in web_url_choices(session, engagement) if url == p.applies_to), None)
-        rows.append({"p": p, "masked": auth.masked(p), "jobs": used.get(p.id, 0), "production": production,
+        rows.append({"p": p, "masked": auth.masked(p), "jobs": used.get(p.id, 0),
                      "excludes": auth.exclude_list(p), "unusable": auth.unusable(p, engagement)})
     return rows
 
@@ -354,7 +352,7 @@ def _profile_from_form(session: Session, engagement: Engagement, form, existing:
         if other.name.lower() == name.lower() and (not existing or other.id != existing.id):
             raise ValueError(f"There's already a profile called {other.name}")
     applies_to = get("applies_to")
-    urls = [u for u, _ in web_url_choices(session, engagement)]
+    urls = web_url_choices(session, engagement)
     try:
         applies_to = str(normalise(applies_to)) if applies_to else ""
     except ScopeError:
@@ -608,7 +606,7 @@ def _panel(session: Session, engagement: Engagement, module, subset: str = "") -
                         f"Run on all {len(targets)} discovered {label} services"}
     try:
         if targets:
-            prepared = prepare(session, engagement, module, targets[0][0], {}, use_defaults=True, for_display=True)
+            prepared = prepare(session, engagement, module, targets[0], {}, use_defaults=True, for_display=True)
             panel["prepared"] = prepared
             panel["command"] = command_text(prepared.command)
             panel["options"] = module.options()
@@ -899,7 +897,7 @@ def preview(engagement_id: int, module_id: str, request: Request, session: Sessi
             "auth": str(prepared.auth_profile.id) if prepared.auth_profile else "",
             "auth_choices": [{"id": str(i), "label": label} for i, label in prepared.auth_choices]
             if module.supports_auth else None,
-            "production": prepared.production, "warnings": prepared.warnings,
+            "warnings": prepared.warnings,
             "allowed": prepared.allowed, "reason": prepared.reason, "target": prepared.target,
             "blocked": prepared.blocked, "installed": prepared.installed}
 
@@ -930,8 +928,7 @@ async def run_module(engagement_id: int, module_id: str, request: Request):
 @app.post("/engagements/{engagement_id}/modules/{module_id}/run-all")
 async def run_module_on_all(engagement_id: int, module_id: str, request: Request):
     """Queue one job per discovered service the module is offered. Every target is checked first, and
-    nothing is queued unless all of them pass. Jobs still run one at a time.
-    On production targets, options with a gentler production default always use it."""
+    nothing is queued unless all of them pass. Jobs still run one at a time."""
     if runner.paused:
         return JSONResponse({"error": "A backup is being restored. Try again when it has finished."}, status_code=409)
     form = await request.form()
@@ -953,14 +950,9 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
             return JSONResponse({"error": f"The list of services changed (now {len(targets)}). Reload the page "
                                           "and check it before running on all of them."}, status_code=409)
         plans, errors = [], []
-        for target, production in targets:
-            options = dict(submitted)
-            if production:
-                for opt in module.options():
-                    if opt.production_default is not None:
-                        options[opt.name] = opt.production_default
+        for target in targets:
             try:
-                prepared = prepare(session, engagement, module, target, options)
+                prepared = prepare(session, engagement, module, target, submitted)
                 if not prepared.allowed:
                     errors.append(f"{target}: {prepared.reason}")
                 elif prepared.blocked:
@@ -968,12 +960,12 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
                 elif not prepared.installed:
                     errors.append(f"{module.binary} is not installed or not on PATH")
                 else:
-                    plans.append((target, options))
+                    plans.append(target)
             except ValueError as exc:
                 errors.append(f"{target}: {exc}")
         if errors:
             return JSONResponse({"error": "Nothing was queued. " + "; ".join(dict.fromkeys(errors))}, status_code=400)
-        job_ids = [create_job(session, engagement, module, target, options).id for target, options in plans]
+        job_ids = [create_job(session, engagement, module, target, submitted).id for target in plans]
         log_activity(session, engagement_id, "run on all",
                      f"{module.name}: {len(job_ids)} job(s) queued, one per "
                      f"{run_all_label(engagement, module, subset)} target (jobs #{job_ids[0]} to #{job_ids[-1]})")

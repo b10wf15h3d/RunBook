@@ -20,7 +20,7 @@ from test_sections import infra_group, section
 
 SERVICES = ["127.0.0.1:2222", "127.0.0.1:2223", "127.0.0.1:2525", "127.0.0.1:2526", "127.0.0.1:2587"]
 CMD = ("nuclei -u " + ",".join(SERVICES) + " -type tcp,javascript,ssl -s low,medium,high,critical,unknown "
-       "-etags brute,default-login,dos,intrusive,fuzz -rl 50 -ni -duc -jle nuclei.jsonl")
+       "-etags brute,default-login,dos,intrusive,fuzz -rl 10 -ni -duc -jle nuclei.jsonl")
 
 
 @pytest.fixture(scope="module")
@@ -66,20 +66,11 @@ def test_sweep_command_lists_every_service(client, eid):
     assert "-code" not in result["command"].split()
     one = preview(client, eid, "127.0.0.1:2222")
     assert one["command"].startswith("nuclei -u 127.0.0.1:2222 -type tcp,javascript,ssl")
-    # Credential templates can be included off production
+    # Credential templates are left out unless you include them
+    assert "-etags brute,default-login,dos,intrusive,fuzz" in one["command"]
     included = preview(client, eid, SWEEP_TARGET, types="all", severity="low", credentials="include", rate="50",
                        oob="off")
     assert "-etags dos,intrusive,fuzz " in included["command"]
-
-
-def test_credential_checks_never_run_on_production(client):
-    eid = infra(client, "Nuclei network prod", prod="127.0.0.1", nonprod="")
-    discover(client, eid)
-    result = preview(client, eid, SWEEP_TARGET, types="all", severity="low", credentials="include", rate="150",
-                     oob="off")
-    assert result["production"]
-    assert "-etags brute,default-login,dos,intrusive,fuzz" in result["command"]
-    assert preview(client, eid, SWEEP_TARGET)["command"].count("-rl 10") == 1     # gentler rate by default
 
 
 def test_sweep_job_and_coverage(client, eid):
@@ -144,7 +135,7 @@ def test_scope_is_checked_for_every_service_when_the_job_starts(client):
 
 
 def test_not_offered_on_web_engagements(client):
-    eid = make_engagement(client, name="Nuclei network web", prod="", nonprod="127.0.0.1")
+    eid = make_engagement(client, name="Nuclei network web", scope="127.0.0.1")
     page = client.get(f"/engagements/{eid}").text
     assert 'data-module="nuclei-network"' not in page
     res = client.post(f"/engagements/{eid}/modules/nuclei-network/run", data={"target": SWEEP_TARGET})

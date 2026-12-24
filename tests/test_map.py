@@ -43,7 +43,7 @@ def test_subnets_and_scripts():
 
 
 def test_map_data_from_real_discovery(client):
-    eid = make_engagement(client, name="Map data", prod="", nonprod="127.0.0.1", kind="infra")
+    eid = make_engagement(client, name="Map data", scope="127.0.0.1", kind="infra")
     os.environ["FAKE_NMAP_FIXTURE"] = "nmap_infra.xml"
     try:
         wait_for(client, client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "127.0.0.1"}).json()["job_id"])
@@ -76,7 +76,7 @@ def test_map_data_from_real_discovery(client):
 
 
 def test_map_page(client):
-    eid = make_engagement(client, name="Map page", prod="portal.example.test", kind="infra")
+    eid = make_engagement(client, name="Map page", scope="portal.example.test", kind="infra")
     page = client.get(f"/engagements/{eid}/map").text
     assert 'class="tab active" href="/engagements/%d/map">Map</a>' % eid in page
     tabs = page.split('<nav class="tabbar"', 1)[1].split("</nav>", 1)[0]

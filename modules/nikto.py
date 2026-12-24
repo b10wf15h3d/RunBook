@@ -37,7 +37,7 @@ class NiktoModule(Module):
                 Choice("0", "None"),
                 Choice("1", "1 second"),
                 Choice("2", "2 seconds"),
-            ], default="0", production_default="1"),
+            ], default="1"),
             Option("maxtime", "Time limit", [
                 Choice("30m", "30 minutes"),
                 Choice("1h", "1 hour"),

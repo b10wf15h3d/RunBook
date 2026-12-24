@@ -49,12 +49,12 @@ class DroopescanModule(Module):
                 Choice("100", "100 most common"),
                 Choice("1000", "1000 (droopescan default)"),
                 Choice("all", "All"),
-            ], default="1000", production_default="100"),
+            ], default="100"),
             Option("threads", "Threads", [
                 Choice("1", "1"),
                 Choice("4", "4 (droopescan default)"),
                 Choice("10", "10"),
-            ], default="4", production_default="1"),
+            ], default="1"),
         ]
 
     @staticmethod

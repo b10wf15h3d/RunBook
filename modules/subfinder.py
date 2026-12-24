@@ -9,7 +9,7 @@ lists the subdomains as a single info finding. On infrastructure engagements, di
 help plan the attack surface; on web tests, they reveal related hosts.
 
 This is passive reconnaissance: it doesn't send traffic to the target, so there's no rate-limit
-or timing option and it's safe on production targets.
+or timing option.
 """
 from __future__ import annotations
 

@@ -48,13 +48,13 @@ class IpmiModule(Module):
                 Choice("all", "Full: version and cipher-zero bypass"),
                 Choice("safe", "Safe: version and cipher-zero (both are read-only)"),
                 Choice("minimal", "Minimal: version only"),
-            ], default="all", production_default="safe",
-               help="Both checks are read-only and safe for production systems. "
+            ], default="safe",
+               help="Both checks are read-only and safe for live systems. "
                     "'Minimal' skips the cipher-zero check if you only want version info."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:

@@ -62,12 +62,12 @@ class FfufModule(Module):
                 Choice("off", "Off"),
                 Choice("1", "Depth 1"),
                 Choice("2", "Depth 2"),
-            ], default="1", production_default="off"),
+            ], default="off"),
             Option("rate", "Request rate", [
                 Choice("10", "10 req/s"),
                 Choice("50", "50 req/s"),
                 Choice("150", "150 req/s"),
-            ], default="50", production_default="10"),
+            ], default="10"),
             Option("maxtime", "Time limit", [
                 Choice("600", "10 minutes"),
                 Choice("1800", "30 minutes"),

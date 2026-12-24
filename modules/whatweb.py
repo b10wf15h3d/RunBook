@@ -60,7 +60,7 @@ class WhatWebModule(Module):
             Option("aggression", "Aggression", [
                 Choice("1", "1 Stealthy (one request)"),
                 Choice("3", "3 Aggressive"),
-            ], default="1", production_default="1"),
+            ], default="1"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:

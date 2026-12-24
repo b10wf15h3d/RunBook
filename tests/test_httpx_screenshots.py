@@ -41,10 +41,9 @@ def no_chromium(monkeypatch):
 
 
 def test_screenshot_option_and_command():
-    off = httpx.resolve_options({}, production=False)
+    off = httpx.resolve_options({})
     assert off["screenshot"] == "off" and "-ss" not in httpx.build_command("h", off, Context())
-    assert httpx.resolve_options({}, production=True)["screenshot"] == "off"
-    on = httpx.resolve_options({"screenshot": "on"}, production=False)
+    on = httpx.resolve_options({"screenshot": "on"})
     cmd = httpx.build_command("h", on, Context(proxy="http://127.0.0.1:8080"))
     # -system-chrome stops httpx downloading a browser; the proxy applies to the browser too
     assert cmd[cmd.index("-ss"):cmd.index("-ss") + 6] == SS_FLAGS and "-proxy" in cmd
@@ -99,7 +98,7 @@ def test_without_screenshots_nothing_changes(tmp_path):
 
 
 def test_screenshot_job_end_to_end(client, with_chromium):
-    eid = make_engagement(client, name="Screenshots", prod="", nonprod="portal.example.test", kind="infra")
+    eid = make_engagement(client, name="Screenshots", scope="portal.example.test", kind="infra")
     res = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
     wait_for(client, res["job_id"])
     res = client.post(f"/engagements/{eid}/modules/httpx/run",
@@ -119,7 +118,7 @@ def test_screenshot_job_end_to_end(client, with_chromium):
 
 
 def test_screenshot_job_refused_without_chromium(client, no_chromium):
-    eid = make_engagement(client, name="No Chromium", prod="", nonprod="portal.example.test", kind="infra")
+    eid = make_engagement(client, name="No Chromium", scope="portal.example.test", kind="infra")
     res = client.post(f"/engagements/{eid}/modules/httpx/run",
                       data={"target": "portal.example.test", "opt_screenshot": "on"})
     assert res.status_code == 400 and "Screenshots need Chromium" in res.json()["error"]

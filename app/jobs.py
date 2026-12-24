@@ -481,7 +481,7 @@ class JobRunner:
             in_scope_flag = False
             if data.url:
                 try:
-                    in_scope_flag = in_scope(entries, normalise(data.url))[0]
+                    in_scope_flag = in_scope(entries, normalise(data.url))
                 except ScopeError:
                     in_scope_flag = False
             existing = session.exec(select(Service).where(
@@ -525,7 +525,7 @@ class JobRunner:
                 svc.url, svc.tls = url, parts.scheme == "https"
             if svc.url:
                 try:
-                    svc.in_scope = in_scope(entries, normalise(svc.url))[0]
+                    svc.in_scope = in_scope(entries, normalise(svc.url))
                 except ScopeError:
                     svc.in_scope = False
             svc.probe_live, svc.probe_status = probe.live, probe.status

@@ -43,14 +43,14 @@ class RsyncModule(Module):
         return [
             Option("checks", "Checks", [
                 Choice("all", "Full: list modules"),
-                Choice("safe", "Safe: list modules (read-only, safe for production)"),
+                Choice("safe", "Safe: list modules (read-only)"),
                 Choice("minimal", "Minimal: list modules"),
-            ], default="all", production_default="safe",
-               help="The rsync-list-modules script is read-only and safe for production."),
+            ], default="safe",
+               help="The rsync-list-modules script is read-only and safe for live systems."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:

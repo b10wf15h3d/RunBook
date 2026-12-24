@@ -72,7 +72,7 @@ class NucleiModule(Module):
                 Choice("10", "10 req/s"),
                 Choice("50", "50 req/s"),
                 Choice("150", "150 req/s (Nuclei default)"),
-            ], default="50", production_default="10"),
+            ], default="10"),
             Option("intrusive", "Intrusive templates", [
                 Choice("exclude", "Exclude dos, intrusive, fuzz"),
                 Choice("include", "Include"),

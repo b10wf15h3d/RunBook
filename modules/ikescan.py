@@ -41,9 +41,9 @@ class IkescanModule(Module):
                 Choice("both", "Main mode + aggressive mode"),
                 Choice("main", "Main mode only (standard detection)"),
                 Choice("aggressive", "Aggressive mode only (PSK hash capture)"),
-            ], default="both", production_default="main",
+            ], default="main",
                help="Aggressive mode sends a group name and can capture the PSK hash "
-                    "for offline cracking. Main mode is safer for production."),
+                    "for offline cracking. Main mode is safer for live systems."),
             Option("transforms", "Transforms", [
                 Choice("default", "Default (common transforms)"),
                 Choice("all", "All transforms (slower, more thorough)"),

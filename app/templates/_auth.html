@@ -14,7 +14,7 @@
          data-form="{{ {'profile_id': p.id, 'name': p.name, 'applies_to': p.applies_to, 'mode': p.mode, 'check_url': p.check_url, 'check_kind': p.check_kind, 'check_text': p.check_text, 'interval': p.interval, 'on_expiry': p.on_expiry, 'exclude_paths': p.exclude_paths, 'clear_on_end': p.clear_on_end, 'has_values': p.headers != '', 'masked': r.masked}|tojson|forceescape }}">
       <span class="lock auth-state-{{ p.status }}">{{ LOCK|safe }}</span>
       <div><div class="name">{{ p.name }}</div>
-        <div class="sub"><span class="mono">{{ p.applies_to }}</span>{% if r.production is not none %} <span class="pill {{ 'pill-danger' if r.production else 'pill-neutral' }}">{{ 'prod' if r.production else 'non-prod' }}</span>{% endif %}</div></div>
+        <div class="sub"><span class="mono">{{ p.applies_to }}</span></div></div>
       <div>{% if p.mode == 'burp' %}<span class="pill pill-accent">Burp keeps the session</span><div class="sub">No headers added. Burp's session handling rules add them.</div>
         {% elif p.cleared %}<span class="muted small">Header values cleared</span>
         {% else %}{% for m in r.masked %}<div class="masked">{{ m }}</div>{% endfor %}{% endif %}</div>
@@ -49,7 +49,7 @@
       <label>Name<input name="name" maxlength="40" placeholder="Admin user" required>
         <small>Shown in tool panels, job lists and evidence, e.g. «Admin user: Cookie».</small></label>
       <label>Applies to<select name="applies_to">
-          {% for url, prod in auth_urls %}<option value="{{ url }}">{{ url }}{{ ' (prod)' if prod else '' }}</option>{% endfor %}
+          {% for url in auth_urls %}<option value="{{ url }}">{{ url }}</option>{% endfor %}
         </select>
         <small>The profile is offered to web tools on this URL and the paths beneath it, never to other hosts.</small></label>
     </div>

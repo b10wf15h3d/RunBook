@@ -46,20 +46,13 @@ class Option:
     label: str
     choices: list[Choice]
     default: str
-    production_default: str | None = None   # used when the target is labelled production
     help: str = ""
     empty_message: str = ""                  # shown when there are no choices (e.g. no wordlists found)
-
-    def default_for(self, production: bool) -> str:
-        if production and self.production_default is not None:
-            return self.production_default
-        return self.default
 
 
 @dataclass
 class Context:
     proxy: str = ""          # engagement upstream proxy, e.g. http://127.0.0.1:8080
-    production: bool = False
     # For host modules: in-scope web services already discovered on the target (e.g. by Nmap)
     web_services: list[str] = field(default_factory=list)
     # For a host:port service target: the service Nmap identified there, and whether it uses TLS
@@ -285,7 +278,7 @@ class Module:
     def installed(self) -> bool:
         return self.resolved_path() is not None
 
-    def resolve_options(self, submitted: dict[str, str], production: bool, use_defaults: bool = False,
+    def resolve_options(self, submitted: dict[str, str], use_defaults: bool = False,
                         allow_missing: bool = False) -> dict[str, str]:
         """Validate submitted values against the allowed choices. Missing values get defaults.
         An option with no choices at all (e.g. no wordlists installed) is an error, unless
@@ -300,7 +293,7 @@ class Module:
                 raise ValueError(opt.empty_message or f"No choices available for '{opt.label}'")
             value = None if use_defaults else submitted.get(opt.name)
             if value is None or value == "":
-                value = opt.default_for(production)
+                value = opt.default
                 if value not in allowed:
                     value = opt.choices[0].value
             if value not in allowed:

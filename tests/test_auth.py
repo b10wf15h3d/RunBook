@@ -78,8 +78,8 @@ def site(cert):
 
 
 def new_engagement(client, site, **extra):
-    return make_engagement(client, name=extra.pop("name", "Auth test"), prod="",
-                           nonprod=f"127.0.0.1\n{site.url}", **extra)
+    return make_engagement(client, name=extra.pop("name", "Auth test"),
+                           scope=f"127.0.0.1\n{site.url}", **extra)
 
 
 def add_profile(client, eid, site, **fields):
@@ -335,7 +335,7 @@ def test_burp_keeps_the_session(client, site, probe, cert):
     try:
         proxy.inject = {"Cookie": "sid=burp-token"}           # like a Burp session handling rule
         site.valid.add("burp-token")
-        eid = make_engagement(client, name="Auth burp", prod="", nonprod=f"127.0.0.1\n{site.http_url}", proxy=proxy.url)
+        eid = make_engagement(client, name="Auth burp", scope=f"127.0.0.1\n{site.http_url}", proxy=proxy.url)
         pid = add_profile(client, eid, site, name="SSO user", mode="burp", headers="", applies_to=site.http_url,
                           check_url=site.http_url + "/account")
         r = client.post(f"/engagements/{eid}/auth/{pid}/check").json()
@@ -394,7 +394,7 @@ def test_deleted_profile_refuses_queued_jobs_and_engagement_delete_removes_profi
 
 def test_engagement_page_clears_ended_profiles(client, site):
     end = (date.today() - timedelta(days=1)).isoformat()
-    eid = make_engagement(client, name="Auth ended", prod="", nonprod=f"127.0.0.1\n{site.url}",
+    eid = make_engagement(client, name="Auth ended", scope=f"127.0.0.1\n{site.url}",
                           start=(date.today() - timedelta(days=5)).isoformat(), end=end)
     with session_scope() as session:
         session.add(AuthProfile(engagement_id=eid, name="Old", applies_to=site.url, headers=f"Cookie: sid={TOKEN}"))

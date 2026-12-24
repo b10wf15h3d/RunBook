@@ -42,15 +42,15 @@ def test_service_targets_parse_and_scope():
         parse_target("host:70000")
 
     class Entry:
-        def __init__(self, value, production=False):
-            self.value, self.production = value, production
+        def __init__(self, value):
+            self.value = value
 
     class Eng:
         from datetime import date, timedelta
         start_date, end_date = date.today() - timedelta(days=1), date.today() + timedelta(days=1)
 
     assert check_target(Eng, [Entry("mail.example.com")], "mail.example.com:25").allowed
-    assert check_target(Eng, [Entry("192.0.2.0/28", True)], "192.0.2.5:22").production
+    assert check_target(Eng, [Entry("192.0.2.0/28")], "192.0.2.5:22").allowed
     # A URL entry doesn't allow other services on its host
     assert not check_target(Eng, [Entry("https://mail.example.com")], "mail.example.com:25").allowed
 
@@ -58,14 +58,14 @@ def test_service_targets_parse_and_scope():
 # --- ssh-audit ---------------------------------------------------------------------
 
 def test_ssh_audit_command():
-    prod = ssh_audit.resolve_options({}, production=True)
-    nonprod = ssh_audit.resolve_options({}, production=False)
-    assert ssh_audit.build_command("192.0.2.5:2222", prod, Context()) == [
+    opts = ssh_audit.resolve_options({})
+    full = ssh_audit.resolve_options({"rate": "run"})
+    assert ssh_audit.build_command("192.0.2.5:2222", opts, Context()) == [
         "ssh-audit", "-j", "-t", "5", "--skip-rate-test", "-p", "2222", "192.0.2.5"]
-    assert "--skip-rate-test" not in ssh_audit.build_command("[2001:db8::1]:22", nonprod, Context())
-    assert ssh_audit.build_command("[2001:db8::1]:22", nonprod, Context())[-1] == "2001:db8::1"
+    assert "--skip-rate-test" not in ssh_audit.build_command("[2001:db8::1]:22", full, Context())
+    assert ssh_audit.build_command("[2001:db8::1]:22", full, Context())[-1] == "2001:db8::1"
     with pytest.raises(ValueError):
-        ssh_audit.build_command("192.0.2.5", nonprod, Context())
+        ssh_audit.build_command("192.0.2.5", full, Context())
 
 
 def test_ssh_audit_groups_notes_by_weakness(tmp_path):
@@ -123,12 +123,12 @@ ALL_SCRIPTS = "nmap -sT -Pn -T3 -p 25 --script +smtp-commands,+smtp-open-relay,+
 
 
 def test_smtp_command():
-    prod = smtp.resolve_options({}, production=True)
-    assert smtp.build_command("mail.example.test:2525", prod, Context()) == [
+    opts = smtp.resolve_options({})
+    assert smtp.build_command("mail.example.test:2525", opts, Context()) == [
         "nmap", "-sT", "-Pn", "-T2", "-p", "2525", "--script", "+smtp-commands,+smtp-open-relay",
         "-oX", "smtp.xml", "-oN", "smtp.txt", "mail.example.test"]
-    nonprod = smtp.resolve_options({}, production=False)
-    assert "+smtp-commands,+smtp-open-relay,+smtp-enum-users" in smtp.build_command("h:25", nonprod, Context())
+    full = smtp.resolve_options({"checks": "all"})
+    assert "+smtp-commands,+smtp-open-relay,+smtp-enum-users" in smtp.build_command("h:25", full, Context())
 
 
 def test_smtp_open_relay(tmp_path):
@@ -252,7 +252,7 @@ def test_txt_value_joins_strings_and_unescapes():
 # --- testssl.sh on non-web TLS services ------------------------------------------------
 
 def test_testssl_starttls_and_implicit_tls_services():
-    opts = testssl.resolve_options({}, production=False)
+    opts = testssl.resolve_options({})
     cmd = testssl.build_command("mail.example.test:25", opts, Context(proxy="http://127.0.0.1:8080",
                                                                      service_name="smtp"))
     assert cmd[-3:] == ["--starttls", "smtp", "mail.example.test:25"] and "--proxy" not in cmd

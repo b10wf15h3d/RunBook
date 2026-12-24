@@ -73,7 +73,7 @@ class HttpxModule(Module):
                 Choice("10", "10 req/s"),
                 Choice("50", "50 req/s"),
                 Choice("150", "150 req/s (httpx default)"),
-            ], default="50", production_default="10"),
+            ], default="10"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:

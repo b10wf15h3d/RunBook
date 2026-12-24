@@ -270,7 +270,7 @@ tr:target td { background: var(--accent-bg); }
 .map-key .lg { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); margin-top: 6px; }
 .map-key .sw { width: 26px; height: 14px; border-radius: 7px; border: 1.5px solid; display: inline-block; flex: none; }
 .sw-scope { background: var(--accent); border-color: var(--accent) !important; width: 14px !important; border-radius: 50% !important; }
-.sw-host { background: var(--surface); border-color: var(--danger) !important; border-radius: 4px !important; }
+.sw-host { background: var(--surface); border-color: var(--border-strong) !important; border-radius: 4px !important; }
 .sw-web { background: var(--accent-bg); border-color: var(--accent) !important; }
 .sw-tool { background: var(--success-bg); border-color: var(--success) !important; }
 .sw-other { background: var(--neutral-bg); border-color: var(--text-2) !important; }

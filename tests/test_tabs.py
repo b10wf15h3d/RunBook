@@ -22,7 +22,7 @@ def client():
 @pytest.fixture(scope="module")
 def infra(client):
     """An infrastructure engagement after real-output discovery (nmap_infra.xml) and an ssh-audit job."""
-    eid = make_engagement(client, name="Tabs", prod="", nonprod="127.0.0.1", kind="infra")
+    eid = make_engagement(client, name="Tabs", scope="127.0.0.1", kind="infra")
     os.environ["FAKE_NMAP_FIXTURE"] = "nmap_infra.xml"
     try:
         job = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "127.0.0.1"}).json()["job_id"]
@@ -71,7 +71,7 @@ def test_run_tab_has_tools_only(client, infra):
     assert "tool-open" not in page and "data-default-open" not in page
     # Each tool has a labelled button for its options, not just an arrow
     assert page.count('<span class="tool-toggle-text">Show options</span>') == page.count('class="panel" id="panel-')
-    fresh = make_engagement(client, name="Fresh", prod="portal.example.test")
+    fresh = make_engagement(client, name="Fresh", scope="portal.example.test")
     assert client.get(f"/engagements/{fresh}").text.count("data-default-open") == 1
 
 
@@ -88,7 +88,7 @@ def test_sidebar_lists_every_section(client, infra):
 
 
 def test_queue_is_listed_and_jobs_can_be_removed(client, monkeypatch):
-    eid = make_engagement(client, name="Queue", prod="portal.example.test")
+    eid = make_engagement(client, name="Queue", scope="portal.example.test")
     monkeypatch.setenv("FAKE_DELAY", "0.5")
     monkeypatch.setenv("FAKE_LINES", "20")
     run = lambda: client.post(f"/engagements/{eid}/modules/whatweb/run",
@@ -120,7 +120,7 @@ def test_queue_is_listed_and_jobs_can_be_removed(client, monkeypatch):
 
 
 def test_jobs_filter_and_latest_ten(client):
-    eid = make_engagement(client, name="Many jobs", prod="portal.example.test")
+    eid = make_engagement(client, name="Many jobs", scope="portal.example.test")
     os.environ["FAKE_LINES"] = "1"
     try:
         ids = [client.post(f"/engagements/{eid}/modules/whatweb/run",
@@ -192,7 +192,7 @@ def test_findings_filters(client, infra):
 @pytest.fixture
 def rated(client):
     """Two hosts: a.example.test has only unrated findings, z.example.test a high one and an info one."""
-    eid = make_engagement(client, name="Rating", prod="", nonprod="a.example.test\nz.example.test")
+    eid = make_engagement(client, name="Rating", scope="a.example.test\nz.example.test")
     with session_scope() as session:
         for host, title, severity in (("a", "First", "unrated"), ("a", "Second", "unrated"),
                                       ("z", "Bad", "high"), ("z", "Note", "info")):
@@ -270,7 +270,7 @@ def test_bulk_triage(client, infra):
 
 
 def test_services_offer_what_has_not_run_first(client):
-    eid = make_engagement(client, name="Left to run", prod="", nonprod="https://left.example.test")
+    eid = make_engagement(client, name="Left to run", scope="https://left.example.test")
     with session_scope() as session:
         session.add(Service(engagement_id=eid, job_id=0, host="left.example.test", port=443, name="https", tls=True,
                             url="https://left.example.test", method="probed", in_scope=True))

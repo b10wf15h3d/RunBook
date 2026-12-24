@@ -78,7 +78,7 @@ class NetexecModule(Module):
                 Choice("printnightmare", "PrintNightmare (CVE-2021-34527)"),
                 Choice("smbghost", "SMBGhost (CVE-2020-0796)"),
                 Choice("coerce", "Coerce vulnerabilities"),
-            ], default="enum-all", production_default="enum-all",
+            ], default="enum-all",
                help="Enumeration uses null-session auth.  Vulnerability checks "
                     "run as individual nxc modules — queue separate jobs for each."),
             Option("timeout", "Timeout", [

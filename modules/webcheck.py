@@ -74,12 +74,12 @@ class WebcheckModule(Module):
             Option("hostheader", "Host header test", [
                 Choice("off", "Off"),
                 Choice("on", "On: sends Host and X-Forwarded-Host: runbook-…-check.invalid"),
-            ], default="on", production_default="off"),
+            ], default="off"),
             Option("rate", "Request rate", [
                 Choice("2", "2 req/s"),
                 Choice("5", "5 req/s"),
                 Choice("10", "10 req/s"),
-            ], default="5", production_default="2"),
+            ], default="2"),
         ]
 
     def checks(self, opts: dict[str, str]) -> list[str]:

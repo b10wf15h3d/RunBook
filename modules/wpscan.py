@@ -92,24 +92,24 @@ class WpscanModule(Module):
                 Choice("p,t,u", "Popular plugins and themes, users 1-10 (lighter)"),
                 Choice("vp,vt,u", "Vulnerable plugins and themes, users (needs an API token to show anything)"),
                 Choice("off", "Off: core checks only (version, active theme, interesting findings)"),
-            ], default=MOST, production_default="p,t,u",
+            ], default="p,t,u",
                 help="Plugins and themes are only found when they're enumerated. Without an API token WPScan still "
                      "lists them with versions; only their known vulnerabilities need the token."),
             Option("detection", "Detection mode", [
                 Choice("mixed", "Mixed: passive and aggressive checks (most information, WPScan default)"),
                 Choice("passive", "Passive: only what the pages show"),
                 Choice("aggressive", "Aggressive only"),
-            ], default="mixed", production_default="passive"),
+            ], default="passive"),
             Option("plugins", "Plugin and theme detection", [
                 Choice("mixed", "Mixed: what the pages show, plus a request for each listed plugin (most information)"),
                 Choice("passive", "Passive: only what the pages show (WPScan default)"),
                 Choice("aggressive", "Aggressive only"),
-            ], default="mixed", production_default="passive"),
+            ], default="passive"),
             Option("throttle", "Pause between requests", [
                 Choice("0", "None"),
                 Choice("500", "500 ms (one request at a time)"),
                 Choice("1000", "1 second (one request at a time)"),
-            ], default="0", production_default="500"),
+            ], default="500"),
             Option("update", "WPScan database", [
                 Choice("yes", "Update first (--update): free, no token; keeps the plugin and theme lists current"),
                 Choice("no", "Don't update (--no-update)"),

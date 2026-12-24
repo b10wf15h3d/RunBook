@@ -87,7 +87,7 @@ def test_every_engagement_page_keeps_the_tabs(client):
     assert 'class="tab active" href="/engagements/%d/jobs"' % eid in client.get(f"/jobs/{job}").text
     # Still there when a save is refused; not on pages without an engagement
     refused = client.post(f"/engagements/{eid}", data={"name": "", "start_date": "2026-02-01", "end_date": "2026-01-01",
-                                                       "kind": "web", "prod": "a.example.test"})
+                                                       "kind": "web", "scope": "a.example.test"})
     assert "Fix these before saving" in refused.text and 'id="tabbar"' in refused.text
     for path in ("/activity", "/engagements/new"):
         assert 'id="tabbar"' not in client.get(path).text
@@ -118,7 +118,7 @@ def test_a_page_that_does_not_exist(client):
 
 
 def test_finished_targets_are_ticked_and_linked(client):
-    eid = make_engagement(client, name="Ticks", prod="", nonprod="https://a.example.test\nhttps://b.example.test")
+    eid = make_engagement(client, name="Ticks", scope="https://a.example.test\nhttps://b.example.test")
     panel = lambda: client.get(f"/engagements/{eid}").text.split('id="panel-nikto"', 1)[1].split('class="panel"', 1)[0]
     assert "✓" not in panel().split("tool-body")[0] and "href=" not in panel().split("</a>")[0]
     run = lambda t: client.post(f"/engagements/{eid}/modules/nikto/run", data={"target": t}).json()["job_id"]
@@ -134,7 +134,7 @@ def test_finished_targets_are_ticked_and_linked(client):
 
 def test_run_again_link(client):
     from urllib.parse import parse_qs, urlsplit
-    eid = make_engagement(client, name="Again", prod="", nonprod="https://a.example.test")
+    eid = make_engagement(client, name="Again", scope="https://a.example.test")
     job = client.post(f"/engagements/{eid}/modules/nikto/run",
                       data={"target": "https://a.example.test", "opt_pause": "2"}).json()["job_id"]
     wait_for(client, job)
@@ -168,5 +168,5 @@ def test_new_engagement_needs_an_end_date(client):
     page = client.get("/engagements/new").text
     assert f'name="start_date" value="{date.today()}"' in page and 'name="end_date" value="" required' in page
     res = client.post("/engagements", data={"name": "No end", "start_date": str(date.today()), "end_date": "",
-                                            "kind": "web", "prod": "a.example.test"})
+                                            "kind": "web", "scope": "a.example.test"})
     assert "Enter valid start and end dates" in res.text

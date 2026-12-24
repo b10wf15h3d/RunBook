@@ -28,6 +28,8 @@ class ScopeEntry(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     engagement_id: int = Field(foreign_key="engagement.id", index=True)
     value: str               # normalised URL, hostname, IP address or network
+    # No longer used. Kept because databases from before scope became one list have this column and
+    # require a value in it.
     production: bool = False
 
 

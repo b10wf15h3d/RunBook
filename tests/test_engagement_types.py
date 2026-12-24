@@ -64,11 +64,10 @@ def test_form_offers_both_types_and_requires_one(client):
     assert 'name="kind" value="web" checked' in page and 'name="kind" value="infra"' in page
     assert "never guessed http:// or https:// versions" in page
     assert "Both" not in page
-    res = client.post("/engagements", data={"name": "No type", "start_date": "2026-12-01", "end_date": "2026-12-05",
-                                            "prod": "", "nonprod": "", "proxy": ""})
+    res = client.post("/engagements", data={"name": "No type", "start_date": "2026-12-01", "end_date": "2026-12-05", "proxy": ""})
     assert res.status_code == 200 and "Choose the engagement type" in res.text
     res = client.post("/engagements", data={"name": "Bad type", "start_date": "2026-12-01",
-                                            "end_date": "2026-12-05", "prod": "", "nonprod": "", "kind": "both"})
+                                            "end_date": "2026-12-05", "kind": "both"})
     assert "Choose the engagement type" in res.text
 
 
@@ -85,20 +84,20 @@ def test_web_engagement_shows_discovery_then_web(client, infra_module):
 
 
 def test_server_refuses_modules_outside_the_type(client, infra_module):
-    web = make_engagement(client, name="Refuse infra on web", prod="portal.example.test")
+    web = make_engagement(client, name="Refuse infra on web", scope="portal.example.test")
     res = client.post(f"/engagements/{web}/modules/banner/run", data={"target": "portal.example.test"})
     assert res.status_code == 400 and "isn't offered on Web application engagements" in res.json()["error"]
     preview = client.get(f"/engagements/{web}/modules/banner/preview", params={"target": "portal.example.test"})
     assert preview.status_code == 400
 
-    infra = make_engagement(client, name="Infra allows it", prod="portal.example.test", kind="infra")
+    infra = make_engagement(client, name="Infra allows it", scope="portal.example.test", kind="infra")
     res = client.post(f"/engagements/{infra}/modules/banner/run", data={"target": "portal.example.test"})
     assert res.status_code == 200
     assert wait_for(client, res.json()["job_id"]) == "finished"
 
 
 def test_infra_engagement_before_nmap(client, infra_module):
-    eid = make_engagement(client, name="Infra fresh", prod="portal.example.test\n192.0.2.20", kind="infra")
+    eid = make_engagement(client, name="Infra fresh", scope="portal.example.test\n192.0.2.20", kind="infra")
     page = client.get(f"/engagements/{eid}").text
     assert headings(page) == ["Discovery", "Infrastructure", "Web"]
     web = group(page, "web")
@@ -116,8 +115,8 @@ def test_infra_engagement_before_nmap(client, infra_module):
 def test_infra_offers_url_scope_entries_but_guesses_nothing(client):
     """A URL written into the scope is a web target on an infrastructure engagement too (it isn't a
     guess). http:// and https:// versions of in-scope hostnames and IPs are still never offered."""
-    prod = "portal.example.test\n192.0.2.20\nhttps://shop.example.test/app"
-    eid = make_engagement(client, name="Infra URL entry", prod=prod, kind="infra")
+    targets = "portal.example.test\n192.0.2.20\nhttps://shop.example.test/app"
+    eid = make_engagement(client, name="Infra URL entry", scope=targets, kind="infra")
     page = client.get(f"/engagements/{eid}").text
     web = group(page, "web")
     assert "Run Nmap first" not in web
@@ -142,7 +141,7 @@ def test_infra_offers_url_scope_entries_but_guesses_nothing(client):
 
 
 def test_infra_web_targets_are_only_discovered_services(client):
-    eid = make_engagement(client, name="Infra after nmap", prod="portal.example.test\n192.0.2.20", kind="infra")
+    eid = make_engagement(client, name="Infra after nmap", scope="portal.example.test\n192.0.2.20", kind="infra")
     res = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
     assert wait_for(client, res["job_id"]) == "finished"
     page = client.get(f"/engagements/{eid}").text
@@ -164,7 +163,7 @@ def test_infra_web_targets_are_only_discovered_services(client):
 def test_out_of_scope_web_services_get_their_own_message(client):
     from app.db import session_scope
     from app.models import Service
-    eid = make_engagement(client, name="Infra out of scope", prod="portal.example.test", kind="infra")
+    eid = make_engagement(client, name="Infra out of scope", scope="portal.example.test", kind="infra")
     with session_scope() as session:
         session.add(Service(engagement_id=eid, job_id=0, host="other.example.test", port=80, name="http",
                             url="http://other.example.test", in_scope=False))
@@ -174,7 +173,7 @@ def test_out_of_scope_web_services_get_their_own_message(client):
 
 
 def test_changing_type_keeps_results_and_is_logged(client):
-    eid = make_engagement(client, name="Switch type", prod="portal.example.test")
+    eid = make_engagement(client, name="Switch type", scope="portal.example.test")
     res = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
     assert wait_for(client, res["job_id"]) == "finished"
     before = client.get(f"/engagements/{eid}").text
@@ -196,12 +195,12 @@ def test_changing_type_keeps_results_and_is_logged(client):
     assert headings(client.get(f"/engagements/{eid}").text) == ["Discovery", "Web"]
 
 
-def make_engagement_edit(client, eid, kind, prod="portal.example.test"):
+def make_engagement_edit(client, eid, kind, scope="portal.example.test"):
     from datetime import date, timedelta
     today = date.today()
     res = client.post(f"/engagements/{eid}", data={
         "name": "Switch type", "client": "ACME", "start_date": (today - timedelta(days=1)).isoformat(),
-        "end_date": (today + timedelta(days=3)).isoformat(), "prod": prod, "nonprod": "", "kind": kind},
+        "end_date": (today + timedelta(days=3)).isoformat(), "scope": scope, "kind": kind},
         follow_redirects=False)
     assert res.status_code == 303, res.text
 
@@ -209,7 +208,7 @@ def make_engagement_edit(client, eid, kind, prod="portal.example.test"):
 def test_queued_job_refused_at_start_after_type_change(client, infra_module):
     slow()
     try:
-        eid = make_engagement(client, name="Switch type", prod="portal.example.test", kind="infra")
+        eid = make_engagement(client, name="Switch type", scope="portal.example.test", kind="infra")
         first = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
         queued = client.post(f"/engagements/{eid}/modules/banner/run", data={"target": "portal.example.test"}).json()
         make_engagement_edit(client, eid, "web")
@@ -226,11 +225,11 @@ def test_queued_web_job_refused_when_its_target_is_no_longer_offered(client):
     becomes infrastructure, where nothing is guessed."""
     slow()
     try:
-        prod = "portal.example.test\n192.0.2.20"
-        eid = make_engagement(client, name="Switch type", prod=prod)
+        targets = "portal.example.test\n192.0.2.20"
+        eid = make_engagement(client, name="Switch type", scope=targets)
         first = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
         queued = client.post(f"/engagements/{eid}/modules/whatweb/run", data={"target": "http://192.0.2.20"}).json()
-        make_engagement_edit(client, eid, "infra", prod=prod)
+        make_engagement_edit(client, eid, "infra", scope=targets)
         wait_for(client, first["job_id"])
         assert wait_for(client, queued["job_id"]) == "failed"
         page = client.get(f"/jobs/{queued['job_id']}").text

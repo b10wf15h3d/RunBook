@@ -46,7 +46,7 @@ class SmbModule(Module):
                 Choice("all-no-netbios", "All without NetBIOS lookup (-As, faster)"),
                 Choice("shares", "Shares only (-S)"),
                 Choice("users", "Users and groups only (-U -G)"),
-            ], default="all", production_default="all-no-netbios",
+            ], default="all-no-netbios",
                help="All simple enumeration covers users, groups, shares, password policy, "
                     "OS info, printers and a NetBIOS lookup."),
             Option("rid", "RID cycling", [

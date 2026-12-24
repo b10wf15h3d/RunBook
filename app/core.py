@@ -89,8 +89,8 @@ def offers_services(engagement: Engagement, module: Module) -> bool:
     return module.target_type == "url" and engagement_type(engagement) == "infra" and module.service_names != ()
 
 
-def target_choices(session: Session, engagement: Engagement, module: Module) -> list[tuple[str, bool]]:
-    """Targets offered in a module's dropdown, as (target, production). All are within scope.
+def target_choices(session: Session, engagement: Engagement, module: Module) -> list[str]:
+    """Targets offered in a module's dropdown. All are within scope.
 
     Web modules on a Web application engagement are offered the URLs in scope, http:// and https://
     on each in-scope hostname and IP, and the in-scope web services discovered by Nmap or httpx.
@@ -100,16 +100,15 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
     the module's service names. The scope is never rescanned to find them."""
     entries = scope_entries(session, engagement.id)
     guess_urls = engagement_type(engagement) == "web"   # http(s):// on in-scope hosts and IPs
-    seen: dict[str, bool] = {}
+    seen: dict[str, None] = {}   # in order, without repeats
 
     def add(value: str) -> None:
         try:
             target = parse_target(value)
         except ScopeError:
             return
-        matched, production = in_scope(entries, target)
-        if matched and module.accepts_target(str(target)) and str(target) not in seen:
-            seen[str(target)] = production
+        if in_scope(entries, target) and module.accepts_target(str(target)):
+            seen.setdefault(str(target))
 
     for entry in entries if module.target_type in ("host", "url") else []:
         target = normalise(entry.value)
@@ -138,29 +137,28 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
         found = cms_found(session, engagement.id, module.cms)
         for url in found:
             add(url)
-        seen = {t: p for t, p in seen.items() if cms_for_target(t, found)}
+        seen = {t: None for t in seen if cms_for_target(t, found)}
     if module.sweep and seen:
-        # One target for all of them first; it's production if any of them is.
-        return [(SWEEP_TARGET, any(seen.values()))] + list(seen.items())
-    return list(seen.items())
+        return [SWEEP_TARGET, *seen]   # one target for all of them first
+    return list(seen)
 
 
-def web_url_choices(session: Session, engagement: Engagement) -> list[tuple[str, bool]]:
-    """In-scope web targets an authentication profile can apply to, as (url, production): the URLs any
-    web tool that takes a profile is offered."""
+def web_url_choices(session: Session, engagement: Engagement) -> list[str]:
+    """In-scope web targets an authentication profile can apply to: the URLs any web tool that takes a
+    profile is offered."""
     from app.registry import all_modules
-    seen: dict[str, bool] = {}
+    seen: dict[str, None] = {}
     for module in all_modules():
         if module.supports_auth and not module.cms and module_allowed(engagement, module):
-            for target, production in target_choices(session, engagement, module):
+            for target in target_choices(session, engagement, module):
                 if "://" in target:
-                    seen.setdefault(target, production)
-    return list(seen.items())
+                    seen.setdefault(target)
+    return list(seen)
 
 
 def sweep_members(session: Session, engagement: Engagement, module: Module) -> list[str]:
     """The services a sweep module's "all services" target covers now."""
-    return [t for t, _ in target_choices(session, engagement, module) if t != SWEEP_TARGET]
+    return [t for t in target_choices(session, engagement, module) if t != SWEEP_TARGET]
 
 
 def sweep_command_members(command: list[str]) -> list[str]:
@@ -250,7 +248,7 @@ def cms_notes(session: Session, engagement: Engagement, module: Module) -> dict[
         return {}
     found = cms_found(session, engagement.id, module.cms)
     notes = {}
-    for target, _ in target_choices(session, engagement, module):
+    for target in target_choices(session, engagement, module):
         hits = cms_for_target(target, found)
         notes[target] = "; ".join(f"{CMS_LABELS.get(name, name)} ({', '.join(sorted(src))})"
                                   for name, src in sorted(hits.items()))
@@ -284,11 +282,11 @@ def panel_subsets(engagement: Engagement, module: Module) -> dict[str, str]:
     return {module.group: ""}
 
 
-def in_subset(targets: list[tuple[str, bool]], subset: str) -> list[tuple[str, bool]]:
+def in_subset(targets: list[str], subset: str) -> list[str]:
     if subset == "web":
-        return [t for t in targets if "://" in t[0]]
+        return [t for t in targets if "://" in t]
     if subset == "services":
-        return [t for t in targets if "://" not in t[0]]
+        return [t for t in targets if "://" not in t]
     return targets
 
 
@@ -308,7 +306,6 @@ class Prepared:
     target: str
     options: dict[str, str]
     command: list[str]
-    production: bool
     warnings: list[str]
     allowed: bool
     reason: str
@@ -326,11 +323,11 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
     wordlists installed) instead of failing; the job itself is still refused in that case.
     auth is the id of an authentication profile to run with; "" (the default) runs unauthenticated."""
     check_module_allowed(engagement, module)
-    choices = dict(target_choices(session, engagement, module))
+    choices = target_choices(session, engagement, module)
     if not choices:
         raise ValueError(no_targets_message(engagement, module, session))
     if not target:
-        target = next(iter(choices))
+        target = choices[0]
     members: list[str] = []
     if module.sweep and target == SWEEP_TARGET:
         # Every service in the sweep is checked, as if each were run on its own.
@@ -338,9 +335,7 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
         entries = scope_entries(session, engagement.id)
         checks = [check_target(engagement, entries, m) for m in members]
         refused = next((c for c in checks if not c.allowed), None)
-        production = any(c.production for c in checks)
-        label = "includes production targets" if production else "non-production targets"
-        result = refused or ScopeResult(True, f"Allowed: {len(members)} services ({label})", production, target)
+        result = refused or ScopeResult(True, f"Allowed: {len(members)} services in scope", target)
     else:
         try:
             target = str(parse_target(target))
@@ -349,8 +344,7 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
         if target not in choices:
             raise ValueError(f"{target} isn't one of this module's in-scope targets")
         result = check_target(engagement, scope_entries(session, engagement.id), target)
-    production = result.production
-    options = module.resolve_options(submitted, production, use_defaults, allow_missing=for_display)
+    options = module.resolve_options(submitted, use_defaults, allow_missing=for_display)
     blocked = [opt.empty_message or f"No choices available for '{opt.label}'"
                for opt in module.options() if not opt.choices]
     blocked += module.blocked(options)
@@ -367,7 +361,7 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
         reason = auth_unusable(profile, engagement)
         if reason:
             blocked.append(reason)
-    ctx = Context(proxy=engagement.proxy if module.supports_proxy else "", production=production,
+    ctx = Context(proxy=engagement.proxy if module.supports_proxy else "",
                   web_services=web_services_on(session, engagement.id, target) if module.target_type == "host" else [],
                   service_name=svc.name if svc else "", service_tls=bool(svc and svc.tls), detected_cms=detected,
                   sweep_targets=members, crawl_file=crawl_file, crawl_job=crawl_job,
@@ -395,7 +389,7 @@ def prepare(session: Session, engagement: Engagement, module: Module, target: st
     warnings += module.notes(target, options, ctx)
     if profile is not None:
         warnings += auth_notes(module, profile)
-    return Prepared(target, options, command, production, warnings, result.allowed, result.reason, blocked,
+    return Prepared(target, options, command, warnings, result.allowed, result.reason, blocked,
                     installed, profile, [(p.id, auth_choice_label(p, engagement)) for p in offered])
 
 
@@ -489,7 +483,7 @@ def start_check(session: Session, engagement: Engagement, module: Module, target
     if not module_allowed(engagement, module):
         return (f"{module.name} isn't offered on {ENGAGEMENT_TYPES[engagement_type(engagement)]} "
                 "engagements (the engagement's type was changed)")
-    if target not in dict(target_choices(session, engagement, module)):
+    if target not in target_choices(session, engagement, module):
         return f"{target} is no longer one of {module.name}'s targets on this engagement"
     return ""
 

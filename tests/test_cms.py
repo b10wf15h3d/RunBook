@@ -51,7 +51,7 @@ def parse_fixture(module, fixture, target="https://blog.example.test"):
 @pytest.fixture(scope="module")
 def blog(client):
     """A web engagement where WhatWeb found WordPress at https://blog.example.test/wp/ (after a redirect)."""
-    eid = make_engagement(client, name="CMS blog", prod="", nonprod="blog.example.test",
+    eid = make_engagement(client, name="CMS blog", scope="blog.example.test",
                           proxy="http://127.0.0.1:8080")
     return eid
 
@@ -90,8 +90,8 @@ def test_wpscan_command_and_run(client, blog, monkeypatch):
                          params={"target": "https://blog.example.test", "reset": "1"}).json()
     cmd = preview["command"]
     assert cmd.startswith("wpscan --url https://blog.example.test --format json --output wpscan.json --no-banner")
-    assert "--update" in cmd.split() and "--enumerate p,t,tt,cb,dbe,bf,u1-50,m1-100" in cmd
-    assert "--detection-mode mixed" in cmd and "--plugins-detection mixed --themes-detection mixed" in cmd
+    assert "--update" in cmd.split() and "--enumerate p,t,u" in cmd
+    assert "--detection-mode passive" in cmd and "--plugins-detection passive --themes-detection passive" in cmd
     assert "--disable-tls-checks" in cmd
     assert "--proxy http://127.0.0.1:8080" in cmd and "--api-token" not in cmd
     monkeypatch.setenv("FAKE_EXIT", "5")      # WPScan's "finished, vulnerabilities found"
@@ -118,8 +118,8 @@ def test_wpscan_needs_its_database(client, blog, monkeypatch):
     assert not ok["blocked"] and "--update" in ok["command"].split()
 
 
-def test_wpscan_production_defaults(client):
-    eid = make_engagement(client, name="CMS prod", prod="blog.example.test", nonprod="")
+def test_wpscan_defaults(client):
+    eid = make_engagement(client, name="CMS defaults", scope="blog.example.test")
     import os
     os.environ["FAKE_WHATWEB_FIXTURE"] = "whatweb_wordpress.json"
     try:
@@ -128,7 +128,6 @@ def test_wpscan_production_defaults(client):
         del os.environ["FAKE_WHATWEB_FIXTURE"]
     preview = client.get(f"/engagements/{eid}/modules/wpscan/preview",
                          params={"target": "https://blog.example.test", "reset": "1"}).json()
-    assert preview["production"]
     for part in ("--enumerate p,t,u", "--detection-mode passive", "--plugins-detection passive", "--throttle 500"):
         assert part in preview["command"]
 
@@ -137,7 +136,7 @@ def test_wpscan_production_defaults(client):
 def cms_host(client):
     """An engagement where httpx found Joomla on https://cms.example.test and Drupal on :8080."""
     import os
-    eid = make_engagement(client, name="CMS host", prod="", nonprod="cms.example.test", proxy="http://127.0.0.1:8080")
+    eid = make_engagement(client, name="CMS host", scope="cms.example.test", proxy="http://127.0.0.1:8080")
     os.environ["FAKE_HTTPX-TOOLKIT_FIXTURE"] = "httpx_cms.jsonl"
     try:
         _, status = run(client, eid, "httpx", "cms.example.test")
@@ -159,8 +158,8 @@ def test_droopescan_uses_detected_cms_and_proxy(client, cms_host):
     preview = client.get(f"/engagements/{cms_host}/modules/droopescan/preview",
                          params={"target": "http://cms.example.test:8080", "reset": "1"}).json()
     assert preview["command"] == ("env HTTP_PROXY=http://127.0.0.1:8080 HTTPS_PROXY=http://127.0.0.1:8080 droopescan "
-                                  "scan drupal --url http://cms.example.test:8080 --enumerate a --number 1000 "
-                                  "--threads 4 --output json --hide-progressbar")
+                                  "scan drupal --url http://cms.example.test:8080 --enumerate a --number 100 "
+                                  "--threads 1 --output json --hide-progressbar")
     job_id, status = run(client, cms_host, "droopescan", "http://cms.example.test:8080",
                          expected_command=preview["command"])
     assert status == "finished"
@@ -314,5 +313,5 @@ def test_wpscan_enumeration_off(client, blog):
 def test_wpscan_default_needs_no_token():
     from modules.wpscan import MOST, module
     opts = {o.name: o for o in module.options()}
-    assert opts["enumerate"].default == MOST and opts["update"].default == "yes"
+    assert opts["enumerate"].default == "p,t,u" and opts["update"].default == "yes"
     assert not {"vp", "vt"} & set(MOST.split(","))   # vulnerable-only lists are empty without a token

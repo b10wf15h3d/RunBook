@@ -19,7 +19,7 @@
   {% for b in blocks %}
   <details class="host-block" open>
     <summary class="hosthead"><strong class="mono">{{ b.host }}</strong>
-      <span class="muted">{{ b.rows|length }} service{{ '' if b.rows|length == 1 else 's' }}{% if b.production %} · prod{% endif %}</span>
+      <span class="muted">{{ b.rows|length }} service{{ '' if b.rows|length == 1 else 's' }}</span>
       <span class="spacer"></span>
       <span class="muted small">{% for j in b.jobs %}<a href="/jobs/{{ j }}">job #{{ j }}</a>{{ ' · ' if not loop.last }}{% endfor %}</span></summary>
     <table class="table">

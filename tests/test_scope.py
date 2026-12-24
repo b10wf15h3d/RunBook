@@ -10,15 +10,15 @@ DURING = date(2026, 12, 16)
 
 
 def scope(*items):
-    return [SimpleNamespace(value=str(normalise(v)), production=p) for v, p in items]
+    return [SimpleNamespace(value=str(normalise(v))) for v in items]
 
 
 ENTRIES = scope(
-    ("https://Portal.Example.test/", True),
-    ("https://shop.example.test/app", False),
-    ("api.example.test", True),
-    ("198.51.100.7", False),
-    ("203.0.113.0/28", False),
+    "https://Portal.Example.test/",
+    "https://shop.example.test/app",
+    "api.example.test",
+    "198.51.100.7",
+    "203.0.113.0/28",
 )
 
 
@@ -85,11 +85,6 @@ def test_dates():
     assert not after.allowed and "ended" in after.reason
     assert check_target(ENG, ENTRIES, "api.example.test", date(2026, 12, 14)).allowed
     assert check_target(ENG, ENTRIES, "api.example.test", date(2026, 12, 18)).allowed
-
-
-def test_production_flag():
-    assert check_target(ENG, ENTRIES, "https://portal.example.test", DURING).production
-    assert not check_target(ENG, ENTRIES, "http://198.51.100.7", DURING).production
 
 
 def test_invalid_target_reason():

@@ -83,7 +83,7 @@ class JoomscanModule(Module):
             Option("components", "Enumerate components", [
                 Choice("off", "Off"),
                 Choice("on", "On (-ec): requests each known component, many requests"),
-            ], default="off", production_default="off"),
+            ], default="off"),
             Option("agent", "User agent", [
                 Choice("default", "joomscan's default"),
                 Choice("random", "Random (-r)"),

@@ -173,7 +173,7 @@ class NmapModule(Module):
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
                 Choice("T4", "Aggressive (-T4)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
             SCRIPTS_OPTION,
         ]
 

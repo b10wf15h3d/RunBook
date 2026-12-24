@@ -48,11 +48,11 @@ class TelnetModule(Module):
                 Choice("all", "Full: NTLM info and encryption check"),
                 Choice("safe", "Safe: NTLM info and encryption check"),
                 Choice("minimal", "Minimal: NTLM info only"),
-            ], default="all", production_default="safe"),
+            ], default="safe"),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:

@@ -7,7 +7,7 @@ which works when the sudoers rule from setup.sh --sudo-rule is in place. If neit
 available the panel says so and Run is disabled.
 
 UDP is slow (hosts rate-limit the ICMP replies that show a port is closed), so the port choices are
-limited: no "all ports". Production targets default to the top 20 ports and polite timing.
+limited: no "all ports". The defaults are the top 20 ports and polite timing.
 
 A UDP port that doesn't reply is "open|filtered": it may be open, or a firewall may drop the probe.
 Those are listed in one finding but not recorded as services, so they're never offered to other
@@ -39,7 +39,7 @@ class NmapUdpModule(NmapModule):
                 Choice("common", "Common UDP services (DNS, NTP, SNMP, IKE, IPMI, SIP and more)"),
                 Choice("top100", "Top 100 UDP ports"),
                 Choice("top1000", "Top 1000 UDP ports (very slow)"),
-            ], default="top100", production_default="top20"),
+            ], default="top20"),
             Option("version", "Service detection", [
                 Choice("light", "Light (-sV --version-light)"),
                 Choice("full", "Full (-sV, slower)"),
@@ -50,7 +50,7 @@ class NmapUdpModule(NmapModule):
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
                 Choice("T4", "Aggressive (-T4)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
             SCRIPTS_OPTION,
         ]
 

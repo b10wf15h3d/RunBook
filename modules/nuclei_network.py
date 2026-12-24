@@ -7,7 +7,7 @@ It sits at the top of the Infrastructure group and is offered "All N discovered 
 the list. Every service is checked against scope when the job is queued and again when it starts.
 
 - JavaScript templates speak the service's protocol (SMB, RDP, SSH, databases); some try logins.
-  Templates tagged brute or default-login are left out by default, and always on production targets.
+  Templates tagged brute or default-login are left out by default.
 - Templates tagged dos, intrusive or fuzz are always left out.
 - The "code" template type (which runs programs on this machine) is never used: -code is never passed.
 - Out-of-band testing (interactsh) is off by default (-ni), as for the web Nuclei module.
@@ -71,15 +71,15 @@ class NucleiNetworkModule(NucleiModule):
             ], default="low"),
             Option("credentials", "Credential checks", [
                 Choice("exclude", "Leave out (brute, default-login)"),
-                Choice("include", "Include (never on production targets)"),
-            ], default="exclude", production_default="exclude",
+                Choice("include", "Include (can lock accounts)"),
+            ], default="exclude",
                 help="Some templates try default or common credentials. They can lock accounts, so they're "
-                     "left out on production targets whatever this says."),
+                     "left out by default."),
             Option("rate", "Request rate", [
                 Choice("10", "10 req/s"),
                 Choice("50", "50 req/s"),
                 Choice("150", "150 req/s (Nuclei default)"),
-            ], default="50", production_default="10"),
+            ], default="10"),
             Option("oob", "Out-of-band (interactsh)", [
                 Choice("off", "Off (-ni)"),
                 Choice("on", "On: sends data to an interactsh server"),
@@ -89,7 +89,7 @@ class NucleiNetworkModule(NucleiModule):
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
         targets = ",".join(ctx.sweep_targets) if ctx.sweep_targets else target
         excluded = ALWAYS_EXCLUDED
-        if opts["credentials"] != "include" or ctx.production:
+        if opts["credentials"] != "include":
             excluded = f"{CREDENTIAL_TAGS},{ALWAYS_EXCLUDED}"
         cmd = ["nuclei", "-u", targets, "-type", TYPES[opts["types"]]]
         cmd += SEVERITY[opts["severity"]]

@@ -50,13 +50,13 @@ class LdapModule(Module):
                 Choice("all", "Full: Root DSE and anonymous search"),
                 Choice("safe", "Safe: Root DSE only"),
                 Choice("minimal", "Minimal: Root DSE only"),
-            ], default="all", production_default="safe",
+            ], default="safe",
                help="The anonymous search attempts a base-scope LDAP search without credentials. "
-                    "'Safe' skips it on production targets to avoid triggering audit alerts."),
+                    "'Safe' skips it to avoid triggering audit alerts."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:

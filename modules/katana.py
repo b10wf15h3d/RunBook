@@ -64,7 +64,7 @@ class KatanaModule(Module):
                 Choice("10", "10 req/s"),
                 Choice("50", "50 req/s"),
                 Choice("150", "150 req/s (Katana default)"),
-            ], default="50", production_default="10"),
+            ], default="10"),
             Option("duration", "Time limit", [
                 Choice("10m", "10 minutes"),
                 Choice("30m", "30 minutes"),

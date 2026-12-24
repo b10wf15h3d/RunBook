@@ -51,13 +51,13 @@ class MssqlModule(Module):
                 Choice("all", "Full: info, NTLM, empty passwords, and DAC"),
                 Choice("safe", "Safe: info, NTLM, and DAC (no login attempts)"),
                 Choice("minimal", "Minimal: info and NTLM only"),
-            ], default="all", production_default="safe",
+            ], default="safe",
                help="The empty-password check attempts to log in with blank passwords. "
-                    "'Safe' skips it on production targets to avoid lockouts."),
+                    "'Safe' skips it to avoid lockouts."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:

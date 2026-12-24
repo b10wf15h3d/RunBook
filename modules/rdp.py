@@ -55,13 +55,13 @@ class RdpModule(Module):
                 Choice("all", "Full: encryption, NLA, NTLM info and MS12-020"),
                 Choice("safe", "Safe: encryption, NLA and NTLM info"),
                 Choice("enc", "Minimal: encryption and NLA only"),
-            ], default="all", production_default="safe",
+            ], default="safe",
                help="MS12-020 sends a specially crafted packet that could crash an unpatched server. "
-                    "'Safe' skips it on production targets."),
+                    "'Safe' skips it."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:

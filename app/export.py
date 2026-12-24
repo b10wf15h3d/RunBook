@@ -165,7 +165,7 @@ def engagement_info(session: Session, engagement: Engagement) -> dict:
         "id": engagement.id, "name": engagement.name, "client": engagement.client,
         "type": ENGAGEMENT_TYPES[engagement_type(engagement)], "start_date": engagement.start_date.isoformat(),
         "end_date": engagement.end_date.isoformat(), "proxy": engagement.proxy, "notes": engagement.notes,
-        "scope": [{"value": e.value, "production": e.production} for e in scope_entries(session, engagement.id)],
+        "scope": [{"value": e.value} for e in scope_entries(session, engagement.id)],
     }
 
 

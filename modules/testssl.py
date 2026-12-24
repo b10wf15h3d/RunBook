@@ -80,7 +80,7 @@ class TestsslModule(Module):
             Option("ips", "IP addresses", [
                 Choice("all", "All the host resolves to"),
                 Choice("one", "First only (--ip one)"),
-            ], default="all", production_default="one"),
+            ], default="one"),
         ]
 
     @staticmethod

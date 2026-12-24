@@ -143,7 +143,7 @@ def _service_rows(session: Session, engagement: Engagement) -> list[Service]:
     kept = []
     for svc in rows:
         try:
-            if in_scope(entries, parse_target(service_target(svc.host, svc.port)))[0]:
+            if in_scope(entries, parse_target(service_target(svc.host, svc.port))):
                 kept.append(svc)
         except ScopeError:
             continue
@@ -202,7 +202,7 @@ def infra_sections(session: Session, engagement: Engagement, panels: list[dict])
 
     for panel in panels:
         module = panel["module"]
-        targets = [t for t, _ in panel["targets"] if t != SWEEP_TARGET]
+        targets = [t for t in panel["targets"] if t != SWEEP_TARGET]
         _set_status(panel, targets, finished)
         if getattr(module, "family", "") == "sweep":
             sweep_panels.append(panel)
@@ -309,7 +309,7 @@ class WebSection:
     def targets(self) -> list[str]:
         seen: dict[str, None] = {}
         for p in self.panels:
-            for t, _ in p["targets"]:
+            for t in p["targets"]:
                 seen.setdefault(t, None)
         return list(seen)
 
@@ -359,7 +359,7 @@ def web_sections(session: Session, engagement: Engagement, panels: list[dict]) -
     sections = {f.id: WebSection(f) for f in WEB_FAMILIES}
     other = WebSection(WEB_OTHER)
     for panel in panels:
-        targets = [t for t, _ in panel["targets"]]
+        targets = list(panel["targets"])
         _set_status(panel, targets, finished, partial=True)
         sec = sections.get(web_family_of(panel["module"]).id, other)
         if sec.family.id == "cms" and not targets:
@@ -388,7 +388,7 @@ def plain_section(session: Session, engagement: Engagement, panels: list[dict], 
     """A group that isn't split up (Discovery, and Web on infrastructure engagements): its progress."""
     finished = finished_runs(session, engagement)
     for panel in panels:
-        _set_status(panel, [t for t, _ in panel["targets"]], finished, partial=web)
+        _set_status(panel, list(panel["targets"]), finished, partial=web)
     done, total = progress(panels, every_target=web)
     return {"progress": (done, total), "badge": progress_badge(done, total, any(p["runs"] for p in panels))}
 

@@ -56,13 +56,13 @@ class FtpModule(Module):
                 Choice("all", "Full: anonymous login, bounce, SYST, backdoors and known CVEs"),
                 Choice("safe", "Safe: anonymous login and SYST only"),
                 Choice("anon", "Minimal: anonymous login only"),
-            ], default="all", production_default="safe",
+            ], default="safe",
                help="The 'full' set includes checks for vsftpd 2.3.4 backdoor, ProFTPD backdoor "
                     "and CVE-2010-4221. 'Safe' avoids scripts that may trigger IDS alerts."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:

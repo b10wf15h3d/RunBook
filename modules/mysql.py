@@ -52,14 +52,14 @@ class MysqlModule(Module):
                 Choice("all", "Full: info, empty passwords, user enumeration, and CVE-2012-2122"),
                 Choice("safe", "Safe: server info and empty password check only"),
                 Choice("info", "Minimal: server info only"),
-            ], default="all", production_default="safe",
+            ], default="safe",
                help="The 'full' set includes mysql-enum (timing-based user enumeration that makes "
                     "many connection attempts) and mysql-vuln-cve2012-2122 (authentication bypass "
                     "that makes ~1500 connection attempts). 'Safe' avoids those intrusive checks."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
-            ], default="T3", production_default="T2"),
+            ], default="T2"),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
