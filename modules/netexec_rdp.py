@@ -19,6 +19,7 @@ import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
+from modules._netexec import banner_fields, strip_prefix, version_command as nxc_version
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
 
@@ -36,7 +37,7 @@ class NetexecRdpModule(Module):
     order = 43
     stdout_file = "nxc-rdp.out"
     ok_exit_codes = (0, 1)
-    expected_flags = ("rdp", "--nla-screenshot", "--timeout")
+    expected_flags = ("rdp", "--port", "--nla-screenshot", "--timeout")
 
     def options(self) -> list[Option]:
         return [
@@ -55,15 +56,17 @@ class NetexecRdpModule(Module):
         if t.kind != "service":
             raise ValueError("The NetExec RDP module needs a host:port service target")
 
-        cmd = ["nxc", "rdp", t.host]
-
-        # Pass port explicitly if non-standard.
-        if t.port != 3389:
-            cmd += ["-p", str(t.port)]
-
-        cmd.append("--nla-screenshot")
-        cmd += ["--timeout", opts["timeout"]]
+        # nxc rdp has no -p flag: the port is --port.  The old "-p <port>" errored on any
+        # non-standard port, so those jobs never ran.
+        cmd = ["nxc", "rdp", t.host, "--port", str(t.port),
+               "--nla-screenshot", "--timeout", opts["timeout"]]
         return cmd
+
+    def version_command(self) -> list[str]:
+        return nxc_version()
+
+    def help_command(self) -> list[str]:
+        return ["nxc", "rdp", "-h"]
 
     def parse(self, folder: Path, target: str) -> ParseResult:
         out_path = folder / self.stdout_file
@@ -73,59 +76,57 @@ class NetexecRdpModule(Module):
         raw = strip_ansi(out_path.read_text(errors="replace"))
         lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
         if not lines:
-            raise ParseError("nxc RDP produced no output")
+            # nxc can write nothing (host down, port filtered). That's "no result", not a parse error.
+            return ParseResult("empty", "nxc RDP produced no output: the host may be down or the "
+                               "port filtered. Check the raw output.")
 
         findings: list[FindingData] = []
         screenshot_taken = False
-        nla_required = False
+        no_capture = False
+        nla: bool | None = None
+        banner = ""
 
         for line in lines:
-            # Screenshot saved — NLA was not required.
-            if re.search(r"screenshot|saved|\.png", line, re.I) and "[+]" in line:
+            msg = strip_prefix(line)
+            fields = banner_fields(msg)
+            if "nla" in fields:                       # (nla:False) / (nla:True)
+                nla = fields["nla"].lower() == "true"
+            if msg.startswith("[*]"):
+                banner = msg[3:].strip()
+            # nxc logs the saved file with a highlight (no [+]): "NLA Screenshot saved <path>".
+            if re.search(r"screenshot saved|\.png\b", msg, re.I):
                 screenshot_taken = True
-                detail = re.sub(r"^.*?\]\s*", "", line).strip()
-                findings.append(FindingData(
-                    title="RDP login screen screenshot captured (NLA not required)",
-                    severity="unrated",
-                    target=target,
-                    detail=f"nxc rdp --nla-screenshot: {detail}\n"
-                           "The RDP service does not require Network Level Authentication. "
-                           "An unauthenticated attacker can reach the login screen, which "
-                           "reveals OS version, hostname and domain information.",
-                    raw_file=self.stdout_file,
-                ))
+            # Reached the service but couldn't grab the image (NLA on, or no desktop data in time).
+            if re.search(r"no login screen data|could not connect without nla", msg, re.I):
+                no_capture = True
 
-            # NLA enforced — screenshot not possible.
-            if re.search(r"nla\s*(is\s+)?enforced|requires?\s+nla|nla\s+required|"
-                         r"credssp.*required|ssl_required", line, re.I):
-                nla_required = True
-
-            # Successful RDP connection info.
-            if "[*]" in line and not nla_required and not screenshot_taken:
-                # Extract OS/hostname from banner if present.
-                banner_match = re.search(
-                    r"\[\*\]\s+(.+?)(?:\s*$)", line)
-                if banner_match:
-                    info = banner_match.group(1).strip()
-                    # Only add if it looks like actual info (not just "Starting" etc.)
-                    if any(kw in info.lower() for kw in ("windows", "build", "name:", "domain:")):
-                        findings.append(FindingData(
-                            title="RDP service information",
-                            severity="info",
-                            target=target,
-                            detail=info,
-                            raw_file=self.stdout_file,
-                        ))
-
-        if nla_required and not screenshot_taken:
+        if screenshot_taken:
             findings.append(FindingData(
-                title="RDP requires NLA (screenshot not possible)",
-                severity="info",
+                title="RDP login screen captured (NLA not required)",
+                severity="unrated", target=target,
+                detail="nxc rdp --nla-screenshot captured the login screen, so the service does not "
+                       "require Network Level Authentication. An unauthenticated attacker can reach "
+                       "the login prompt, which reveals OS, hostname and domain information.",
+                raw_file=self.stdout_file))
+        elif nla:
+            findings.append(FindingData(
+                title="RDP requires NLA (screenshot not possible)", severity="info", target=target,
+                detail="Network Level Authentication is required; the login screen can't be reached "
+                       "without valid credentials." + (f"\n{banner}" if banner else ""),
+                raw_file=self.stdout_file))
+        elif no_capture:
+            findings.append(FindingData(
+                title="RDP: NLA not required, but no screenshot captured", severity="unrated",
                 target=target,
-                detail="The RDP service requires Network Level Authentication. "
-                       "The login screen cannot be reached without valid credentials.",
-                raw_file=self.stdout_file,
-            ))
+                detail="nxc reported NLA is off but couldn't capture the login screen in time "
+                       "(try a longer timeout). The service still exposes a pre-authentication "
+                       "login prompt." + (f"\n{banner}" if banner else ""),
+                raw_file=self.stdout_file))
+
+        if banner and any(kw in banner.lower() for kw in ("windows", "build", "name:", "domain:")):
+            findings.append(FindingData(
+                title="RDP service information", severity="info", target=target,
+                detail=banner, raw_file=self.stdout_file))
 
         if not findings:
             return ParseResult("empty", "nxc RDP produced no recognisable results. "
@@ -133,8 +134,10 @@ class NetexecRdpModule(Module):
 
         if screenshot_taken:
             summary = "RDP screenshot captured — NLA not required"
-        elif nla_required:
+        elif nla:
             summary = "NLA required — no screenshot"
+        elif no_capture:
+            summary = "NLA not required, but no screenshot captured"
         else:
             summary = f"{len(findings)} finding(s)"
         return ParseResult("ok", summary, findings)

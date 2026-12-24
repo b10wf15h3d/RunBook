@@ -99,6 +99,12 @@ class FfufModule(Module):
     def input_files(self, opts: dict[str, str]) -> list[str]:
         return [opts["wordlist"]]
 
+    def partial_reason(self, folder: Path) -> str:
+        log = folder / "stdout.log"
+        if log.exists() and "Maximum running time" in log.read_text(encoding="utf-8", errors="replace"):
+            return "ffuf reached its time limit before finishing the wordlist"
+        return ""
+
     def parse(self, folder: Path, target: str) -> ParseResult:
         path = folder / "ffuf.json"
         if not path.exists():

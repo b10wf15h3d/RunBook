@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
+from modules.nmap import ipv6_args
 
 BANNER = "banner"
 SSL_CERT = "ssl-cert"
@@ -72,7 +74,7 @@ class PostgresqlModule(Module):
         if t.kind != "service":
             raise ValueError("The PostgreSQL module needs a host:port service target")
         scripts = ",".join("+" + s for s in CHECK_SCRIPTS[opts["checks"]])
-        return ["nmap", "-sT", "-Pn", f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
+        return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
                 "-oX", "postgresql.xml", "-oN", "postgresql.txt", t.host]
 
     def version_command(self) -> list[str]:
@@ -136,42 +138,40 @@ class PostgresqlModule(Module):
                 if version:
                     parts.append(f"version {version}")
 
-        # ssl-cert: TLS certificate details
+        # ssl-cert: TLS certificate details. Every certificate has a "Not valid after" date, so the
+        # old code flagged every certificate as an issue. Only a self-signed or actually-expired
+        # certificate is noteworthy; a normal certificate is reported as info.
         out = outputs.get(SSL_CERT)
         if out is not None:
             detail = f"ssl-cert:\n{out}"
-            issues = []
-
-            # Check for self-signed certificate
-            if "self-signed" in out.lower() or "self signed" in out.lower():
-                issues.append("self-signed")
-
-            # Check for expired certificate
-            if "not valid after" in out.lower():
-                # Try to find expiry info
-                for line in out.splitlines():
-                    if "not valid after" in line.lower():
-                        issues.append(f"expiry: {line.strip()}")
-                        break
-
-            # Extract subject/issuer for the title
-            subject = ""
+            subject = issuer = ""
+            not_after = None
             for line in out.splitlines():
                 line = line.strip()
-                if line.lower().startswith("subject:"):
-                    subject = line.split(":", 1)[1].strip()[:80]
-                    break
+                low = line.lower()
+                if low.startswith("subject:"):
+                    subject = line.split(":", 1)[1].strip()
+                elif low.startswith("issuer:"):
+                    issuer = line.split(":", 1)[1].strip()
+                elif low.startswith("not valid after:"):
+                    date_match = re.search(r"(\d{4}-\d{2}-\d{2})", line)
+                    if date_match:
+                        not_after = date_match.group(1)
+
+            issues = []
+            if subject and issuer and subject == issuer:
+                issues.append("self-signed")
+            if not_after and not_after < datetime.now().strftime("%Y-%m-%d"):
+                issues.append(f"expired {not_after}")
 
             if issues:
-                severity = "unrated"
-                title = f"PostgreSQL TLS certificate: {', '.join(issues)}"
-                add(title, severity, detail +
+                add(f"PostgreSQL TLS certificate: {', '.join(issues)}", "unrated", detail +
                     "\nReview whether the TLS configuration meets your security requirements.")
                 parts.append(f"TLS: {', '.join(issues)}")
             else:
-                title = f"PostgreSQL TLS certificate{': ' + subject if subject else ''}"
-                add(title, "info", detail)
-                parts.append("TLS certificate OK")
+                name = subject[:80] if subject else ""
+                add(f"PostgreSQL TLS certificate{': ' + name if name else ''}", "info", detail)
+                parts.append("TLS certificate")
 
         # ssl-enum-ciphers: cipher suite enumeration
         out = outputs.get(SSL_CIPHERS)

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from app.scope import ScopeError, parse_target
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
+from modules.nmap import ipv6_args
 from modules.nmap import udp_blocked, udp_scan_command
 
 NTP_INFO = "ntp-info"
@@ -69,7 +70,7 @@ class NtpModule(Module):
         if t.kind != "service":
             raise ValueError("The NTP module needs a host:port service target")
         scripts = ",".join("+" + s for s in CHECK_SCRIPTS[opts["checks"]])
-        return udp_scan_command() + ["-Pn", f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
+        return udp_scan_command() + ["-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
                 "-oX", "ntp.xml", "-oN", "ntp.txt", t.host]
 
     def blocked(self, opts: dict[str, str]) -> list[str]:

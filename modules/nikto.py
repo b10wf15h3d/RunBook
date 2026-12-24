@@ -19,7 +19,7 @@ class NiktoModule(Module):
     order = 30
     web_family = "vuln"
     apt_package = "nikto"
-    expected_flags = ("-h", "-Tuning", "-Pause", "-maxtime", "-Format", "-output", "-ask", "-nointeractive", "-useproxy",
+    expected_flags = ("-host", "-Tuning", "-Pause", "-maxtime", "-Format", "-output", "-ask", "-nointeractive", "-useproxy",
                       "-Add-header")
     auth_header_flag = "-Add-header"
 
@@ -47,7 +47,7 @@ class NiktoModule(Module):
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
         cmd = [
-            "nikto", "-h", target,
+            "nikto", "-host", target,
             "-Tuning", opts["tuning"],
             "-Pause", opts["pause"],
             "-maxtime", opts["maxtime"],
@@ -60,6 +60,13 @@ class NiktoModule(Module):
 
     def version_command(self) -> list[str]:
         return ["nikto", "-Version"]
+
+    def partial_reason(self, folder: Path) -> str:
+        log = folder / "stdout.log"
+        if log.exists() and "maximum execution time" in log.read_text(
+                encoding="utf-8", errors="replace").lower():
+            return "Nikto reached its time limit before finishing its checks"
+        return ""
 
     def parse(self, folder: Path, target: str) -> ParseResult:
         text = self.read_text(folder, "nikto.json").strip()

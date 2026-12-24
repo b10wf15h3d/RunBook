@@ -22,6 +22,7 @@ import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
+from modules._netexec import strip_prefix, version_command as nxc_version
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
 
@@ -80,6 +81,12 @@ class NetexecNfsModule(Module):
         cmd += ["--timeout", opts["timeout"]]
         return cmd
 
+    def version_command(self) -> list[str]:
+        return nxc_version()
+
+    def help_command(self) -> list[str]:
+        return ["nxc", "nfs", "-h"]
+
     def parse(self, folder: Path, target: str) -> ParseResult:
         out_path = folder / self.stdout_file
         if not out_path.exists():
@@ -97,34 +104,30 @@ class NetexecNfsModule(Module):
         world_shares: list[str] = []
 
         for line in lines:
-            # Version info: "Versions: 3, 4" or similar
-            ver_match = re.search(r"[Vv]ersions?[:\s]+([234][,\s234]*)", line)
-            if ver_match:
-                versions = ver_match.group(1).strip().rstrip(",")
+            msg = strip_prefix(line)
 
-            # Root escape detection
-            if re.search(r"root\s*escape", line, re.I):
-                if re.search(r"True|Yes|enabled", line, re.I):
+            # Version and root escape: "Supported NFS versions: (3, 4) (root escape:False)"
+            ver_match = re.search(r"versions?[:\s]*\(([\d,\s]+)\)", msg, re.I)
+            if ver_match:
+                versions = ", ".join(v.strip() for v in ver_match.group(1).split(",") if v.strip())
+            if re.search(r"root\s*escape", msg, re.I):
+                if re.search(r"root\s*escape[:\s]*(True|Yes|enabled)", msg, re.I):
                     root_escape = True
-                elif re.search(r"False|No|disabled", line, re.I):
+                elif re.search(r"root\s*escape[:\s]*(False|No|disabled)", msg, re.I):
                     root_escape = False
 
-            # Share lines — look for paths like /var/nfs or /export
-            # nxc shows shares with access lists: "/path  *" or "/path  192.168.0.0/24"
-            # Strip the nxc prefix first to avoid matching [*] indicator.
-            content = re.sub(r"^\S+\s+\S+\s+\d+\s+\[\S\]\s*", "", line)
-            share_match = re.search(r"(/\S+)", content)
-            if share_match:
-                share_path = share_match.group(1)
-                # Only count as a share if the line has access-list-like info
-                # after the path (permissions, sizes, or access list entries).
-                after_path = content[share_match.end():]
-                if after_path.strip():
-                    shares.append(share_path)
-                    # World-accessible: access list is literally "*"
-                    # Match standalone * not inside brackets or IP ranges.
-                    if re.search(r"(?<!\[)\*(?!\])", after_path):
-                        world_shares.append(share_path)
+            # Share rows from nxc's table.  Columns: UID  Perms  Storage-Usage  Share  Access-List
+            #   0          rw-      14.1GB/252.0GB   /data            Everyone
+            # The old code grabbed the first "/..." token, which matched inside the storage figure
+            # (14.1GB/252.0GB) and reported the share path as "/252.0GB".
+            row = re.match(r"\S+\s+[rwx-]{3}\s+\S+\s+(/\S+)\s+(.+)$", msg)
+            if row:
+                share_path = row.group(1)
+                access_list = row.group(2).strip()
+                shares.append(share_path)
+                # nxc prints the group name for an export; "Everyone" is an export to "*".
+                if access_list == "Everyone" or re.search(r"(?<![\w/])\*", access_list):
+                    world_shares.append(share_path)
 
         # Root escape finding
         if root_escape is True:

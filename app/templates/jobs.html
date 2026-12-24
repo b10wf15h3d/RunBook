@@ -56,7 +56,7 @@
       <td>{{ modules[j.module].name if j.module in modules else j.module }}</td>
       <td class="mono">{{ j.target }}{% if j.auth_name %} <span class="pill pill-accent" title="Ran with this authentication profile">🔒 {{ j.auth_name }}</span>{% endif %}</td>
       <td><span class="pill status-{{ j.status }}">{{ j.status }}</span>{% if j.session_failed_at %} <span class="pill pill-danger" title="The session expired during the job">session expired</span>{% endif %}</td>
-      <td class="{{ 'warn' if j.parse_status in ('failed', 'empty') else '' }}">{{ j.summary or j.error }}</td>
+      <td class="{{ 'warn' if j.parse_status in ('failed', 'empty', 'partial') else '' }}">{{ j.summary or j.error }}</td>
       <td class="nowrap">{{ j.started_at.strftime('%d %b %H:%M') if j.started_at else '' }}</td>
       <td class="actions">{% set again = run_again(engagement, j) %}{% if again %}<a class="button small-button" href="{{ again }}" aria-label="Run job {{ j.id }} again" title="Opens the tool with this target and these options. Nothing runs until you press Run.">Run again…</a>{% endif %}</td>
     </tr>

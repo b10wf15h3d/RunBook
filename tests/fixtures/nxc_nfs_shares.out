@@ -1,0 +1,6 @@
+[1;34mNFS[0m           127.0.0.1       35277  127.0.0.1        [1;34m[*][0m Supported NFS versions: (3, 4) ([1;32mroot escape:False[0m)
+[1;34mNFS[0m           127.0.0.1       35277  127.0.0.1        [1;34m[*][0m Enumerating NFS Shares
+[1;34mNFS[0m           127.0.0.1       35277  127.0.0.1        [1;33mUID        Perms    Storage Usage    Share                          Access List    [0m
+[1;34mNFS[0m           127.0.0.1       35277  127.0.0.1        [1;33m---        -----    -------------    -----                          -----------    [0m
+[1;34mNFS[0m           127.0.0.1       35277  127.0.0.1        [1;33m0          rw-      14.1GB/252.0GB   /data                          Everyone       [0m
+[1;34mNFS[0m           127.0.0.1       35277  127.0.0.1        [1;33m0          r--      14.1GB/252.0GB   /ftp                           127.0.0.0/8    [0m

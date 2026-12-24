@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
-"""Stand-in nxc (netexec) for the tests.  Existing NetExec modules have no version_command,
-but NetExec WinRM does, so this handles --version and help too."""
+"""Stand-in nxc (netexec) for the tests. Prints a version for --version and, for any
+"<proto> -h", a help listing every flag the NetExec modules pass, so the Tool check's
+flag-compatibility test passes."""
 import sys
+
+HELP = """netexec (nxc) stand-in help
+protocols: smb winrm rdp ftp nfs ldap mssql ssh vnc
+  -u USERNAME  -p PASSWORD  -M MODULE  --timeout SECONDS  --port PORT
+  smb:   --shares --users --pass-pol --groups -M
+  winrm: --check-proto http https --port
+  rdp:   --nla-screenshot --screenshot --port
+  ftp:   --port
+  nfs:   --shares --enum-shares --port
+"""
 
 if "--version" in sys.argv:
     print("nxc 0.0-fake (RunBook test stand-in)")
 elif "-h" in sys.argv or "--help" in sys.argv:
-    print("stand-in help")
-    print("  winrm  -u username -p password --timeout seconds")
-    print("  smb    -u username -p password --shares --users --pass-pol")
+    print(HELP)
 sys.exit(0)

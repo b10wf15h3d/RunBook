@@ -10,14 +10,15 @@ from modules.whatweb import module as whatweb
 def test_nmap_command_defaults():
     opts = nmap.resolve_options({})
     cmd = nmap.build_command("portal.example.test", opts, Context())
-    assert cmd == ["nmap", "-sT", "-sV", "-sC", "-Pn", "-T2", "--top-ports", "1000", "--open",
+    assert cmd == ["nmap", "-sT", "-sV", "-sC", "-Pn", "-T3", "--top-ports", "1000",
+                   "-v", "--open",
                    "-oX", "nmap.xml", "-oN", "nmap.txt", "portal.example.test"]
     off = nmap.resolve_options({"scripts": "off"})
     assert "-sC" not in nmap.build_command("portal.example.test", off, Context())
 
 
 def test_defaults_are_gentle():
-    assert nmap.resolve_options({})["timing"] == "T2"
+    assert nmap.resolve_options({})["timing"] == "T3"   # Polite is far too slow on hosts that drop packets
     assert nikto.resolve_options({})["pause"] == "1"
     opts = ferox.resolve_options({})
     assert opts["rate"] == "10" and opts["depth"] == "1"
@@ -25,7 +26,35 @@ def test_defaults_are_gentle():
 
 def test_explicit_choice_beats_default_unless_reset():
     assert nmap.resolve_options({"timing": "T4"})["timing"] == "T4"
-    assert nmap.resolve_options({"timing": "T4"}, use_defaults=True)["timing"] == "T2"
+    assert nmap.resolve_options({"timing": "T4"}, use_defaults=True)["timing"] == "T3"
+
+
+def test_nmap_warns_when_polite_timing_will_take_hours():
+    def notes(target, **opts):
+        return " ".join(nmap.notes(target, nmap.resolve_options(opts), Context()))
+    assert not notes("192.0.2.0/28") and not notes("192.0.2.5", ports="all")     # Normal timing, the default
+    assert "7 hours" in notes("192.0.2.5", timing="T2", ports="all")
+    assert "35 minutes" in notes("192.0.2.0/28", timing="T2")
+    assert not notes("192.0.2.5", timing="T2")
+
+
+def test_nmap_reads_results_with_progress_in_them(tmp_path):
+    """-v adds taskprogress elements to the XML."""
+    (tmp_path / "nmap.xml").write_text(
+        '<nmaprun><taskprogress task="Connect Scan" time="1" percent="12.00" remaining="60" etc="61"/>'
+        '<host><status state="up"/><address addr="192.0.2.5" addrtype="ipv4"/><ports><port protocol="tcp" portid="22">'
+        '<state state="open"/><service name="ssh" method="probed"/></port></ports></host>'
+        '<runstats><finished time="2"/><hosts up="1" down="0" total="1"/></runstats></nmaprun>')
+    result = nmap.parse(tmp_path, "192.0.2.5")
+    assert result.status == "ok" and [s.port for s in result.services] == [22]
+
+
+def test_nikto_uses_the_option_its_help_lists():
+    """Nikto 2.6 lists -host+, not -h, so checking for -h reported a working Nikto as incompatible."""
+    from app.toolcheck import flag_present
+    cmd = nikto.build_command("https://a.test", nikto.resolve_options({}), Context())
+    assert cmd[:3] == ["nikto", "-host", "https://a.test"]
+    assert "-host" in nikto.expected_flags and flag_present("-host", "       -host+             Target host/URL")
 
 
 @pytest.mark.parametrize("module,name,value", [

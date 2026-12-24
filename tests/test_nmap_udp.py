@@ -57,8 +57,8 @@ def normal_user(monkeypatch):
 def test_udp_command(with_caps):
     opts = nmap_udp.resolve_options({})
     assert nmap_udp.build_command("192.0.2.5", opts, Context()) == [
-        "nmap", "-sU", "--privileged", "-Pn", "-sV", "--version-light", "-sC", "-T2", "--top-ports", "20", "--open",
-        "-oX", "nmap-udp.xml", "-oN", "nmap-udp.txt", "192.0.2.5"]
+        "nmap", "-sU", "--privileged", "-Pn", "-sV", "--version-light", "-sC", "-T2", "--top-ports", "20",
+        "-v", "--open", "-oX", "nmap-udp.xml", "-oN", "nmap-udp.txt", "192.0.2.5"]
     opts = nmap_udp.resolve_options({"ports": "common", "version": "off", "scripts": "off"})
     cmd = nmap_udp.build_command("192.0.2.5", opts, Context())
     assert "-T2" in cmd and "-sV" not in cmd and "-sC" not in cmd and cmd[cmd.index("-p") + 1] == COMMON_UDP

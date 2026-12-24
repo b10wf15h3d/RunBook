@@ -20,6 +20,7 @@ from pathlib import Path
 
 from app.scope import ScopeError, parse_target
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
+from modules.nmap import ipv6_args
 
 VNC_INFO = "vnc-info"
 VNC_TITLE = "vnc-title"
@@ -69,7 +70,7 @@ class VncModule(Module):
         if t.kind != "service":
             raise ValueError("The VNC module needs a host:port service target")
         scripts = ",".join("+" + s for s in CHECK_SCRIPTS[opts["checks"]])
-        return ["nmap", "-sT", "-Pn", f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
+        return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
                 "-oX", "vnc.xml", "-oN", "vnc.txt", t.host]
 
     def version_command(self) -> list[str]:

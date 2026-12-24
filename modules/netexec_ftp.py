@@ -17,6 +17,7 @@ import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
+from modules._netexec import version_command as nxc_version
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
 
@@ -61,6 +62,12 @@ class NetexecFtpModule(Module):
 
         cmd += ["--timeout", opts["timeout"]]
         return cmd
+
+    def version_command(self) -> list[str]:
+        return nxc_version()
+
+    def help_command(self) -> list[str]:
+        return ["nxc", "ftp", "-h"]
 
     def parse(self, folder: Path, target: str) -> ParseResult:
         out_path = folder / self.stdout_file

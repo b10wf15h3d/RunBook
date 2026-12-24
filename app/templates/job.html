@@ -19,7 +19,7 @@
     {% if job.status in ('queued', 'running') %}<button class="button danger" id="job-stop" type="button">Stop</button>{% endif %}
   </div>
   {% if job.summary %}{% if job.parse_status == 'failed' or job.status == 'failed' %}<div class="note note-danger">{{ job.summary }}</div>
-  {% elif job.parse_status == 'empty' %}<div class="note">{{ job.summary }}</div>
+  {% elif job.parse_status in ('empty', 'partial') %}<div class="note">{{ job.summary }}</div>
   {% else %}<p class="job-summary">{{ job.summary }}</p>{% endif %}{% endif %}
   {% if job.error %}<pre class="note note-danger">{{ job.error }}</pre>{% endif %}
 </div>
