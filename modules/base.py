@@ -179,6 +179,9 @@ class Module:
     # Which section of the Web group the module's panel goes in on web engagements: "fingerprint",
     # "crawl", "headers" or "vuln". CMS scanners (cms set) go in the CMS section. Empty: "Other tools".
     web_family: str = ""
+    # The tool connects to the host, not a specific port, so several matching open ports on one host
+    # (e.g. SMB on 139 and 445) would run the identical command. Offer one target per host instead.
+    one_target_per_host: bool = False
     # A service module that also offers one "all services" target (core.SWEEP_TARGET): one job over every
     # service it's offered, with them all in the command. Its Run on all button isn't offered.
     sweep: bool = False

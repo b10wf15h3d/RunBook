@@ -86,8 +86,23 @@ def matching_services(session: Session, engagement: Engagement, module: Module) 
     rows = session.exec(select(Service).where(Service.engagement_id == engagement.id,
                                               col(Service.protocol).in_(module.protocols))
                         .order_by(Service.host, Service.port))
-    return [svc for svc in rows if (identified(svc) or module.accepts_guessed) and module.accepts_service(svc.name, svc.tls)
-            and not ((module.target_type == "url" or module.skip_web_services) and svc.url)]
+    matched = [svc for svc in rows if (identified(svc) or module.accepts_guessed) and module.accepts_service(svc.name, svc.tls)
+               and not ((module.target_type == "url" or module.skip_web_services) and svc.url)]
+    if module.one_target_per_host:
+        # The tool connects to the host, not a specific port (e.g. SMB on a Windows box with both
+        # 139/netbios-ssn and 445/microsoft-ds open), so the command is identical for each matching
+        # port and running on all of them just scans the host twice. Keep one target per host,
+        # preferring the service whose name comes first in the module's service_names, then the lower
+        # port (so SMB prefers 445/microsoft-ds over 139/netbios-ssn).
+        order = {name: i for i, name in enumerate(module.service_names)}
+        best: dict[str, Service] = {}
+        for svc in matched:
+            key = (order.get(svc.name.lower(), len(order)), svc.port)
+            current = best.get(svc.host)
+            if current is None or key < (order.get(current.name.lower(), len(order)), current.port):
+                best[svc.host] = svc
+        matched = [best[host] for host in dict.fromkeys(svc.host for svc in matched)]
+    return matched
 
 
 def offers_services(engagement: Engagement, module: Module) -> bool:

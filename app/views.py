@@ -121,6 +121,17 @@ def host_of(target: str) -> str:
         return target.split(" (", 1)[0]   # Nmap labels targets "name (address)"
 
 
+def host_sort_key(host: str):
+    """Order hosts naturally: IP addresses numerically (so 10.0.0.2 comes before 10.0.0.10, not
+    after it as a string sort gives), then hostnames alphabetically. IPv4 before IPv6 before names.
+    The leading tag keeps the tuples type-compatible so IPs and names never compare element-for-element."""
+    try:
+        ip = ipaddress.ip_address(host)
+        return (0, ip.version, int(ip))
+    except ValueError:
+        return (1, 0, host)
+
+
 # --- Services tab --------------------------------------------------------------------
 
 @dataclass
@@ -223,7 +234,8 @@ def services_view(session: Session, engagement: Engagement, args: dict) -> dict:
         block.rows.append(row)
         if svc.job_id and svc.job_id not in block.jobs:
             block.jobs.append(svc.job_id)
-    return {"blocks": list(blocks.values()), "proto_counts": counts, "shown": sum(len(b.rows) for b in blocks.values()),
+    ordered_blocks = sorted(blocks.values(), key=lambda b: host_sort_key(b.host))
+    return {"blocks": ordered_blocks, "proto_counts": counts, "shown": sum(len(b.rows) for b in blocks.values()),
             "filters": {"proto": proto, "scope": scope_only, "web": web_only, "identified": identified_only,
                         "q": args.get("q", "")}}
 
@@ -275,7 +287,7 @@ def findings_view(session: Session, engagement: Engagement, args: dict) -> dict:
         on = sev in selected
         toggled = [s for s in SEVERITIES if (s in selected) != (s == sev)]
         chips.append({"severity": sev, "count": counts[sev], "on": on, "link": link(sev=",".join(toggled) or "none")})
-    hosts = sorted({host_of(f.target) for f in findings})
+    hosts = sorted({host_of(f.target) for f in findings}, key=host_sort_key)
     modules = sorted({f.module for f in findings})
     merged_away = len(findings) - len(issues)
     return {"groups": groups, "shown": len(shown), "total": len(issues), "findings_total": len(findings),
@@ -381,4 +393,4 @@ def map_view(session: Session, engagement: Engagement) -> dict:
         })
     for host in hosts.values():
         host["issues"] += sum(p["issues"] for p in host["ports"])
-    return {"hosts": list(hosts.values())}
+    return {"hosts": sorted(hosts.values(), key=lambda h: host_sort_key(h["host"]))}
