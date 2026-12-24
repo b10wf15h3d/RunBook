@@ -83,9 +83,12 @@ button:disabled { opacity: .55; cursor: wait; }
 .field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-2); }
 .field select { width: 100%; }
 .field-label { font-size: 12px; color: var(--text-2); margin-top: 4px; }
-.run-all-row { display: flex; flex-direction: column; gap: 4px; }
-.run-all-row:empty { display: none; }
-.run-all { align-self: flex-start; }
+.run-buttons { display: flex; gap: 10px; }
+.run-all-row:empty, .svc-run-all:empty { display: none; }
+.button.run-all { border-color: var(--accent); color: var(--accent); font-weight: 600; white-space: nowrap; }
+.button.run-all:hover:not(:disabled) { background: var(--accent-bg); }
+.run-all-targets { max-height: 220px; overflow-y: auto; margin: 4px 0 12px; padding-left: 20px; font-size: 12.5px; line-height: 1.7; overflow-wrap: anywhere; }
+.run-all-options, .run-all-login { font-size: 13px; line-height: 1.6; margin: 2px 0 12px; }
 .run-error, .scope-state { color: var(--danger); }
 .note { font-size: 12px; color: var(--warning); background: var(--warning-bg); border-radius: var(--radius); padding: 6px 8px; margin: 4px 0 0; white-space: pre-wrap; }
 .note-danger { color: var(--danger); background: var(--danger-bg); }
@@ -381,7 +384,7 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   .tool-row .target { grid-column: 1 / -1; }
   .tool-row .tool-toggle { justify-self: start; }
   .tool-body, .tool-notes { padding-left: 16px; }
-  .svc-about { display: none; }
+  .svc-about, .svc-run-all { display: none; }
 }
 
 /* The running job, pinned to the bottom of every engagement tab except Jobs */

@@ -189,11 +189,26 @@ def test_run_on_all_uses_the_options_shown(client):
         assert "--skip-rate-test" not in client.get(f"/jobs/{job_id}/files/command.txt").text
 
 
+def test_run_on_all_is_next_to_run_and_on_the_section(client):
+    eid = infra(client, "Infra run all row")
+    discover(client, eid)
+    page = client.get(f"/engagements/{eid}").text
+    row = panel(page, "ssh-audit").split('class="tool-body"')[0]          # shown while the tool is closed
+    assert ">Run on all 2</button>" in row and 'class="button run"' in row
+    assert "1 tool can run on all" in page.split('data-live="run-all-remote">')[1].split("</div>")[0]
+    assert page.split('data-live="run-all-group-discovery">')[1].startswith("</span>")
+    assert 'id="run-all-dialog"' in page
+
+
 def test_run_on_all_refusals(client):
     eid = infra(client, "Infra run all refusals")
     discover(client, eid)
     stale = client.post(f"/engagements/{eid}/modules/smtp/run-all", data={"expected_count": "2"})
     assert stale.status_code == 409 and "changed (now 3)" in stale.json()["error"]
+    # The same number of services, but not the ones the confirmation listed
+    swapped = client.post(f"/engagements/{eid}/modules/smtp/run-all", data={
+        "expected_count": "3", "expected_targets": "127.0.0.1:25\n127.0.0.1:26\n127.0.0.1:27"})
+    assert swapped.status_code == 409 and "Reload the page" in swapped.json()["error"]
     assert client.post(f"/engagements/{eid}/modules/nmap/run-all", data={}).status_code == 400
     bad = client.post(f"/engagements/{eid}/modules/smtp/run-all", data={"opt_checks": "everything"})
     assert bad.status_code == 400 and "Nothing was queued" in bad.json()["error"]

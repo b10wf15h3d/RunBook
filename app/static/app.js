@@ -323,6 +323,37 @@
   }
 
   // --- module panels ------------------------------------------------------------
+  // Resolves to true if you press Queue, false for Cancel or Esc.
+  function confirmRunAll(panel, btn, targets, authSel) {
+    const dialog = document.getElementById("run-all-dialog");
+    const field = (name) => dialog.querySelector('[data-field="' + name + '"]');
+    const queue = dialog.querySelector('[data-action="queue"]');
+    const text = (o) => o.textContent.trim();
+    const done = targets.filter((o) => text(o).startsWith("✓")).length;
+    field("title").textContent = btn.title.replace(/^Run/, "Run " + panel.dataset.name) + "?";
+    field("summary").textContent = targets.length + " jobs, run one at a time." +
+      (done ? " " + (done === targets.length ? "It has already finished on all of them (✓)" : "It has already finished on " + done + " of them (✓)") + " and will run there again." : "");
+    field("targets").replaceChildren(...targets.map((o) => { const li = document.createElement("li"); li.textContent = text(o); return li; }));
+    field("options").replaceChildren(...[...panel.querySelectorAll("select.opt")].map((s) => {
+      const row = document.createElement("div"), value = document.createElement("strong");
+      value.textContent = s.selectedOptions[0] ? s.selectedOptions[0].textContent.trim() : "";
+      row.append(s.closest("label").firstChild.textContent.trim() + ": ", value);
+      return row;
+    }));
+    field("login").textContent = (authSel && authSel.value ? "None. The profile you chose isn't used: j" : "None. J") +
+      "obs started this way never use an authentication profile.";
+    queue.textContent = "Queue " + targets.length + " jobs";
+    return new Promise((resolve) => {
+      let ok = false;
+      queue.onclick = () => { ok = true; dialog.close(); };
+      dialog.querySelector('[data-action="cancel"]').onclick = () => dialog.close();
+      dialog.onclose = () => resolve(ok);
+      dialog.showModal();
+      field("targets").scrollTop = 0;
+      dialog.querySelector('[data-action="cancel"]').focus();
+    });
+  }
+
   function bindPanel(panel, onQueued) {
     const engagement = panel.dataset.engagement;
     const moduleId = panel.dataset.module;
@@ -406,25 +437,25 @@
       }
     }
 
-    // "Run on all N discovered ... services": delegated, because the button is replaced when the
-    // number of services changes.
+    // "Run on all": delegated, because the button is replaced when the number of services changes.
+    // Shows every target and option first; what the dialog lists is what's sent and queued.
     panel.addEventListener("click", async (ev) => {
       const btn = ev.target.closest(".run-all");
       if (!btn || btn.disabled) return;
-      const count = btn.dataset.count;
-      const name = panel.dataset.name;
-      if (!confirm("Queue " + count + " " + name + " jobs, one per service? They run one at a time.")) return;
+      const targets = [...target.options];
+      const data = values();
+      delete data.target;
+      delete data.auth;          // Run on all is always unauthenticated
+      data.expected_count = targets.length;
+      data.expected_targets = targets.map((o) => o.value).join("\n");
+      data.subset = panel.dataset.subset || "";
+      if (!(await confirmRunAll(panel, btn, targets, authSel))) return;
       runError.textContent = "";
       btn.disabled = true;
       const label = btn.textContent;
       try {
-        const data = values();
-        delete data.target;
-        delete data.auth;          // Run on all is always unauthenticated
-        data.expected_count = count;
-        data.subset = panel.dataset.subset || "";
         const res = await post("/engagements/" + engagement + "/modules/" + moduleId + "/run-all", data);
-        btn.textContent = "Queued " + res.count + " jobs (#" + res.job_ids[0] + " to #" + res.job_ids[res.job_ids.length - 1] + ")";
+        btn.textContent = "Queued " + res.count;
         setTimeout(() => { btn.textContent = label; btn.disabled = !canRun(); }, 3000);
         onQueued(res.job_ids[0]);
       } catch (e) {

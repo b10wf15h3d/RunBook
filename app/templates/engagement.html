@@ -23,8 +23,10 @@
       {% endif %}
       <button class="button tool-toggle" type="button" aria-expanded="false" aria-controls="body-{{ p.key }}"><span class="tool-toggle-text">Show options</span><span class="sr-only"> for {{ m.name }}</span><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       {% if not p.error %}
+      <div class="run-buttons"><span class="run-all-row">{% if p.run_all %}<button class="button run-all" type="button" title="{{ p.run_all }}" data-count="{{ p.targets|length }}"
+        {% if not installed or p.prepared.blocked %}disabled{% endif %}>Run on all {{ p.targets|length }}</button>{% endif %}</span>
       <button class="button run" type="button"
-        {% if not installed %}disabled title="{{ m.name }} isn't installed"{% elif p.prepared.blocked %}disabled title="{{ p.prepared.blocked[0] }}"{% endif %}>Run</button>
+        {% if not installed %}disabled title="{{ m.name }} isn't installed"{% elif p.prepared.blocked %}disabled title="{{ p.prepared.blocked[0] }}"{% endif %}>Run</button></div>
       {% endif %}
     </div>
     <div class="tool-body" id="body-{{ p.key }}">
@@ -57,11 +59,6 @@
       <div class="command-row"><pre class="preview">{{ p.command }}</pre>
         <button class="button copy" type="button" title="Copy command">Copy</button></div>
       <div class="warnings small">{% for w in p.prepared.warnings %}<div class="note">{{ w }}</div>{% endfor %}</div>
-      <div class="run-all-row">{% if p.run_all %}
-        <button class="button run-all" type="button" data-count="{{ p.targets|length }}"
-          {% if not installed or p.prepared.blocked %}disabled{% endif %}>{{ p.run_all }}</button>
-        <div class="muted small">One job per service, queued and run one at a time with the options above.</div>
-      {% endif %}</div>
       {% endif %}
     </div>
     {# Shown whether or not the tool is open: why it can't run, and what went wrong. #}
@@ -89,7 +86,7 @@
   {% endif %}
 {% endmacro %}
 
-{% macro section_head(id, label, icon, about) %}
+{% macro section_head(id, label, icon, about, panels) %}
   <div class="svc-head">
     <button class="svc-toggle" type="button" aria-expanded="false" aria-controls="tools-{{ id }}">
       <span class="chev" aria-hidden="true">▸</span>
@@ -97,6 +94,8 @@
       <span class="svc-title">{{ label }}</span>
     </button>
     <span class="muted small svc-about">{{ about }}</span>
+    {% set ns = namespace(n=0) %}{% for p in panels if p.run_all and p.module.installed() and not p.prepared.blocked %}{% set ns.n = ns.n + 1 %}{% endfor %}
+    <span class="svc-run-all" data-live="run-all-{{ id }}">{% if ns.n %}<span class="pill pill-accent">{{ ns.n }} tool{{ '' if ns.n == 1 else 's' }} can run on all</span>{% endif %}</span>
     <span class="spacer"></span>
     <button class="button small-button tools-toggle" type="button" hidden>Collapse tools</button>
     <span class="pill job-live" hidden></span>
@@ -106,7 +105,7 @@
 
 {% macro plain_group(id, label, about, panels, badge, default_open=False) %}
   <div class="card svc-section svc-closed" id="section-{{ id }}" data-section="{{ id }}" data-found="1" {% if default_open %}data-default-open="1"{% endif %}>
-    {% call section_head(id, label, '', about) %}<span data-live="badge-{{ id }}">{% if badge[0] %}<span class="pill pill-{{ badge[1] }}">{{ badge[0] }}</span>{% endif %}</span>{% endcall %}
+    {% call section_head(id, label, '', about, panels) %}<span data-live="badge-{{ id }}">{% if badge[0] %}<span class="pill pill-{{ badge[1] }}">{{ badge[0] }}</span>{% endif %}</span>{% endcall %}
     <div class="svc-body" id="tools-{{ id }}">{{ render_tools(panels) }}</div>
   </div>
 {% endmacro %}
@@ -178,7 +177,7 @@
     {% for sec in sx.sections %}
     {% set fam = sec.family %}
     <div class="card svc-section svc-closed{{ ' svc-missing' if not sec.found and fam.id != 'other' }}" id="section-{{ fam.id }}" data-section="{{ fam.id }}" data-found="{{ '1' if sec.found else '0' }}">
-      {% call section_head(fam.id, fam.label, fam.icon, sec.count_text if sec.found else "Tools that don't belong to one kind of service" if fam.id == 'other' else "Not found by Nmap") %}<span data-live="badge-{{ fam.id }}">{% if sec.swept %}<span class="pill pill-accent" title="The Nuclei (network) sweep covered these services">Nuclei ✓</span> {% endif %}{% if fam.exposed and sec.found %}<span class="pill pill-danger" title="Nmap reached this from your scan position">Open to the internet</span> {% endif %}{% set b = sec.badge %}{% if b[0] %}<span class="pill pill-{{ b[1] }}">{{ b[0] }}</span>{% endif %}</span>{% endcall %}
+      {% call section_head(fam.id, fam.label, fam.icon, sec.count_text if sec.found else "Tools that don't belong to one kind of service" if fam.id == 'other' else "Not found by Nmap", sec.panels) %}<span data-live="badge-{{ fam.id }}">{% if sec.swept %}<span class="pill pill-accent" title="The Nuclei (network) sweep covered these services">Nuclei ✓</span> {% endif %}{% if fam.exposed and sec.found %}<span class="pill pill-danger" title="Nmap reached this from your scan position">Open to the internet</span> {% endif %}{% set b = sec.badge %}{% if b[0] %}<span class="pill pill-{{ b[1] }}">{{ b[0] }}</span>{% endif %}</span>{% endcall %}
       <div class="svc-body" id="tools-{{ fam.id }}">
         {% if sec.found %}<div class="svc-meta">{% for port in sec.ports %}<span class="pill pill-neutral mono">{{ port }}</span>{% endfor %}</div>
         {% elif fam.id != 'other' %}<div class="svc-meta muted small">Nmap hasn't found any{% if fam.udp %}. Run Nmap UDP to look for them{% endif %}.</div>{% endif %}
@@ -211,7 +210,7 @@
     {% for sec in wx.sections %}
     {% set fam = sec.family %}
     <div class="card svc-section svc-closed" id="section-web-{{ fam.id }}" data-section="web-{{ fam.id }}" data-found="{{ '1' if sec.panels else '0' }}">
-      {% call section_head('web-' + fam.id, fam.label, fam.icon, sec.about) %}<span data-live="badge-web-{{ fam.id }}">{% set b = sec.badge %}{% if b[0] %}<span class="pill pill-{{ b[1] }}">{{ b[0] }}</span>{% endif %}</span>{% endcall %}
+      {% call section_head('web-' + fam.id, fam.label, fam.icon, sec.about, sec.panels) %}<span data-live="badge-web-{{ fam.id }}">{% set b = sec.badge %}{% if b[0] %}<span class="pill pill-{{ b[1] }}">{{ b[0] }}</span>{% endif %}</span>{% endcall %}
       <div class="svc-body" id="tools-web-{{ fam.id }}">
         {% if sec.target_pills %}<div class="svc-meta">{% for t in sec.target_pills %}<span class="pill pill-neutral mono">{{ t }}</span>{% endfor %}{% if sec.more_targets %}<span class="muted small">+{{ sec.more_targets }} more</span>{% endif %}</div>{% endif %}
         {{ render_tools(sec.panels) }}
@@ -232,5 +231,19 @@
 {% endfor %}
 </div>
 </div>
+{# What "Run on all" is about to queue. Filled in by app.js for the tool it was pressed on. #}
+<dialog id="run-all-dialog" class="dialog" aria-labelledby="run-all-title">
+  <h2 id="run-all-title" data-field="title"></h2>
+  <p class="muted small" data-field="summary"></p>
+  <div class="field-label">Targets</div>
+  <ul class="run-all-targets mono" data-field="targets" tabindex="0" aria-label="Targets"></ul>
+  <div class="field-label">Options</div>
+  <div class="run-all-options" data-field="options"></div>
+  <div class="field-label">Login</div>
+  <div class="run-all-login" data-field="login"></div>
+  <div class="row"><span class="spacer"></span>
+    <button class="button" type="button" data-action="cancel">Cancel</button>
+    <button class="button solid" type="button" data-action="queue"></button></div>
+</dialog>
 {% endblock %}
 {% block scripts %}<script>RunBook.initEngagement({{ engagement.id }});</script>{% endblock %}

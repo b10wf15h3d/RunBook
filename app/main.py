@@ -946,7 +946,9 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
         if not targets:
             return JSONResponse({"error": no_targets_message(engagement, module, session, subset)}, status_code=400)
         expected = form.get("expected_count")
-        if expected is not None and str(expected) != str(len(targets)):
+        listed = form.get("expected_targets")     # the targets the confirmation showed
+        if (expected is not None and str(expected) != str(len(targets))) or \
+                (listed is not None and str(listed).split() != targets):
             return JSONResponse({"error": f"The list of services changed (now {len(targets)}). Reload the page "
                                           "and check it before running on all of them."}, status_code=409)
         plans, errors = [], []
