@@ -90,23 +90,17 @@ def restore(client, name, confirm="restore"):
 
 # --- the pages -----------------------------------------------------------------------
 
-def test_landing_page_links_to_backups_and_says_when_there_is_none(client):
+def test_settings_links_to_backups_and_warns_when_overdue(client):
     add_engagement("Landing check")
-    page = client.get("/").text
-    assert 'href="/backups">Backups</a>' in page
-    assert "No backup yet." in page
+    settings = client.get("/settings").text
+    assert 'href="/backups"' in settings and "Manage backups" in settings
+    assert "No backup yet." in settings                     # an engagement exists but nothing is backed up
+    assert "cog-dot" in client.get("/").text                # the overdue dot shows app-wide, incl. the homepage
     make(client, "database")
-    assert "No backup yet." not in client.get("/").text
-    assert "Last backup" not in client.get("/").text   # nothing has run since
-
-
-def test_landing_page_counts_jobs_since_the_last_backup(client):
-    eid = add_engagement("Since check")
-    make(client, "database")
-    add_job(eid, settings.results_dir / f"since-check-{eid}", {"nmap.txt": "x"})
-    page = client.get("/").text
-    assert "Last backup today" in page
-    assert "1 job has run since." in page
+    settings = client.get("/settings").text
+    assert "No backup yet." not in settings                 # a fresh backup clears the warning
+    assert "No backup in the last 30 days" not in settings
+    assert "cog-dot" not in client.get("/").text            # and clears the cog dot
 
 
 def test_backups_page_lists_a_backup_with_its_counts(client):
@@ -300,9 +294,9 @@ def test_restore_round_trip(client):
         assert session.exec(select(Activity).where(Activity.action == "backup restored")).first()
     assert not runner.paused
     assert "Restored" in client.get(res.headers["location"]).text
-    # The before-restore backup doesn't count as "your last backup" on the engagements list.
+    # The before-restore backup doesn't count as "your last backup" in Settings.
     (settings.backup_dir / name).unlink()
-    assert "No backup yet." in client.get("/").text
+    assert "No backup yet." in client.get("/settings").text
 
 
 def test_before_restore_backup_undoes_a_restore(client):
@@ -415,7 +409,7 @@ def test_upload_keeps_a_checked_backup_without_restoring_it(client):
     assert engagement_exists(later)   # uploading never restores
     page = client.get(res.json()["redirect"]).text
     assert "Uploaded and checked" in page and "from from-laptop.zip" in page and "✓ Verified" in page
-    assert "No backup yet." in client.get("/").text   # an upload isn't a backup made here
+    assert "No backup yet." in client.get("/settings").text   # an upload isn't a backup made here
     with session_scope() as session:
         assert session.exec(select(Activity).where(Activity.action == "backup uploaded")).first()
     assert "restored=" in restore(client, kept).headers["location"]
