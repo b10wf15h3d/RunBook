@@ -111,4 +111,4 @@
 </aside>
 </div>
 {% endblock %}
-{% block scripts %}<script>RunBook.initJob({{ engagement.id }}, {{ job.id }}, {{ 'true' if job.status in ('queued', 'running') else 'false' }});</script>{% endblock %}
+{% block scripts %}<script nonce="{{ request.state.csp_nonce }}">RunBook.initJob({{ engagement.id }}, {{ job.id }}, {{ 'true' if job.status in ('queued', 'running') else 'false' }});</script>{% endblock %}

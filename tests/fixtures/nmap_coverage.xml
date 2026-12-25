@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<!-- Synthetic fixture for the coverage modules (Oracle, Cassandra, IMAP, container APIs, rpcbind, SSL-VPN).
+     Built to the shape Nmap's TCP -sV XML emits; the 10443 SSL-VPN port is named only from the port table
+     to exercise accepts_guessed / service_ports. -->
+<nmaprun scanner="nmap" args="nmap -sT -sV -sC 127.0.0.1" start="1797627910" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1797627911" endtime="1797627942"><status state="up" reason="user-set"/>
+<address addr="127.0.0.1" addrtype="ipv4"/>
+<hostnames><hostname name="localhost" type="PTR"/></hostnames>
+<ports>
+<port protocol="tcp" portid="143"><state state="open" reason="syn-ack"/><service name="imap" product="Dovecot imapd" method="probed" conf="10"/></port>
+<port protocol="tcp" portid="1521"><state state="open" reason="syn-ack"/><service name="oracle-tns" product="Oracle TNS listener" method="probed" conf="10"/></port>
+<port protocol="tcp" portid="9160"><state state="open" reason="syn-ack"/><service name="cassandra" product="Apache Cassandra" method="probed" conf="10"/></port>
+<port protocol="tcp" portid="2375"><state state="open" reason="syn-ack"/><service name="docker" product="Docker" method="probed" conf="10"/></port>
+<port protocol="tcp" portid="111"><state state="open" reason="syn-ack"/><service name="rpcbind" product="2-4 (RPC #100000)" method="probed" conf="10"/></port>
+<port protocol="tcp" portid="10443"><state state="open" reason="syn-ack"/><service name="cir.net-waimea" method="table" conf="3"/></port>
+</ports>
+<times srtt="189" rttvar="4005" to="100000"/>
+</host>
+<runstats><finished time="1797627942" timestr="Fri Dec 18 21:05:42 2026" summary="done" elapsed="31.65" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

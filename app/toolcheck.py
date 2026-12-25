@@ -347,6 +347,12 @@ class Installer:
     def running(self) -> bool:
         return self.status == "running"
 
+    def tail(self, index: int) -> tuple[list[str], str]:
+        """Output lines from absolute index `index`, and the current status. Lets the Tool check page
+        stream an install's output live (like a job's), instead of reloading the whole page."""
+        with self._lock:
+            return self.lines[index:], self.status
+
     def start(self, package: str) -> None:
         if package not in installable_packages():
             raise ValueError(f"{package} isn't a package RunBook installs")

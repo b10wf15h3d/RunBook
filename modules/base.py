@@ -179,8 +179,8 @@ class Module:
     # Engagement types the module is offered on ("web", "infra"). Empty: every type its group is offered on.
     engagement_types: tuple[str, ...] = ()
     # Which section of the Infrastructure group the module's panel goes in on infrastructure engagements
-    # (see app/sections.py): "remote", "mail", "tls", "databases", "management", "names", "vpn", "files"
-    # or "directory". Empty: an "Other tools" section.
+    # (see app/sections.py): "remote", "mail", "tls", "databases", "management", "voip", "printers",
+    # "names", "vpn", "files", "directory" or "containers". Empty: an "Other tools" section.
     family: str = ""
     # Which section of the Web group the module's panel goes in on web engagements: "fingerprint",
     # "crawl", "headers" or "vuln". CMS scanners (cms set) go in the CMS section. Empty: "Other tools".

@@ -66,4 +66,4 @@
 </section>
 {% endif %}
 {% endblock %}
-{% block scripts %}{% if engagement %}<script>RunBook.initTab({{ engagement.id }});</script>{% endif %}{% endblock %}
+{% block scripts %}{% if engagement %}<script nonce="{{ request.state.csp_nonce }}">RunBook.initTab({{ engagement.id }});</script>{% endif %}{% endblock %}

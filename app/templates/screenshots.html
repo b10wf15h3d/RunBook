@@ -14,15 +14,15 @@
   {% if screenshots %}
   <div class="shots-toolbar">
     <input type="text" id="shot-filter" class="text-input" placeholder="Filter by URL, title or status…"
-           oninput="RunBook.filterShots()">
+          >
     <label class="muted">
-      <select id="shot-status" class="text-input" onchange="RunBook.filterShots()">
+      <select id="shot-status" class="text-input">
         <option value="">All statuses</option>
         {% for code in status_codes %}<option value="{{ code }}">{{ code }}</option>{% endfor %}
       </select>
     </label>
     <label class="muted">
-      <select id="shot-size" class="text-input" onchange="RunBook.resizeShots()">
+      <select id="shot-size" class="text-input">
         <option value="220">Small</option>
         <option value="320" selected>Medium</option>
         <option value="480">Large</option>
@@ -52,4 +52,4 @@
   {% endif %}
 </section>
 {% endblock %}
-{% block scripts %}<script>RunBook.initTab({{ engagement.id }}, () => {});</script>{% endblock %}
+{% block scripts %}<script nonce="{{ request.state.csp_nonce }}">RunBook.initTab({{ engagement.id }}, () => {});</script>{% endblock %}

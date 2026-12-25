@@ -46,16 +46,18 @@ class IkescanModule(Module):
     family = "vpn"
     order = 70
     stdout_file = "ike-scan.out"
-    expected_flags = ("-M", "-A", "--sport", "--id", "--trans")
+    expected_flags = ("-M", "-A", "--sport", "--id", "--trans", "--ikev2")
 
     def options(self) -> list[Option]:
         return [
             Option("checks", "Check", [
-                Choice("main", "Main mode (standard detection)"),
-                Choice("aggressive", "Aggressive mode (is it allowed?)"),
+                Choice("main", "IKEv1 main mode (standard detection)"),
+                Choice("aggressive", "IKEv1 aggressive mode (is it allowed?)"),
+                Choice("ikev2", "IKEv2 (detection)"),
             ], default="main",
-               help="Run one, then the other. Aggressive mode sends the group name vpntest. A gateway that "
-                    "allows it exposes a hash of the pre-shared key."),
+               help="Run main mode, then aggressive mode, then IKEv2. Aggressive mode sends the group name "
+                    "vpntest; a gateway that allows it exposes a hash of the pre-shared key. IKEv2 checks "
+                    "whether the gateway speaks the newer protocol (its transforms are negotiated by ike-scan)."),
             Option("transforms", "Transforms", [
                 Choice("default", "ike-scan's own (DES and 3DES, older gateways)"),
                 Choice("wide", "Wider: AES, 3DES, SHA-256, SHA-1 and MD5"),
@@ -73,11 +75,15 @@ class IkescanModule(Module):
 
         # A random source port: the default, 500, needs root.
         cmd = ["ike-scan", "-M", "--sport=0"]
-        aggressive = opts["checks"] == "aggressive"
-        if aggressive:
-            cmd += ["-A", "--id=vpntest"]
-        if opts["transforms"] == "wide":
-            cmd += [f"--trans=({t})" for t in transforms(aggressive)]
+        if opts["checks"] == "ikev2":
+            # IKEv2 negotiates its own transforms; the IKEv1 --trans proposals and aggressive mode don't apply.
+            cmd.append("--ikev2")
+        else:
+            aggressive = opts["checks"] == "aggressive"
+            if aggressive:
+                cmd += ["-A", "--id=vpntest"]
+            if opts["transforms"] == "wide":
+                cmd += [f"--trans=({t})" for t in transforms(aggressive)]
         if t.port != 500:
             cmd.append(f"--dport={t.port}")
 

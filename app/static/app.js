@@ -222,6 +222,22 @@
     } catch (e) { showError(concSelect, e.message); }
   });
 
+  // --- top-bar engagement switcher (bound here so the template carries no inline handler) ------
+  const engSwitch = document.getElementById("engagement-switch");
+  if (engSwitch) engSwitch.addEventListener("change", () => {
+    location.href = (engSwitch.dataset.base || "/engagements/") + engSwitch.value;
+  });
+
+  // --- Screenshots page controls (bound here, not as inline oninput/onchange) ------------------
+  const shotFilter = document.getElementById("shot-filter");
+  if (shotFilter) {
+    shotFilter.addEventListener("input", filterShots);
+    const shotStatus = document.getElementById("shot-status");
+    if (shotStatus) shotStatus.addEventListener("change", filterShots);
+    const shotSize = document.getElementById("shot-size");
+    if (shotSize) shotSize.addEventListener("change", resizeShots);
+  }
+
   // --- scope upload (engagement form) ----------------------------------------------
   // Reads a .txt file in the browser and adds its targets to the scope box. Nothing is uploaded
   // to the server until the form is saved, when every target is validated as usual.
@@ -1166,6 +1182,7 @@
     if (location.hash === "#auth") { setCard(true); card.scrollIntoView({ block: "nearest" }); }
     const engagement = card.dataset.engagement;
     const form = document.getElementById("auth-form");
+    form.addEventListener("submit", (ev) => ev.preventDefault());   // was onsubmit="return false"
     const result = form.querySelector(".auth-form-result");
     const field = (name) => form.elements[name];
 

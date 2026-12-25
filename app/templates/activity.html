@@ -41,4 +41,4 @@
 </section>
 </div>
 {% endblock %}
-{% block scripts %}<script>{% if engagement %}RunBook.initTab({{ engagement.id }});{% else %}RunBook.autoSubmit(document.getElementById("activity-filters"));{% endif %}</script>{% endblock %}
+{% block scripts %}<script nonce="{{ request.state.csp_nonce }}">{% if engagement %}RunBook.initTab({{ engagement.id }});{% else %}RunBook.autoSubmit(document.getElementById("activity-filters"));{% endif %}</script>{% endblock %}

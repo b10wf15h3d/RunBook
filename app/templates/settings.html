@@ -50,7 +50,7 @@
     <a class="button" href="/backups">Manage backups →</a>
   </div>
   {% if overdue %}
-  <div class="alert alert-danger set-row" style="margin-top:10px">
+  <div class="alert alert-danger set-row set-row-spaced">
     <span>{% if overdue.never %}⚠ <strong>No backup yet.</strong> RunBook's database and evidence exist only on this box.
       {% else %}⚠ No backup in the last 30 days — your most recent is <strong>{{ overdue.days }} days old</strong> ({{ overdue.created.strftime('%d %b %Y') }}).{% endif %}</span>
     <span class="spacer"></span>

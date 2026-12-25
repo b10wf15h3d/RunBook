@@ -6,6 +6,7 @@ import hashlib
 import json
 import mimetypes
 import re
+import secrets
 import shutil
 import sqlite3
 from contextlib import asynccontextmanager
@@ -38,8 +39,8 @@ from app.scope import ScopeError, check_target, engagement_status, in_scope, nor
 from app import auth, backup, export, toolcheck
 from app.sites import left_out
 from app.sections import infra_services_found, infra_sections, plain_section, sidebar, web_sections
-from app.views import SEVERITIES, engagement_rows, findings_view, map_view, run_again_link, services_view, tab_counts
-from modules.httpx import HttpxModule
+from app.views import (SEVERITIES, engagement_rows, findings_view, map_view, run_again_link, screenshots_view,
+                       services_view, tab_counts)
 
 APP_DIR = Path(__file__).resolve().parent
 TRIAGE = {"new": "New", "confirmed": "Confirmed", "false_positive": "False positive",
@@ -588,56 +589,9 @@ def findings_page(engagement_id: int, request: Request, session: Session = Depen
 @app.get("/engagements/{engagement_id}/screenshots")
 def screenshots_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
     engagement = get_engagement(session, engagement_id)
-    # Collect all httpx screenshots across all jobs for this engagement
-    jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement_id,
-                                               Job.module == "httpx")))
-    screenshots = []
-    status_codes_set: set[int] = set()
-    for job in jobs:
-        if not job.folder or not Path(job.folder).is_dir():
-            continue
-        folder = Path(job.folder)
-        jsonl = folder / "httpx.jsonl"
-        if not jsonl.exists():
-            continue
-        for line in jsonl.read_text(encoding="utf-8", errors="replace").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                item = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(item, dict) or item.get("failed"):
-                continue
-            shot_path = HttpxModule.screenshot_file(folder, item)
-            if not shot_path:
-                continue
-            status = item.get("status_code")
-            if status:
-                status_codes_set.add(int(status))
-            tech = item.get("tech") or []
-            screenshots.append({
-                "job_id": job.id,
-                "path": shot_path,
-                "url": item.get("url") or item.get("input", ""),
-                "status": status,
-                "title": str(item.get("title") or ""),
-                "tech": ", ".join(str(t) for t in tech),
-                "server": str(item.get("webserver") or ""),
-            })
-    # Sort by URL, then by job ID (most recent first for same URL)
-    screenshots.sort(key=lambda s: (s["url"], -s["job_id"]))
-    # Deduplicate: keep the most recent screenshot per URL
-    seen_urls: set[str] = set()
-    deduped = []
-    for s in screenshots:
-        if s["url"] not in seen_urls:
-            seen_urls.add(s["url"])
-            deduped.append(s)
     return page(request, "screenshots.html", engagement=engagement, engagements=all_engagements(session),
                 tab="screenshots", counts=tab_counts(session, engagement_id),
-                screenshots=deduped, status_codes=sorted(status_codes_set))
+                **screenshots_view(session, engagement))
 
 
 def _panel(session: Session, engagement: Engagement, module, subset: str = "", apart: dict[str, str] | None = None) -> dict:
@@ -769,16 +723,22 @@ async def csrf_middleware(request: Request, call_next):
     return await call_next(request)
 
 
-CSP = "default-src 'self'; style-src 'self'; script-src 'self' 'unsafe-inline'"
+# A fresh nonce per request lets the few inline <script> blocks run while 'unsafe-inline' stays out of
+# script-src, so an injected inline script (which can't know the nonce) is refused. Inline event-handler
+# attributes (onclick=…) can't carry a nonce, so there are none: the templates bind with addEventListener.
+CSP_TEMPLATE = "default-src 'self'; style-src 'self'; script-src 'self' 'nonce-{nonce}'"
 
 
 @app.middleware("http")
 async def csp_middleware(request: Request, call_next):
-    """Set Content-Security-Policy on HTML responses for defence in depth."""
+    """Set Content-Security-Policy on HTML responses for defence in depth. The per-request nonce is put
+    on request.state before the route renders, so templates can stamp it on their inline scripts."""
+    nonce = secrets.token_urlsafe(16)
+    request.state.csp_nonce = nonce
     response = await call_next(request)
     ct = response.headers.get("content-type", "")
     if "text/html" in ct:
-        response.headers["Content-Security-Policy"] = CSP
+        response.headers["Content-Security-Policy"] = CSP_TEMPLATE.format(nonce=nonce)
     return response
 
 
@@ -1332,6 +1292,30 @@ def settings_page(request: Request, session: Session = Depends(get_session)):
                 tool_ready=sum(1 for p in progs if p.state == "ok"), tool_total=len(progs),
                 tool_checked_at=datetime.fromtimestamp(checked_at),
                 overdue=stale, backup_stale=stale is not None)
+
+
+@app.get("/tools/install-stream")
+async def install_stream(request: Request, after: int = 0):
+    """Stream a running install's output, so the Tool check page shows it live instead of reloading
+    the whole page every couple of seconds. `after` is how many lines the page already shows."""
+    async def events():
+        index = max(0, after)
+        while True:
+            if await request.is_disconnected():
+                return
+            new, status = toolcheck.installer.tail(index)
+            for line in new:
+                yield f"data: {json.dumps(line)}\n\n"
+            index += len(new)
+            if status != "running":
+                yield f"event: end\ndata: {json.dumps({'status': status})}\n\n"
+                return
+            if not new:
+                yield ": keep-alive\n\n"
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.post("/tools/install/{package}")

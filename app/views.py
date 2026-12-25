@@ -6,6 +6,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import urlencode
 
 from sqlmodel import Session, col, func, select
@@ -299,6 +300,51 @@ def findings_view(session: Session, engagement: Engagement, args: dict) -> dict:
             "show_info": link(sev=",".join(selected + ["info"])), "grouped": group,
             "filters": {"sev": ",".join(selected), "triage": triage, "module": module, "host": target_host,
                         "q": args.get("q", "")}}
+
+
+# --- Screenshots tab -------------------------------------------------------------------
+
+def screenshots_view(session: Session, engagement: Engagement) -> dict:
+    """The latest httpx screenshot of each web service, newest kept when a URL was shot more than once."""
+    from modules.httpx import HttpxModule
+    jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement.id, Job.module == "httpx")))
+    shots: list[dict] = []
+    status_codes: set[int] = set()
+    for job in jobs:
+        if not job.folder or not Path(job.folder).is_dir():
+            continue
+        folder = Path(job.folder)
+        jsonl = folder / "httpx.jsonl"
+        if not jsonl.exists():
+            continue
+        for line in jsonl.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(item, dict) or item.get("failed"):
+                continue
+            shot_path = HttpxModule.screenshot_file(folder, item)
+            if not shot_path:
+                continue
+            status = item.get("status_code")
+            if status:
+                status_codes.add(int(status))
+            shots.append({
+                "job_id": job.id, "path": shot_path,
+                "url": item.get("url") or item.get("input", ""), "status": status,
+                "title": str(item.get("title") or ""),
+                "tech": ", ".join(str(t) for t in (item.get("tech") or [])),
+                "server": str(item.get("webserver") or ""),
+            })
+    # Newest screenshot per URL: sort by URL then most-recent job, then drop repeats.
+    shots.sort(key=lambda s: (s["url"], -s["job_id"]))
+    seen: set[str] = set()
+    deduped = [s for s in shots if not (s["url"] in seen or seen.add(s["url"]))]
+    return {"screenshots": deduped, "status_codes": sorted(status_codes)}
 
 
 # --- Map tab ---------------------------------------------------------------------------

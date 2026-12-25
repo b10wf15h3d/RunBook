@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<!-- Synthetic fixture for the UDP coverage modules (SNMP sweep, TFTP, NetBIOS-NS, mDNS).
+     Built to the shape Nmap's UDP -sV XML emits. -->
+<nmaprun scanner="nmap" args="nmap -sU --privileged -sV 127.0.0.1" start="1797627910" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="udp" protocol="udp"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1797627911" endtime="1797627942"><status state="up" reason="user-set"/>
+<address addr="127.0.0.1" addrtype="ipv4"/>
+<hostnames><hostname name="localhost" type="PTR"/></hostnames>
+<ports>
+<port protocol="udp" portid="69"><state state="open" reason="udp-response"/><service name="tftp" method="probed" conf="10"/></port>
+<port protocol="udp" portid="137"><state state="open" reason="udp-response"/><service name="netbios-ns" method="probed" conf="10"/></port>
+<port protocol="udp" portid="161"><state state="open" reason="udp-response"/><service name="snmp" product="SNMPv3 server" method="probed" conf="10"/></port>
+<port protocol="udp" portid="5353"><state state="open" reason="udp-response"/><service name="mdns" method="probed" conf="10"/></port>
+</ports>
+<times srtt="189" rttvar="4005" to="100000"/>
+</host>
+<runstats><finished time="1797627942" timestr="Fri Dec 18 21:05:42 2026" summary="done" elapsed="31.65" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

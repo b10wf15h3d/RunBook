@@ -98,4 +98,4 @@
 </section>
 </div>
 {% endblock %}
-{% block scripts %}<script>RunBook.initJobs({{ engagement.id }});</script>{% endblock %}
+{% block scripts %}<script nonce="{{ request.state.csp_nonce }}">RunBook.initJobs({{ engagement.id }});</script>{% endblock %}
