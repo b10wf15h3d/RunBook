@@ -524,19 +524,26 @@ def last_backup() -> dict | None:
                  if r["manifest"] and r["manifest"].get("kind") == "manual" and not r["uploaded"]), None)
 
 
-def status_line(session: Session) -> dict | None:
-    """What the engagements list says about backups, or None when nothing needs saying."""
+# A backup older than this many days (or none at all) counts as overdue: the Settings page
+# shows a warning and the top-bar settings cog carries a dot until a fresh backup is made.
+STALE_DAYS = 30
+
+
+def staleness(session: Session) -> dict | None:
+    """Whether backups are overdue, for the Settings alert and the top-bar cog dot.
+    Returns None when there's nothing to warn about: no engagements yet, or a recent backup."""
     has_engagements = session.exec(select(func.count()).select_from(Engagement)).one() > 0
+    if not has_engagements:
+        return None
     latest = last_backup()
     if latest is None:
-        return {"level": "warn", "never": True} if has_engagements else None
+        return {"never": True, "days": None, "created": None, "contents": ""}
     created = latest["created"]
-    since = session.exec(select(func.count()).select_from(Job).where(Job.created_at > created)).one()
-    if since == 0:
-        return None
     days = (datetime.now() - created).days
-    return {"level": "danger" if days >= 14 else "warn", "never": False, "created": created, "days": days,
-            "jobs_since": since, "contents": latest["manifest"].get("contents", "")}
+    if days < STALE_DAYS:
+        return None
+    return {"never": False, "created": created, "days": days,
+            "contents": latest["manifest"].get("contents", "")}
 
 
 # --- restoring ------------------------------------------------------------------------

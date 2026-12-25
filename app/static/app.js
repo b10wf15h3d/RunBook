@@ -190,10 +190,8 @@
   }
 
   // --- theme: system (default), light or dark ----------------------------------
-  // "System" follows the operating system's setting. The button cycles System -> Light -> Dark.
-  const themeToggle = document.getElementById("theme-toggle");
-  const THEMES = ["system", "light", "dark"];
-  const LABELS = { system: "system", light: "light", dark: "dark" };
+  // The saved choice is applied in <head> before the page paints. The Settings page's
+  // Display mode dropdown changes it; "System" follows the operating system's setting.
   function savedTheme() {
     const t = document.documentElement.dataset.theme;
     return t === "light" || t === "dark" ? t : "system";
@@ -206,21 +204,23 @@
       else localStorage.setItem("runbook-theme", theme);
     } catch (e) { /* storage unavailable: the choice applies to this page only */ }
   }
-  function showThemeIcon() {
-    if (!themeToggle) return;
-    const theme = savedTheme();
-    const next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
-    themeToggle.querySelectorAll("[data-theme-icon]").forEach((svg) => { svg.hidden = svg.dataset.themeIcon !== theme; });
-    themeToggle.setAttribute("aria-label", "Theme: " + LABELS[theme] + ". Click for " + LABELS[next]);
-    themeToggle.title = "Theme: " + LABELS[theme] + ". Click for " + LABELS[next];
+  const themeSelect = document.getElementById("theme-select");
+  if (themeSelect) {
+    themeSelect.value = savedTheme();
+    themeSelect.addEventListener("change", () => { applyTheme(themeSelect.value); });
   }
-  if (themeToggle) {
-    themeToggle.addEventListener("click", () => {
-      applyTheme(THEMES[(THEMES.indexOf(savedTheme()) + 1) % THEMES.length]);
-      showThemeIcon();
-    });
-    showThemeIcon();
-  }
+
+  // --- concurrency (Jobs tab and Settings) -------------------------------------
+  // The same control lives on both pages; whichever is present posts the new limit, which the
+  // dispatcher picks up on its next scheduling pass.
+  const concSelect = document.getElementById("concurrency");
+  if (concSelect) concSelect.addEventListener("change", async () => {
+    try {
+      const r = await post("/settings/concurrency", { value: concSelect.value });
+      if (r && r.value) concSelect.value = String(r.value);
+      clearError(concSelect);
+    } catch (e) { showError(concSelect, e.message); }
+  });
 
   // --- scope upload (engagement form) ----------------------------------------------
   // Reads a .txt file in the browser and adds its targets to the scope box. Nothing is uploaded
@@ -1405,14 +1405,6 @@
   // --- Jobs tab: the terminal, the queue and the history --------------------------
   function initJobs(engagementId) {
     initTab(engagementId, { onQueue: refreshContent });
-    const conc = document.getElementById("concurrency");
-    if (conc) conc.addEventListener("change", async () => {
-      try {
-        const r = await post("/settings/concurrency", { value: conc.value });
-        if (r && r.value) conc.value = String(r.value);
-        clearError(conc);
-      } catch (e) { showError(conc, e.message); }
-    });
     document.getElementById("refreshable").addEventListener("click", async (ev) => {
       const remove = ev.target.closest(".queue-remove");
       const stop = ev.target.closest(".queue-stop");

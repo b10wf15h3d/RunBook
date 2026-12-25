@@ -96,7 +96,7 @@ Jobs keep running on the Kali box if you close the browser or the tunnel drops.
 
 ### Check your tools
 
-Open **Tool check** in the top bar before you use RunBook on client work, and again after updating Kali. It shows each tool's version, and whether your version still has every option RunBook uses. Tools that need attention are at the top, with how to install them.
+Open **Tool check**, in **Settings** (the cog in the top bar), before you use RunBook on client work, and again after updating Kali. It shows each tool's version, and whether your version still has every option RunBook uses. Tools that need attention are at the top, with how to install them.
 
 ![Tool check, showing each program's version and whether its options were found](docs/screenshots/tool-check.png)
 
@@ -304,11 +304,11 @@ Use the **Export** menu on the Findings tab:
 
 ### 10. Back up
 
-RunBook's data exists only on the Kali box. Select **Backups** on the engagements list, then **Create backup**, and download a copy to keep somewhere else.
+RunBook's data exists only on the Kali box. Open **Settings** (the cog in the top bar), select **Manage backups**, then **Create backup**, and download a copy to keep somewhere else.
 
 ![The Backups page](docs/screenshots/backups.png)
 
-To move to a new box, install RunBook there, upload the backup on the same page and select **Restore…**. [More about backups](#backups)
+To move to a new box, install RunBook there, upload the backup on the Backups page and select **Restore…**. [More about backups](#backups)
 
 ---
 
@@ -417,7 +417,7 @@ Some of the checks in the last column are off until you choose a fuller option, 
 | `database` | `runbook.db` | Engagements, jobs, findings and the activity log |
 | `backup_dir` | `backups` | Where backups are saved |
 | `backup_keep` | `10` | How many backups to keep |
-| `max_concurrent_jobs` | `3` | How many jobs run at once, across different hosts. The boot default; change it live with the **Run up to N jobs at once** control on the Jobs tab (that choice is saved and takes precedence). One host is never scanned by two jobs at once, and a Nuclei (network) sweep always runs on its own |
+| `max_concurrent_jobs` | `3` | How many jobs run at once, across different hosts. The boot default; change it live with the **Run up to N jobs at once** control on the Jobs tab or in **Settings** (that choice is saved and takes precedence). One host is never scanned by two jobs at once, and a Nuclei (network) sweep always runs on its own |
 | `wordlist_dirs` | SecLists' Web-Content, `dirb` and `dirbuster` | Folders searched for `.txt` wordlists. Folders inside them aren't searched |
 
 To use a different file, start RunBook with `RUNBOOK_CONFIG=/path/to/file.toml ./run.sh`.
@@ -524,7 +524,7 @@ No DNS lookups are made, so a hostname never matches an IP entry. If port scanni
 - **Engagements list.** Each engagement shows its dates, the job running now, how many have run or are queued, and its issues by severity with how many are left to rate. Jobs and findings update by themselves. Engagements that have ended are in their own section, closed until you open it. The **⋯** menu has Edit, the activity log, the evidence zip and Delete.
 - **Activity logs.** Each engagement has its own log of scope changes, jobs and triage changes, as an evidence trail. Search it, or pick one kind of action. The page shows the latest 1,000 entries and says so when there are more, with *Show all*. App-wide events (tool installs, deleted engagements, Stop everything) go to a separate **App activity** page, linked from the engagements list and the Tool check page, so one client's log never mentions another engagement.
 - **Deleting an engagement.** Use **Delete…** in the engagement's **⋯** menu on the engagements list, or select **Edit engagement** and open *Delete engagement* at the bottom of the page. Either way, type the engagement's name to confirm. This removes its scope, jobs, findings, notes, discovered services and activity log from RunBook. Raw evidence on disk is **kept** unless you tick the box to delete it. Even then, only the job folders RunBook created are removed, never other files in the results folder. Deleting is refused while one of the engagement's jobs is queued or running. An "engagement deleted" entry is kept on the App activity page.
-- **Light and dark mode.** By default RunBook follows your system setting. The button in the top bar cycles between System, Light and Dark, and your browser remembers the choice.
+- **Light and dark mode.** By default RunBook follows your system setting. **Settings → Display mode** chooses System, Light or Dark, and your browser remembers the choice.
 
 Each engagement has six tabs, which stay in view on its job, activity log and edit pages too, with a tab bar showing the number of jobs, services, findings and unrated findings, a dot when something arrived since you last looked, and a green dot on Jobs while a job runs:
 
@@ -677,7 +677,7 @@ Re-running a test always creates a new folder. You can set a different results f
 
 ### Backups
 
-Everything RunBook knows is in two places: its database (`runbook.db`) and the evidence folders. Open **Backups** on the engagements list to save both in one zip. The engagements list says how long ago the last backup was and how many jobs have run since, and turns red after 14 days. It says nothing when no job has run since the last backup.
+Everything RunBook knows is in two places: its database (`runbook.db`) and the evidence folders. Open **Settings** (the cog in the top bar) and select **Manage backups** to save both in one zip. Settings warns you — and the cog shows a dot on every page — when the newest backup is more than 30 days old, or when you have an engagement and no backup yet.
 
 - **What to back up.** *Database and evidence* (the default) saves the database and every job's evidence folder, wherever it is, including engagements with their own results folder. *Database only* is much smaller and saves everything except the raw evidence. The page shows roughly how big each will be.
 - **Authentication values are left out** unless you tick the box. Session cookies, tokens and API keys are blanked in the backup's copy of the database, and those profiles come back as *Cleared* after a restore, so you enter them again. Tick it only if you want the zip to hold live client credentials.
