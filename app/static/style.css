@@ -553,3 +553,9 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 a.panel-status { text-decoration: none; }
 a.panel-status[href]:hover { text-decoration: underline; }
 .run-note { white-space: normal; }
+
+/* Services tab: the "Tool output" column — tool name then a link to its run's stdout.log */
+.svc-out { display: flex; flex-direction: column; gap: 4px; }
+.svc-run { white-space: nowrap; }
+.svc-run .tool { color: var(--text-2); }
+.svc-none { color: var(--text-2); }

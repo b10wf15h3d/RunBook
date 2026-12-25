@@ -140,6 +140,7 @@ class ServiceRow:
     in_scope: bool
     actions: list[tuple[str, str]] = field(default_factory=list)   # (tool name, link to the Run tab): not run yet
     done: list[tuple[str, str]] = field(default_factory=list)      # the same, for tools with a finished job on it
+    outputs: list[tuple[str, str]] = field(default_factory=list)   # (tool name, link to its latest run's stdout.log)
 
 
 @dataclass
@@ -227,9 +228,11 @@ def services_view(session: Session, engagement: Engagement, args: dict) -> dict:
             target = svc.url or service_target(svc.host, svc.port)
             for key, name, targets, protocols in tools:
                 if target in targets and svc.protocol in protocols:
-                    ran = (key.split(":")[0], target) in finished
-                    (row.done if ran else row.actions).append((name, f"/engagements/{engagement.id}?"
+                    job_id = finished.get((key.split(":")[0], target))
+                    (row.done if job_id else row.actions).append((name, f"/engagements/{engagement.id}?"
                                               + urlencode({"tool": key, "target": target}) + f"#panel-{key}"))
+                    if job_id:
+                        row.outputs.append((name, f"/jobs/{job_id}/files/stdout.log"))
         block = blocks.setdefault(svc.host, HostBlock(svc.host, [], []))
         block.rows.append(row)
         if svc.job_id and svc.job_id not in block.jobs:
