@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Settings · RunBook{% endblock %}
+{% block content %}
+<div class="settings-head"><h1>Settings</h1><span class="muted">RunBook-wide options. Changes take effect straight away.</span></div>
+
+<p class="set-section">Scanning</p>
+<section class="card set-card">
+  <h2>Concurrent scans</h2>
+  <div class="set-row">
+    <label class="conc-label">Run up to
+      <select id="concurrency" aria-label="How many jobs run at once">
+        {% for n in conc_options %}<option value="{{ n }}"{{ ' selected' if n == max_concurrent }}>{{ n }}</option>{% endfor %}
+      </select>
+      job{{ '' if max_concurrent == 1 else 's' }} at once</label>
+  </div>
+  <p class="set-desc">How many scans run at the same time, across <strong>different hosts</strong>. RunBook never runs two jobs against the same host at once, and a network sweep always runs on its own — so raising this only runs more different hosts in parallel, never hitting one target harder. Raise it on a powerful box; lower it for a small VPS or a fragile client network.</p>
+</section>
+
+<p class="set-section">Appearance</p>
+<section class="card set-card">
+  <h2>Display mode</h2>
+  <div class="set-row">
+    <label class="conc-label">Theme
+      <select id="theme-select" aria-label="Display mode">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  </div>
+  <p class="set-desc">Sets how RunBook looks. <strong>System</strong> (the default) follows your operating system's light or dark appearance and switches with it automatically. <strong>Light</strong> and <strong>Dark</strong> lock the look regardless of the OS. Saved in this browser, so each device can have its own preference.</p>
+</section>
+
+<p class="set-section">Maintenance</p>
+<section class="card set-card">
+  <div class="set-row">
+    <h2>Tool check</h2>
+    {% if tool_ready == tool_total %}<span class="pill pill-ok">✓ {{ tool_ready }} of {{ tool_total }} ready</span>
+    {% else %}<span class="pill pill-danger">{{ tool_total - tool_ready }} of {{ tool_total }} need attention</span>{% endif %}
+    <span class="spacer"></span>
+    <a class="button" href="/tools">Open Tool check →</a>
+  </div>
+  <p class="set-desc">Check the security tools RunBook needs are installed and expose the options it uses, and install any that are missing. Last checked {{ tool_checked_at.strftime('%d %b, %H:%M') }}.</p>
+</section>
+
+<section class="card set-card">
+  <div class="set-row">
+    <h2>Backups</h2>
+    <span class="spacer"></span>
+    <a class="button" href="/backups">Manage backups →</a>
+  </div>
+  {% if overdue %}
+  <div class="alert alert-danger set-row" style="margin-top:10px">
+    <span>{% if overdue.never %}⚠ <strong>No backup yet.</strong> RunBook's database and evidence exist only on this box.
+      {% else %}⚠ No backup in the last 30 days — your most recent is <strong>{{ overdue.days }} days old</strong> ({{ overdue.created.strftime('%d %b %Y') }}).{% endif %}</span>
+    <span class="spacer"></span>
+    <form method="post" action="/backups"><input type="hidden" name="contents" value="full"><button class="button small-button" type="submit">Create backup now</button></form>
+  </div>
+  {% endif %}
+  <p class="set-desc">Back up the database and evidence, and restore from a backup. Keep a copy off this box. RunBook warns you here, and with a dot on the settings cog, when the newest backup is more than 30 days old.</p>
+</section>
+{% endblock %}

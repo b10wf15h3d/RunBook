@@ -95,7 +95,18 @@ templates.env.globals.update(TRIAGE=TRIAGE, SEVERITIES=SEVERITIES, engagement_st
                              engagement_type=engagement_type, asset=asset)
 
 
+def _backup_overdue() -> bool:
+    """Whether the top-bar settings cog should show its overdue-backup dot. Cheap, and safe to call
+    on any page: a failure here must never break page rendering."""
+    try:
+        with session_scope() as session:
+            return backup.staleness(session) is not None
+    except Exception:
+        return False
+
+
 def page(request: Request, name: str, **context):
+    context.setdefault("backup_stale", _backup_overdue())
     return templates.TemplateResponse(request, name, context)
 
 
@@ -150,8 +161,7 @@ def index(request: Request, session: Session = Depends(get_session)):
                 evidence_roots={e.id: engagement_folder(e) for e in engagements},
                 deleted=request.query_params.get("deleted", ""),
                 evidence=request.query_params.get("evidence", ""),
-                delete_error=request.query_params.get("delete_error", ""), error_engagement=error_engagement,
-                backup_status=backup.status_line(session))
+                delete_error=request.query_params.get("delete_error", ""), error_engagement=error_engagement)
 
 
 def _form_values(engagement: Engagement | None, entries: list[ScopeEntry]) -> dict:
@@ -1309,6 +1319,19 @@ def tools_page(request: Request):
                 allowed=allowed, manual=toolcheck.manual_command, installer=toolcheck.installer,
                 need_sudo_rule=need_sudo_rule,
                 error=request.query_params.get("error", ""))
+
+
+@app.get("/settings")
+def settings_page(request: Request, session: Session = Depends(get_session)):
+    """RunBook-wide settings: concurrency, display mode, and the tool check and backups controls."""
+    tools, checked_at = toolcheck.check_tools()   # cached — don't re-run every check on each open
+    progs = toolcheck.programs(tools)
+    stale = backup.staleness(session)
+    return page(request, "settings.html", tab="settings",
+                max_concurrent=settings.max_concurrent_jobs, conc_options=concurrency_options(),
+                tool_ready=sum(1 for p in progs if p.state == "ok"), tool_total=len(progs),
+                tool_checked_at=datetime.fromtimestamp(checked_at),
+                overdue=stale, backup_stale=stale is not None)
 
 
 @app.post("/tools/install/{package}")

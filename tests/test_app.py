@@ -283,10 +283,24 @@ def test_delete_refused_while_job_active(client):
         del os.environ["FAKE_DELAY"], os.environ["FAKE_LINES"]
 
 
-def test_theme_toggle_present(client):
-    page = client.get("/").text
-    assert 'id="theme-toggle"' in page and 'data-theme-icon="system"' in page
-    assert 'localStorage.getItem("runbook-theme")' in page
+def test_display_mode_lives_in_settings(client):
+    home = client.get("/").text
+    # The theme toggle has moved off the top bar into Settings → Display mode.
+    assert 'id="theme-toggle"' not in home
+    assert 'localStorage.getItem("runbook-theme")' in home   # saved theme still applied before paint
+    settings = client.get("/settings").text
+    assert 'id="theme-select"' in settings
+    assert '<option value="system">System</option>' in settings
+    assert '<option value="light">Light</option>' in settings
+    assert '<option value="dark">Dark</option>' in settings
+
+
+def test_settings_page_has_concurrency_and_tool_check(client):
+    page = client.get("/settings").text
+    assert 'id="concurrency"' in page                        # the live concurrency control
+    assert "Display mode" in page and "Concurrent scans" in page
+    assert 'href="/tools"' in page                           # Tool check reachable from Settings
+    assert 'href="/settings"' in client.get("/").text        # cog links to Settings from every page
 
 
 def test_tool_check_page(client):
