@@ -569,3 +569,9 @@ a.panel-status[href]:hover { text-decoration: underline; }
 .set-desc { color: var(--text-2); font-size: 13px; margin: 8px 0 0; max-width: 72ch; }
 .set-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .set-card form { margin: 0; }
+
+/* Services tab: the "Tool output" column — tool name then a link to its run's stdout.log */
+.svc-out { display: flex; flex-direction: column; gap: 4px; }
+.svc-run { white-space: nowrap; }
+.svc-run .tool { color: var(--text-2); }
+.svc-none { color: var(--text-2); }

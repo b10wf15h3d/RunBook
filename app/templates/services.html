@@ -23,7 +23,7 @@
       <span class="spacer"></span>
       <span class="muted small">{% for j in b.jobs %}<a href="/jobs/{{ j }}">job #{{ j }}</a>{{ ' · ' if not loop.last }}{% endfor %}</span></summary>
     <table class="table">
-      <thead><tr><th>Port</th><th>Service</th><th>Product</th><th>HTTP (httpx)</th><th>Run a tool on it</th><th>Screenshot</th></tr></thead>
+      <thead><tr><th>Port</th><th>Service</th><th>Product</th><th>HTTP (httpx)</th><th>Run a tool on it</th><th>Tool output</th><th>Screenshot</th></tr></thead>
       <tbody>
       {% for r in b.rows %}{% set s = r.service %}
       <tr id="svc-{{ s.id }}">
@@ -38,6 +38,7 @@
           {% if r.actions|length > 3 or r.done %}<details class="more-tools"><summary class="act">{{ 'more…' if r.actions else 'run again…' }}</summary>
             <div class="more-list">{% for name, link in r.actions[3:] %}<a class="act" href="{{ link }}">{{ name }}</a>{% endfor %}{% for name, link in r.done %}<a class="act act-done" href="{{ link }}" title="Has run on this service. Opens it to run again.">✓ {{ name }}</a>{% endfor %}</div></details>{% endif %}
           {% if r.done %}<div class="small {{ 'muted' if r.actions else 'all-run' }}">{{ '✓ All' if not r.actions else r.done|length|string + ' of' }} {{ r.done|length + r.actions|length }} run</div>{% endif %}</td>
+        <td>{% if r.outputs %}<div class="svc-out">{% for name, link in r.outputs %}<span class="svc-run"><span class="tool">{{ name }}</span> <a href="{{ link }}" target="_blank" rel="noopener">stdout.log</a></span>{% endfor %}</div>{% elif r.in_scope %}<span class="svc-none small">— not run yet</span>{% endif %}</td>
         <td>{% if s.probe_screenshot %}<a href="{{ s.probe_screenshot }}" target="_blank" title="Open the full screenshot"><img class="thumb-img" src="{{ s.probe_screenshot }}" alt="Screenshot of {{ s.url }}" loading="lazy"></a>{% endif %}</td>
       </tr>
       {% endfor %}
@@ -48,7 +49,7 @@
   <p class="muted pad">{% if proto_counts.all %}No services match these filters ({{ proto_counts.all }} discovered).{% else %}No services discovered yet. Run Nmap from the <a href="/engagements/{{ engagement.id }}">Run</a> tab.{% endif %}</p>
   {% endfor %}
 </section>
-{% if blocks %}<p class="muted small tab-hint">Showing {{ shown }} of {{ proto_counts.all }} service{{ "" if proto_counts.all == 1 else 's' }}. "Run a tool on it" opens the Run tab with that tool and this service selected; nothing runs until you press Run.</p>{% endif %}
+{% if blocks %}<p class="muted small tab-hint">Showing {{ shown }} of {{ proto_counts.all }} service{{ "" if proto_counts.all == 1 else 's' }}. "Run a tool on it" opens the Run tab with that tool and this service selected; nothing runs until you press Run. "Tool output" links to each finished run's stdout.log.</p>{% endif %}
 </div>
 {% endblock %}
 {% block scripts %}<script>RunBook.initTab({{ engagement.id }});</script>{% endblock %}

@@ -697,6 +697,21 @@ def test_httpx_updates_services_and_web_targets(client):
     assert "Grafana" in services and "No response" in services
 
 
+def test_services_tab_links_to_each_tools_stdout_log(client):
+    eid = make_engagement(client, name="Output links", scope="portal.example.test")
+    nmap = client.post(f"/engagements/{eid}/modules/nmap/run", data={"target": "portal.example.test"}).json()
+    wait_for(client, nmap["job_id"])
+    target = "https://portal.example.test"
+    res = client.post(f"/engagements/{eid}/modules/nikto/run", data={"target": target}).json()
+    assert wait_for(client, res["job_id"]) == "finished"
+    services = services_text(client, eid)
+    # The Tool output column names the tool (plain) and links to that run's stdout.log.
+    assert "Tool output" in services
+    assert f'<span class="tool">Nikto</span> <a href="/jobs/{res["job_id"]}/files/stdout.log"' in services
+    # A service with nothing run on it says so rather than showing a dead link.
+    assert "— not run yet" in services
+
+
 def test_wafw00f_detection_warns_other_web_modules(client):
     eid = make_engagement(client, name="WAF flow")
     target = "https://portal.example.test"
