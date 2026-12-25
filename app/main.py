@@ -29,7 +29,8 @@ from urllib.parse import quote, urlencode
 from app.core import (web_url_choices, ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, SWEEP_TARGET, cms_notes, command_text, create_job,
                       delete_engagement, engagement_folder, engagement_type, has_url_entries, has_web_services, no_targets_message,
                       in_subset, panel_subsets, prepare, run_all_label, scope_domains, scope_entries, service_notes, target_choices)
-from app.db import get_session, init_db, log_activity, session_scope
+from app.db import (CONCURRENCY_KEY, MAX_CONCURRENCY, clamp_concurrency, get_session, init_db, load_runtime_settings,
+                    log_activity, session_scope, set_app_setting)
 from app.jobs import ACTIVE, runner
 from app.models import Activity, AuthProfile, Engagement, Finding, Job, ScopeEntry, Service
 from app.registry import all_modules, get_module, load_errors, load_modules
@@ -49,6 +50,7 @@ SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "unrated": 4,
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    load_runtime_settings()   # apply UI-set overrides (e.g. concurrency) on top of config.toml
     load_modules()
     settings.results_dir.mkdir(parents=True, exist_ok=True)
     runner.start()
@@ -539,7 +541,7 @@ def jobs_page(engagement_id: int, request: Request, session: Session = Depends(g
                 jobs_matching=len(jobs), jobs_total=len(ended), jobs_status=jobs_status, show_all=show_all,
                 failed_jobs=sum(1 for j in ended if j.status == "failed"),
                 running=[j for j in all_jobs if j.status == "running"],
-                max_concurrent=settings.max_concurrent_jobs,
+                max_concurrent=settings.max_concurrent_jobs, conc_options=concurrency_options(),
                 queued=[j for j in reversed(all_jobs) if j.status == "queued"], run_again=run_again_link,
                 modules={m.id: m for m in all_modules()})
 
@@ -1152,6 +1154,26 @@ def remove_job(job_id: int):
 @app.post("/stop-all")
 def stop_all():
     return {"stopped": runner.stop_all()}
+
+
+# Options offered in the Jobs tab's concurrency dropdown; the current value is always included.
+CONCURRENCY_CHOICES = (1, 2, 3, 4, 5, 6, 8, 10)
+
+
+def concurrency_options() -> list[int]:
+    return sorted({*CONCURRENCY_CHOICES, settings.max_concurrent_jobs})
+
+
+@app.post("/settings/concurrency")
+def set_concurrency(value: int = Form(...), session: Session = Depends(get_session)):
+    """Change how many jobs run at once, live (no restart). The dispatcher reads the limit on every
+    scheduling pass, so a change takes effect immediately; it's stored so it survives a restart."""
+    value = clamp_concurrency(value)
+    set_app_setting(session, CONCURRENCY_KEY, value)
+    settings.max_concurrent_jobs = value
+    runner.kick()   # if the limit went up, start more queued jobs now
+    log_activity(session, None, "concurrency changed", f"Run up to {value} job(s) at once")
+    return {"value": value}
 
 
 @app.get("/jobs/{job_id}/files/{name:path}")

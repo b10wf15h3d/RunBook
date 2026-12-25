@@ -139,3 +139,10 @@ class Activity(SQLModel, table=True):
     engagement_id: int | None = Field(default=None, index=True)
     action: str
     detail: str = ""
+
+
+class AppSetting(SQLModel, table=True):
+    """Portal-wide settings changed from the UI (e.g. the concurrency limit). These override the boot
+    defaults from config.toml, so a choice made in the app survives a restart."""
+    key: str = Field(primary_key=True)
+    value: str = ""

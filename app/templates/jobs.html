@@ -17,12 +17,21 @@
   <pre class="console jobs-console" id="live-output" tabindex="0" aria-label="Job output">Output from the running job appears here.</pre>
 </section>
 
+<div class="row conc-bar">
+  <label class="conc-label">Run up to
+    <select id="concurrency" aria-label="How many jobs run at once">
+      {% for n in conc_options %}<option value="{{ n }}"{{ ' selected' if n == max_concurrent }}>{{ n }}</option>{% endfor %}
+    </select>
+    job{{ '' if max_concurrent == 1 else 's' }} at once</label>
+  <span class="muted small">Across different hosts — one host is never scanned by two jobs at once, and a sweep runs on its own. Takes effect immediately.</span>
+</div>
+
 <div id="refreshable">
 {% if running|length > 1 %}
 <section class="card table-card">
   <div class="row card-head"><span class="panel-title">Running now</span>
     <span class="pill pill-accent">{{ running|length }} running</span>
-    <span class="muted small">Up to {{ max_concurrent }} jobs run at once, never two on the same host.</span></div>
+    <span class="muted small">Never two on the same host.</span></div>
   <table class="table">
     <thead><tr><th>#</th><th>Module</th><th>Target</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
@@ -41,7 +50,7 @@
 <section class="card table-card">
   <div class="row card-head"><span class="panel-title">Up next</span>
     {% if queued %}<span class="pill pill-pending">{{ queued|length }} queued</span>{% endif %}
-    <span class="muted small">{% if max_concurrent > 1 %}Up to {{ max_concurrent }} jobs run at once, one per host{{ '; queued in this order' if queued|length > 1 }}.{% else %}Jobs run one at a time{{ ', in this order' if queued|length > 1 }}.{% endif %}{% if not queued %} Nothing is waiting.{% endif %}</span></div>
+    <span class="muted small">Jobs start as slots free up{{ ', in this order' if queued|length > 1 }}, up to the limit set above.{% if not queued %} Nothing is waiting.{% endif %}</span></div>
   {% if queued %}
   <table class="table">
     <thead><tr><th>#</th><th>Module</th><th>Target</th><th><span class="sr-only">Actions</span></th></tr></thead>

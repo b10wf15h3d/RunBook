@@ -146,6 +146,10 @@ class JobRunner:
         # The job is already saved as "queued"; just wake the dispatcher to consider it.
         self._wake.set()
 
+    def kick(self) -> None:
+        """Nudge the dispatcher to re-evaluate now (e.g. after the concurrency limit was raised)."""
+        self._wake.set()
+
     def _max_concurrent(self) -> int:
         return max(1, settings.max_concurrent_jobs)
 

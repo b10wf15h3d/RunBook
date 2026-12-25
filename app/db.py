@@ -12,9 +12,14 @@ from sqlalchemy.engine import Connection
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.config import settings
-from app.models import Activity
+from app.models import Activity, AppSetting
 
 log = logging.getLogger("runbook.db")
+
+# Portal-wide settings that can be changed live from the UI. The value is stored in the AppSetting table
+# and overrides the config.toml boot default, so a choice made in the app survives a restart.
+CONCURRENCY_KEY = "max_concurrent_jobs"
+MAX_CONCURRENCY = 20   # a sane ceiling, whatever is asked for
 
 settings.database.parent.mkdir(parents=True, exist_ok=True)
 engine = create_engine(
@@ -158,3 +163,33 @@ def log_activity(session: Session, engagement_id: int | None, action: str, detai
     engagement_id None means an app-wide event, shown on the App activity page."""
     session.add(Activity(engagement_id=engagement_id, action=action, detail=detail))
     session.commit()
+
+
+# --- portal-wide settings --------------------------------------------------------
+
+def get_app_setting(session: Session, key: str, default: str | None = None) -> str | None:
+    row = session.get(AppSetting, key)
+    return row.value if row else default
+
+
+def set_app_setting(session: Session, key: str, value) -> None:
+    row = session.get(AppSetting, key) or AppSetting(key=key)
+    row.value = str(value)
+    session.add(row)
+    session.commit()
+
+
+def clamp_concurrency(value) -> int:
+    try:
+        return max(1, min(MAX_CONCURRENCY, int(value)))
+    except (TypeError, ValueError):
+        return settings.max_concurrent_jobs
+
+
+def load_runtime_settings() -> None:
+    """Apply UI-set overrides (from the database) on top of the config.toml boot defaults. Called once
+    at startup, after init_db()."""
+    with session_scope() as session:
+        stored = get_app_setting(session, CONCURRENCY_KEY)
+    if stored is not None:
+        settings.max_concurrent_jobs = clamp_concurrency(stored)

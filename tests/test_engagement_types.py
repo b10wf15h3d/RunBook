@@ -220,9 +220,11 @@ def test_queued_job_refused_at_start_after_type_change(client, infra_module):
         fast()
 
 
-def test_queued_web_job_refused_when_its_target_is_no_longer_offered(client):
+def test_queued_web_job_refused_when_its_target_is_no_longer_offered(client, monkeypatch):
     """A web job queued on a target guessed from an in-scope IP can't start once the engagement
     becomes infrastructure, where nothing is guessed."""
+    # cap=1 so the second job stays queued (different host) and is refused when it's due to start.
+    monkeypatch.setattr("app.config.settings.max_concurrent_jobs", 1)
     slow()
     try:
         targets = "portal.example.test\n192.0.2.20"
