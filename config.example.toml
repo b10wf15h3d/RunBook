@@ -22,11 +22,11 @@ backup_dir = "backups"
 # How many backups to keep. When a new one is made, older ones beyond this are deleted.
 backup_keep = 10
 
-# How many jobs may run at once. The default of 1 keeps RunBook's one-at-a-time behaviour. Raise it
-# (2-3 is sensible on a 2-core box) to run scans against different hosts in parallel. One host is never
-# scanned by two jobs at once whatever this is, and a Nuclei (network) sweep always runs on its own, so
-# no single target is hit harder. Higher values mean more load on this box and the client's network.
-max_concurrent_jobs = 1
+# How many jobs may run at once, across different hosts. One host is never scanned by two jobs at once
+# whatever this is, and a Nuclei (network) sweep always runs on its own, so no single target is hit
+# harder. This is just the boot default — you can change it live from the Jobs tab (that choice is saved
+# and takes precedence). Higher values mean more load on this box and the client's network.
+max_concurrent_jobs = 3
 
 # Folders searched (not recursively) for .txt wordlists offered in the Feroxbuster panel.
 wordlist_dirs = [

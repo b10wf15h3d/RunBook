@@ -39,6 +39,9 @@ h1 { font-size: 18px; font-weight: 600; margin: 0; }
 .card-head { padding: 12px 16px; border-bottom: 1px solid var(--border); }
 .pad { padding: 12px 16px; margin: 0; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.conc-bar { margin: 2px 2px 10px; }
+.conc-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.conc-label select { padding: 3px 8px; font-size: 13px; }
 .spacer { flex: 1; }
 .muted { color: var(--text-2); }
 .small { font-size: 12px; }

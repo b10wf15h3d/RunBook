@@ -1405,6 +1405,14 @@
   // --- Jobs tab: the terminal, the queue and the history --------------------------
   function initJobs(engagementId) {
     initTab(engagementId, { onQueue: refreshContent });
+    const conc = document.getElementById("concurrency");
+    if (conc) conc.addEventListener("change", async () => {
+      try {
+        const r = await post("/settings/concurrency", { value: conc.value });
+        if (r && r.value) conc.value = String(r.value);
+        clearError(conc);
+      } catch (e) { showError(conc, e.message); }
+    });
     document.getElementById("refreshable").addEventListener("click", async (ev) => {
       const remove = ev.target.closest(".queue-remove");
       const stop = ev.target.closest(".queue-stop");

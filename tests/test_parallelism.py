@@ -5,8 +5,28 @@ import time
 
 import pytest
 
+from app.config import settings
+from app.db import CONCURRENCY_KEY, session_scope
 from app.jobs import EXCLUSIVE_HOST, runner
+from app.models import AppSetting
 from tests.test_app import client, make_engagement, wait_for  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def _isolate_concurrency():
+    """The whole suite shares one `settings` object and one database, and a TestClient startup reloads
+    the persisted concurrency override. Restore both after each test so nothing bleeds across tests."""
+    original = settings.max_concurrent_jobs
+    yield
+    settings.max_concurrent_jobs = original
+    try:   # the table only exists once a TestClient has run init_db(); some unit tests never do
+        with session_scope() as s:
+            row = s.get(AppSetting, CONCURRENCY_KEY)
+            if row:
+                s.delete(row)
+                s.commit()
+    except Exception:
+        pass
 
 
 class _Job:
@@ -58,13 +78,18 @@ def _run(client, eid, module, target):
     return client.post(f"/engagements/{eid}/modules/{module}/run", data={"target": target}).json()
 
 
-def test_default_runs_one_at_a_time(client, slow_tool, idle_runner):
+def test_default_is_three():
+    assert settings.max_concurrent_jobs == 3
+
+
+def test_cap_of_one_serialises(client, slow_tool, idle_runner, monkeypatch):
+    monkeypatch.setattr("app.config.settings.max_concurrent_jobs", 1)
     eid = make_engagement(client, name="Serial", scope="127.0.0.1\n127.0.0.2")
     a = _run(client, eid, "nmap", "127.0.0.1")
     b = _run(client, eid, "nmap", "127.0.0.2")
     try:
         peak, _, detail = _poll_running(client, eid, 2.5)
-        assert peak == 1, f"default must serialise; saw {detail}"
+        assert peak == 1, f"cap=1 must serialise even across hosts; saw {detail}"
         status = client.get(f"/engagements/{eid}/status").json()
         assert len(status["queued"]) == 1
     finally:
@@ -97,6 +122,44 @@ def test_never_two_jobs_on_the_same_host(client, slow_tool, idle_runner, monkeyp
         peak, _, detail = _poll_running(client, eid, 3.0)
         assert peak == 1, f"same host must never run two at once; saw {detail}"
         assert len(client.get(f"/engagements/{eid}/status").json()["queued"]) == 1
+    finally:
+        client.post("/stop-all")
+        wait_for(client, a["job_id"]); wait_for(client, b["job_id"])
+
+
+# --- the live concurrency control (/settings/concurrency) ---------------------------
+
+def test_concurrency_endpoint_sets_value_live(client):
+    assert client.post("/settings/concurrency", data={"value": "5"}).json()["value"] == 5
+    assert settings.max_concurrent_jobs == 5                       # the dispatcher reads this live
+    with session_scope() as s:                                    # and it's persisted
+        assert s.get(AppSetting, CONCURRENCY_KEY).value == "5"
+
+
+def test_concurrency_endpoint_clamps(client):
+    assert client.post("/settings/concurrency", data={"value": "999"}).json()["value"] == 20
+    assert client.post("/settings/concurrency", data={"value": "0"}).json()["value"] == 1
+
+
+def test_concurrency_override_is_loaded_on_start(client):
+    from app.db import load_runtime_settings
+    client.post("/settings/concurrency", data={"value": "6"})
+    settings.max_concurrent_jobs = 3        # pretend a fresh boot read config's default
+    load_runtime_settings()                 # startup should re-apply the saved override
+    assert settings.max_concurrent_jobs == 6
+
+
+def test_live_change_lets_queued_jobs_start(client, slow_tool, idle_runner, monkeypatch):
+    """Raising the limit mid-run starts a queued job on another host without a restart."""
+    monkeypatch.setattr("app.config.settings.max_concurrent_jobs", 1)
+    eid = make_engagement(client, name="Live raise", scope="127.0.0.1\n127.0.0.2")
+    a = _run(client, eid, "nmap", "127.0.0.1")
+    b = _run(client, eid, "nmap", "127.0.0.2")
+    try:
+        # At cap=1 only one runs; raising the cap should let the second start.
+        client.post("/settings/concurrency", data={"value": "2"})
+        peak, _, detail = _poll_running(client, eid, 4.0)
+        assert peak == 2, f"raising the cap should start the queued job; saw {detail}"
     finally:
         client.post("/stop-all")
         wait_for(client, a["job_id"]); wait_for(client, b["job_id"])

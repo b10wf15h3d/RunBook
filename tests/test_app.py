@@ -642,7 +642,8 @@ def uninstalled_module(client):
 def test_not_installed_warning_for_any_module(client, uninstalled_module):
     eid = make_engagement(client, name="Ghost check")
     page = client.get(f"/engagements/{eid}").text
-    panel = page.split('data-module="ghost"', 1)[1].split('class="panel"', 1)[0]
+    # Ghost is the last panel, so bound the region before the dock (whose live-job switcher is a <select>).
+    panel = page.split('data-module="ghost"', 1)[1].split('class="panel"', 1)[0].split('id="dock"', 1)[0]
     assert "Ghost isn't installed (ghost-tool isn't on PATH)" in panel
     assert '<a href="/tools">Install it from Tool check</a>' in panel
     assert panel.count("isn't installed (") == 1                           # one warning, not two
