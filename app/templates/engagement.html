@@ -248,4 +248,4 @@
     <button class="button solid" type="button" data-action="queue"></button></div>
 </dialog>
 {% endblock %}
-{% block scripts %}<script>RunBook.initEngagement({{ engagement.id }});</script>{% endblock %}
+{% block scripts %}<script nonce="{{ request.state.csp_nonce }}">RunBook.initEngagement({{ engagement.id }});</script>{% endblock %}

@@ -314,7 +314,7 @@ To move to a new box, install RunBook there, upload the backup on the Backups pa
 
 ## Tools and the services they cover
 
-RunBook has 48 tools. Infrastructure tools are offered for the services Nmap **identifies**, on any port: SSH on port 2222 is found just as well as on 22. The ports below are only the usual ones. A few tools that Nmap labels only by port (Elasticsearch and CouchDB answer over HTTP, so Nmap calls them `http`) are also offered by their well-known port number.
+RunBook has 58 tools. Infrastructure tools are offered for the services Nmap **identifies**, on any port: SSH on port 2222 is found just as well as on 22. The ports below are only the usual ones. A few tools that Nmap labels only by port (Elasticsearch and CouchDB answer over HTTP, so Nmap calls them `http`) are also offered by their well-known port number.
 
 ### Discovery
 
@@ -360,6 +360,7 @@ An IPv6 target (an address like `2001:db8::10`, or a `host:port` service on one)
 | | VNC | `vnc` | 5900 | Server info, desktop title and authentication bypass |
 | | Telnet | `telnet` | 23 | NTLM info and encryption support |
 | Mail | SMTP | `smtp`, `smtps`, `submission` | 25, 465, 587 | Extensions, STARTTLS, open relay and user enumeration |
+| | IMAP / POP3 | `imap`, `imaps`, `pop3`, `pop3s` | 110, 143, 993, 995 | Capabilities, STARTTLS/STLS, plaintext login and NTLM info |
 | | Mail DNS records | none: uses the domains in scope | – | MX, SPF, DMARC and DKIM records |
 | TLS services | testssl.sh | any identified service using TLS, or that can switch to it: mail, FTP, LDAP, XMPP, NNTP, PostgreSQL and MySQL | 21, 25, 110, 143, 389, 465, 587, 636, 993, 995 | Protocols, ciphers, certificate and TLS vulnerabilities |
 | Databases | MSSQL | `ms-sql-s`, `ms-sql-m` | 1433 | Server and NTLM info, empty passwords and the admin connection (DAC) |
@@ -370,19 +371,28 @@ An IPv6 target (an address like `2001:db8::10`, or a `host:port` service on one)
 | | Memcached | `memcached`, `memcache` | 11211 | Server statistics, and access without a login |
 | | CouchDB | `couchdb` | 5984 | Server stats, and databases listed without a login |
 | | Elasticsearch | `elasticsearch` | 9200 | A REST API reachable without a login, and its version |
+| | Oracle TNS | `oracle-tns` | 1521 | TNS listener version, and optional SID guessing |
+| | Cassandra | `cassandra` | 9042, 9160 | Cluster info and unauthenticated Thrift access |
+| Containers & orchestration | Container APIs | `docker`, `etcd`, `kubernetes` | 2375, 2376, 2379, 6443, 10250 | Exposure of Docker, Kubernetes and etcd control planes (safe read-only probe) |
 | Management | SNMP | `snmp` | 161/udp | System info, users, processes, interfaces and software |
+| | SNMP community sweep | `snmp` | 161/udp | Community-string sweep (snmp-brute) and SNMPv3 engine info |
 | | IPMI | `ipmi`, `asf-rmcp` | 623/udp | Version and the cipher zero authentication bypass |
 | | NetExec WinRM | `winrm`, `wsman`, `wsmans` | 5985, 5986 | Service detection and null-session check |
 | VoIP | SIP | `sip`, `sips` | 5060/udp | The service's presence and the SIP methods it accepts |
 | Printers | Printer | `jetdirect`, `printer`, `ipp`, `lpd` | 9100, 515, 631 | An exposed print service and its banner |
 | Name and time | DNS (dnsrecon) | `domain` | 53, 53/udp | A domain's records on that server, zone transfers and DNSSEC zone walking |
 | | NTP | `ntp` | 123/udp | Server info and monlist amplification |
-| VPN | ike-scan | `isakmp` | 500/udp | IKE endpoints, the settings they accept, and aggressive mode |
+| | NetBIOS name service | `netbios-ns` | 137/udp | NetBIOS name, workgroup/domain and MAC address (nbstat) |
+| | mDNS / DNS-SD | `mdns`, `zeroconf` | 5353/udp | Services an exposed mDNS responder advertises |
+| VPN | ike-scan | `isakmp` | 500/udp | IKEv1 main and aggressive mode, IKEv2 detection, and fingerprinting |
+| | VPN appliance | `openvpn`, `pptp`, `l2tp` | 1194, 1723, 4433, 10443 | SSL-VPN gateway fingerprinting (Fortinet/Pulse/Citrix/…) and OpenVPN/PPTP/L2TP detection |
 | File sharing | SMB (enum4linux-ng) | `microsoft-ds`, `netbios-ssn` | 139, 445 | Shares, users, groups, password policy and OS info |
 | | NetExec SMB | `microsoft-ds`, `netbios-ssn` | 139, 445 | Null sessions and known vulnerabilities |
 | | FTP | `ftp`, `ftps` | 21, 990 | Anonymous login, banner, bounce and known vulnerabilities |
 | | NetExec FTP | `ftp`, `ftps` | 21, 990 | Anonymous login |
 | | NetExec NFS | `nfs`, `rpcbind` | 111, 2049 | Shares and root escape |
+| | rpcbind / portmapper | `rpcbind`, `portmapper`, `sunrpc` | 111 | The ONC-RPC programs a portmapper advertises (rpcinfo) |
+| | TFTP | `tftp` | 69/udp | A reachable TFTP service and readable common files (tftp-enum) |
 | | Rsync | `rsync` | 873 | Shared folders |
 | Directory | LDAP | `ldap`, `ldapssl`, `globalcatldap`, `globalcatldapssl` | 389, 636, 3268, 3269 | Root DSE and anonymous search |
 

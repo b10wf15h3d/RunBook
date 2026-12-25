@@ -102,4 +102,4 @@
 </div>
 </div>
 {% endblock %}
-{% block scripts %}<script>RunBook.initFindings({{ engagement.id }});</script>{% endblock %}
+{% block scripts %}<script nonce="{{ request.state.csp_nonce }}">RunBook.initFindings({{ engagement.id }});</script>{% endblock %}

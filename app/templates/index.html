@@ -72,4 +72,4 @@
   </form>
 </dialog>
 {% endblock %}
-{% block scripts %}<script>RunBook.initIndex();</script>{% endblock %}
+{% block scripts %}<script nonce="{{ request.state.csp_nonce }}">RunBook.initIndex();</script>{% endblock %}

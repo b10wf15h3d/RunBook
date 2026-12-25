@@ -50,5 +50,5 @@
 {% endblock %}
 {% block scripts %}
 <script src="{{ asset('map.js') }}"></script>
-<script>RunBook.initTab({{ engagement.id }}, () => RunBookMap.reload()); RunBookMap.init({{ engagement.id }}, {{ engagement.name|tojson }});</script>
+<script nonce="{{ request.state.csp_nonce }}">RunBook.initTab({{ engagement.id }}, () => RunBookMap.reload()); RunBookMap.init({{ engagement.id }}, {{ engagement.name|tojson }});</script>
 {% endblock %}

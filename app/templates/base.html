@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}RunBook{% endblock %}</title>
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
   // Apply a saved theme before the page draws, so it doesn't flash the wrong colours.
   try { var t = localStorage.getItem("runbook-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
 </script>
@@ -15,7 +15,7 @@
 <header class="topbar">
   <a class="brand" href="/">RunBook</a>
   {% if engagement and engagements %}
-  <select class="engagement-switch" aria-label="Engagement" onchange="location.href='/engagements/'+this.value">
+  <select class="engagement-switch" id="engagement-switch" aria-label="Engagement" data-base="/engagements/">
     {% for e in engagements %}
     <option value="{{ e.id }}" {% if e.id == engagement.id %}selected{% endif %}>{{ e.name }}{% if e.client %} · {{ e.client }}{% endif %}</option>
     {% endfor %}

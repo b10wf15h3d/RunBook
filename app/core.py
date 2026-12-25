@@ -30,6 +30,22 @@ def engagement_type(engagement: Engagement) -> str:
     return engagement.kind if engagement.kind in ENGAGEMENT_TYPES else "web"
 
 
+def _request_cache(session: Session) -> dict:
+    """A cache tied to one database Session, so results that depend only on the database can be reused
+    within a single request. A Session is created per request (get_session / session_scope), so this is
+    request-scoped and never serves a stale answer to a later request. Rendering the Run tab calls
+    target_choices() and detected_tech() dozens of times with the same arguments (once per panel, plus
+    again in web_url_choices() and left_out()); memoising them here is most of the page's cost."""
+    cache = getattr(session, "_rb_cache", None)
+    if cache is None:
+        cache = {}
+        try:
+            session._rb_cache = cache
+        except (AttributeError, TypeError):
+            pass   # if the Session won't take the attribute, every call just recomputes as before
+    return cache
+
+
 def module_allowed(engagement: Engagement, module: Module) -> bool:
     """Does the module belong to one of the groups this engagement's type offers (and, if it names
     engagement types, is this one of them)?"""
@@ -122,6 +138,10 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
     in-scope web services, but nothing is guessed: no http:// or https:// on in-scope hosts or IPs.
     Service modules are offered host:port for each in-scope service where Nmap identified one of
     the module's service names. The scope is never rescanned to find them."""
+    cache = _request_cache(session).setdefault("target_choices", {})
+    ckey = (engagement.id, module.id)
+    if ckey in cache:
+        return list(cache[ckey])   # a copy, so a caller can't mutate the cached list
     entries = scope_entries(session, engagement.id)
     guess_urls = engagement_type(engagement) == "web"   # http(s):// on in-scope hosts and IPs
     seen: dict[str, None] = {}   # in order, without repeats
@@ -162,9 +182,9 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
         for url in found:
             add(url)
         seen = {t: None for t in seen if cms_for_target(t, found)}
-    if module.sweep and seen:
-        return [SWEEP_TARGET, *seen]   # one target for all of them first
-    return list(seen)
+    result = [SWEEP_TARGET, *seen] if (module.sweep and seen) else list(seen)  # sweep target first
+    cache[ckey] = result
+    return list(result)
 
 
 def web_url_choices(session: Session, engagement: Engagement) -> list[str]:
@@ -206,6 +226,9 @@ def detected_tech(session: Session, engagement_id: int) -> dict[str, dict[str, s
     WhatWeb's are recorded on the URL it was run against and on the URL it reported (which differs
     after a redirect). httpx's are recorded on the discovered web service it probed."""
     from app.models import Finding
+    cache = _request_cache(session).setdefault("detected_tech", {})
+    if engagement_id in cache:
+        return cache[engagement_id]
     found: dict[str, dict[str, set[str]]] = {}
 
     def record(url: str, names: set[str], source: str) -> None:
@@ -229,6 +252,7 @@ def detected_tech(session: Session, engagement_id: int) -> dict[str, dict[str, s
     for svc in session.exec(select(Service).where(Service.engagement_id == engagement_id, Service.url != "",
                                                   Service.probe_tech != "")):
         record(svc.url, _tech_names(svc.probe_tech, ","), "httpx")
+    cache[engagement_id] = found
     return found
 
 
@@ -280,7 +304,7 @@ def cms_notes(session: Session, engagement: Engagement, module: Module) -> dict[
 
 
 CMS_LABELS = {"wordpress": "WordPress", "drupal": "Drupal", "joomla": "Joomla", "silverstripe": "SilverStripe",
-              "moodle": "Moodle"}
+              "moodle": "Moodle", "magento": "Magento", "typo3": "TYPO3", "ghost": "Ghost"}
 
 
 def service_at(session: Session, engagement_id: int, target: str,

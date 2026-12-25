@@ -22,7 +22,7 @@
     <span class="pill verdict-{{ {'running': 'active', 'done': 'ok', 'failed': 'fail'}[installer.status] }}">{{ {'running': 'Running', 'done': 'Done' if caps else 'Installed', 'failed': 'Failed'}[installer.status] }}</span>
     <span class="muted small">Started {{ installer.started.strftime('%H:%M:%S') }}{% if installer.finished %}, finished {{ installer.finished.strftime('%H:%M:%S') }}{% endif %}. Log saved to <span class="mono">{{ installer.log_path }}</span></span>
   </div>
-  <pre class="console" id="install-output">{{ installer.lines|join('\n') }}</pre>
+  <pre class="console" id="install-output" data-lines="{{ installer.lines|length }}" data-running="{{ '1' if installer.running else '' }}">{{ installer.lines|join('\n') }}</pre>
 </section>
 {% endif %}
 
@@ -81,14 +81,30 @@
 {% endif %}
 {% endblock %}
 {% block scripts %}
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
 document.querySelectorAll(".copy-command").forEach((btn) => btn.addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(btn.dataset.command); btn.textContent = "Copied"; }
   catch (e) { btn.textContent = "Select and copy"; }
   setTimeout(() => { btn.textContent = "Copy"; }, 1500);
 }));
+// Stream a running install's output live (like a job), instead of reloading the whole page.
 const out = document.getElementById("install-output");
-if (out) out.scrollTop = out.scrollHeight;
-{% if installer.running %}setTimeout(() => location.reload(), 2000);{% endif %}
+if (out) {
+  out.scrollTop = out.scrollHeight;
+  if (out.dataset.running) {
+    const start = parseInt(out.dataset.lines || "0", 10) || 0;
+    const source = new EventSource("/tools/install-stream?after=" + start);
+    source.onmessage = (ev) => {
+      out.textContent += (out.textContent ? "\n" : "") + JSON.parse(ev.data);
+      out.scrollTop = out.scrollHeight;
+    };
+    source.addEventListener("end", () => {
+      source.close();
+      // The install finished: reload once to refresh tool versions and Install buttons.
+      setTimeout(() => location.reload(), 400);
+    });
+    source.onerror = () => { /* the browser reconnects automatically */ };
+  }
+}
 </script>
 {% endblock %}

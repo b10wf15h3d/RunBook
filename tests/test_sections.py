@@ -69,7 +69,8 @@ def test_sections_follow_what_nmap_found(client):
     mail = section(page, "mail")
     assert 'data-panel="smtp"' in mail
     # Tools with nothing to test are listed on one line, with the reason, and don't count towards progress
-    assert "Not applicable (1)" in mail and 'data-module="mail-dns"' in mail and 'data-panel="mail-dns"' not in mail
+    # Mail DNS records (needs a domain) and IMAP/POP3 (no imap/pop3 service here) have nothing to test.
+    assert "Not applicable (2)" in mail and 'data-module="mail-dns"' in mail and 'data-panel="mail-dns"' not in mail
     assert "Not applicable (4)" in remote and "Nmap hasn&#39;t identified an in-scope RDP service" in remote
     assert "2525/tcp smtp" in mail and "2587/tcp smtp" in mail and "3 services on 1 host" in mail
     assert 'data-panel="testssl:services"' in section(page, "tls")
@@ -78,7 +79,7 @@ def test_sections_follow_what_nmap_found(client):
     assert "Nmap found 3 kinds of service." in group and "<strong>0 of 4</strong> applicable tools run" in group
     # Kinds of service Nmap didn't find are summarised, with a hint for UDP ones
     assert "Not found by Nmap" in group and "Databases" in group
-    assert "Management (SNMP, IPMI, NetExec WinRM): run Nmap UDP" in group
+    assert "Management (SNMP, IPMI, SNMP community sweep, NetExec WinRM): run Nmap UDP" in group
 
 
 def test_progress_badges_after_jobs(client):
