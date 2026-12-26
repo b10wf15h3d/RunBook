@@ -89,3 +89,53 @@ def test_new_optional_columns_stay_empty_for_existing_rows(tmp_path, monkeypatch
     with engine.connect() as conn:
         row = conn.execute(text("SELECT probe_live, probe_status, probe_title, probed_at FROM service")).one()
     assert tuple(row) == (None, None, "", None)
+
+
+# --- connection pool: SQLite must not sit behind a bounded QueuePool ----------------------------
+#
+# The field crash was sqlalchemy.exc.TimeoutError: "QueuePool limit of size 5 overflow 10 reached".
+# Under WAL, writers still serialise, and a connection waiting on the write lock holds its pooled slot
+# for up to busy_timeout (30s); a burst of concurrent writers can pin all 15 slots and every further
+# query times out. NullPool removes the ceiling.
+import threading
+
+from sqlalchemy.pool import NullPool
+from sqlmodel import Session, text
+
+
+def test_engine_uses_nullpool():
+    assert isinstance(db.engine.pool, NullPool), "SQLite engine must use NullPool, not a bounded QueuePool"
+
+
+def test_many_overlapping_connections_do_not_exhaust():
+    """Hold more simultaneous sessions than the old pool (5 + 10 = 15) allowed. With NullPool they all
+    open; a bounded QueuePool would block the 16th checkout until it timed out and raised TimeoutError."""
+    count = 25
+    ready = threading.Barrier(count + 1, timeout=30)
+    release = threading.Event()
+    errors: list[Exception] = []
+
+    def worker() -> None:
+        try:
+            with Session(db.engine) as session:
+                session.exec(text("SELECT 1"))
+                ready.wait()            # all workers hold a live connection at the same moment
+                release.wait(timeout=30)
+                session.exec(text("SELECT 1"))
+        except Exception as exc:        # noqa: BLE001 - the point is to catch pool TimeoutError
+            errors.append(exc)
+            try:
+                ready.wait()
+            except threading.BrokenBarrierError:
+                pass
+
+    threads = [threading.Thread(target=worker) for _ in range(count)]
+    for thread in threads:
+        thread.start()
+    try:
+        ready.wait()                    # proves all 25 connections were checked out together
+    finally:
+        release.set()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not errors, f"opening {count} overlapping connections failed: {errors[0]!r}"
