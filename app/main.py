@@ -1078,6 +1078,16 @@ def job_page(job_id: int, request: Request, session: Session = Depends(get_sessi
                 session_checks=checks)
 
 
+def _job_stream_state(job_id: int) -> tuple[str, str, str]:
+    """Read a job's status/summary for the live stream. Run in a worker thread (see stream_job) so the
+    blocking SQLite read stays off the event loop."""
+    with session_scope() as session:
+        job = session.get(Job, job_id)
+        if not job:
+            return "missing", "", ""
+        return job.status, job.summary, job.parse_status
+
+
 @app.get("/jobs/{job_id}/stream")
 async def stream_job(job_id: int, request: Request):
     async def events():
@@ -1085,17 +1095,16 @@ async def stream_job(job_id: int, request: Request):
         while True:
             if await request.is_disconnected():
                 return
-            new = runner.lines(job_id, index)
+            # runner.lines() and the job-status read are blocking (log buffer/file and SQLite). Run them in
+            # a worker thread: there is one of these streams per open live log, and doing the work inline
+            # would block the single event loop that serves every other request on the portal.
+            new = await asyncio.to_thread(runner.lines, job_id, index)
             for line in new:
                 yield f"data: {json.dumps(line)}\n\n"
             index += len(new)
-            with session_scope() as session:
-                job = session.get(Job, job_id)
-                status = job.status if job else "missing"
-                summary = job.summary if job else ""
-                parse_status = job.parse_status if job else ""
+            status, summary, parse_status = await asyncio.to_thread(_job_stream_state, job_id)
             if status not in ACTIVE:
-                for line in runner.lines(job_id, index):
+                for line in await asyncio.to_thread(runner.lines, job_id, index):
                     yield f"data: {json.dumps(line)}\n\n"
                 payload = json.dumps({"status": status, "summary": summary, "parse_status": parse_status})
                 yield f"event: end\ndata: {payload}\n\n"

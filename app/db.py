@@ -9,6 +9,7 @@ from typing import Callable, Iterator
 
 from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import Connection
+from sqlalchemy.pool import NullPool
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.config import settings
@@ -25,6 +26,17 @@ settings.database.parent.mkdir(parents=True, exist_ok=True)
 engine = create_engine(
     f"sqlite:///{settings.database}",
     connect_args={"check_same_thread": False, "timeout": 30},
+    # No connection pool. SQLAlchemy's default QueuePool caps live connections at 15 (5 + 10 overflow),
+    # and that ceiling is the wrong fit for this app on SQLite. The job-runner threads, the dispatcher and
+    # the browser's pollers and live-log streams all open sessions at once, and because WAL still serialises
+    # writers, a connection waiting on the write lock holds its pooled slot for up to busy_timeout (30s). A
+    # burst of concurrent writers on slow disk (e.g. a Docker bind mount) can therefore pin all 15 slots for
+    # 30s, and every further query fails with "QueuePool limit ... reached, connection timed out". A SQLite
+    # connection is cheap to open and pooling buys it nothing, so NullPool just opens one per checkout and
+    # closes it on return: no ceiling to exhaust. Writers still serialise, but they wait on SQLite's own lock
+    # (busy_timeout) rather than deadlocking on connection checkout. The connect-time PRAGMAs below run on
+    # every new connection, which is exactly what we want.
+    poolclass=NullPool,
 )
 
 
