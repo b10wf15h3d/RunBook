@@ -578,6 +578,21 @@ def queued_job_check(session: Session, engagement: Engagement, module: Module, t
                                                                                          command)
 
 
+def running_job_check(entries: list[ScopeEntry], engagement: Engagement, module: Module | None, target: str,
+                      command: list[str]) -> str:
+    """Why a job that is running may no longer touch what it is scanning: scope and dates only. "" if it may."""
+    if module and module.sweep and target == SWEEP_TARGET:
+        for member in sweep_command_members(command):
+            result = check_target(engagement, entries, member)
+            if not result.allowed:
+                return f"{member}: {result.reason}"
+        return ""
+    result = check_target(engagement, entries, target)
+    if not result.allowed:
+        return result.reason
+    return check_command_targets(engagement, entries, module, command) if module else ""
+
+
 def web_services_on(session: Session, engagement_id: int, target: str) -> list[str]:
     """In-scope web service URLs already discovered on a host, IP or network target."""
     try:
@@ -685,7 +700,20 @@ def create_job(session: Session, engagement: Engagement, module: Module, target:
     log_activity(session, engagement.id, "job queued",
                  f"Job #{job.id} {module.name} on {job.target}" + (f" as {profile.name}" if profile else "")
                  + f": {command_text(prepared.command)}")
+    question = module.confirmation(prepared.options)
+    if question:
+        log_activity(session, engagement.id, "exploitation confirmed",
+                     f"Job #{job.id} {module.name} on {job.target}. You were asked: {question} You said yes.")
     return job
+
+
+def needs_confirmation(module: Module, submitted: dict[str, str], confirmed: str) -> str:
+    """The question still to be answered before these options may run, or ""."""
+    try:
+        options = module.resolve_options(submitted, allow_missing=True)
+    except ValueError:
+        return ""      # not a valid request: create_job says why
+    return "" if confirmed == "yes" else module.confirmation(options)
 
 
 @dataclass

@@ -3,6 +3,7 @@
 {% block tabs %}{% include "_tabs.html" %}{% endblock %}
 {% block dock %}{% include "_dock.html" %}{% endblock %}
 {% block content %}
+<h1 class="sr-only">{{ engagement.name }}: Map</h1>
 <section class="card table-card">
   <div class="filters" id="map-filters">
     <button class="chip on" type="button" data-proto="tcp" aria-pressed="true">TCP</button>
@@ -13,6 +14,8 @@
       <option value="spider">Layout: spider</option>
       <option value="subnet">Layout: grouped by subnet</option>
     </select>
+    <input type="search" id="map-find" list="map-host-list" placeholder="Find a host" aria-label="Find a host">
+    <datalist id="map-host-list"></datalist>
     <span class="spacer"></span>
     <button class="button small-button" type="button" id="map-svg">Download SVG</button>
     <button class="button small-button" type="button" id="map-png">Download PNG</button>
@@ -20,7 +23,7 @@
 </section>
 <div class="mapwrap">
   <section class="card map-canvas" id="map-canvas">
-    <svg id="map-svg-el" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Map of hosts and their open ports"></svg>
+    <svg id="map-svg-el" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Map of hosts and their open ports"></svg>
     <div class="map-zoom">
       <button class="button" type="button" data-zoom="in" title="Zoom in" aria-label="Zoom in">+</button>
       <button class="button" type="button" data-zoom="out" title="Zoom out" aria-label="Zoom out">−</button>
@@ -42,7 +45,7 @@
       <div class="lg"><span class="sw sw-guess"></span>Named from the port number only (?)</div>
       <div class="lg"><span class="ln"></span>TCP <span class="ln ln-dash"></span>UDP</div>
       <div class="lg"><span class="badge">2</span>Findings on that port (not info, not false positives)</div>
-      <p class="muted small">Drag to pan, scroll to zoom.</p>
+      <p class="muted small" id="map-hint">Drag to pan, scroll to zoom.</p>
     </section>
   </aside>
 </div>

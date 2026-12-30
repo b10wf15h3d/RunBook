@@ -6,6 +6,7 @@
 #   bash setup.sh --no-tools      only set up RunBook itself, not the testing tools
 #   bash setup.sh --skip-tests    don't run the test suite at the end
 #   bash setup.sh --sudo-rule     add the Tool check install rule without asking (see below)
+#   bash setup.sh --sudo-nmap     also let nmap run as root without a password, which amounts to full root
 #   bash setup.sh --nmap-caps     give nmap raw socket capabilities without asking (for UDP and SYN scans)
 #
 # What it does, on a fresh Kali build:
@@ -19,13 +20,14 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 
-ASSUME_YES=0; INSTALL_TOOLS=1; RUN_TESTS=1; SUDO_RULE=ask; NMAP_CAPS=ask
+ASSUME_YES=0; INSTALL_TOOLS=1; RUN_TESTS=1; SUDO_RULE=ask; SUDO_NMAP=ask; NMAP_CAPS=ask
 for arg in "$@"; do
   case $arg in
     -y|--yes) ASSUME_YES=1 ;;
     --no-tools) INSTALL_TOOLS=0 ;;
     --skip-tests) RUN_TESTS=0 ;;
     --sudo-rule) SUDO_RULE=yes ;;
+    --sudo-nmap) SUDO_RULE=yes; SUDO_NMAP=yes ;;
     --nmap-caps) NMAP_CAPS=yes ;;
     -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (see bash setup.sh --help)"; exit 2 ;;
@@ -241,11 +243,23 @@ if [[ -f $RULE ]]; then
   fi
   [[ $rule_state == current ]] && ok "sudo rule for Tool check installs ($RULE)"
 fi
-if [[ $rule_state != current ]]; then
-  if [[ $rule_state == outdated ]]; then verb=Update; done_word=updated; else verb=Add; done_word=added; fi
-  add_rule=0
+# Does the rule already let nmap itself run as root (with any options)?
+has_nmap=0
+[[ -n $NMAP_BIN && -f $RULE ]] && sudo grep -qE -- "(NOPASSWD:|,) *$NMAP_BIN(,|\$)" "$RULE" 2>/dev/null && has_nmap=1
+write_rule=0
+[[ $rule_state != current ]] && write_rule=1
+# An explicit option changes a rule that is otherwise up to date: --sudo-rule takes nmap out, --sudo-nmap adds it.
+if [[ $SUDO_RULE == yes && $rule_state == current ]]; then
+  [[ $SUDO_NMAP == yes && $has_nmap == 0 ]] && write_rule=1
+  [[ $SUDO_NMAP != yes && $has_nmap == 1 ]] && write_rule=1
+fi
+rule_written=0
+if (( write_rule )); then
+  if [[ $rule_state == missing ]]; then verb=Add; done_word=added; else verb=Update; done_word=updated; fi
+  add_rule=0; add_nmap=0
   if [[ $SUDO_RULE == yes ]]; then
     add_rule=1
+    [[ $SUDO_NMAP == yes ]] && add_nmap=1
   elif [[ -t 0 ]] && (( ! ASSUME_YES )); then
     step "Installing tools from RunBook (optional)"
     if [[ $rule_state == outdated ]]; then
@@ -258,9 +272,17 @@ if [[ $rule_state != current ]]; then
     echo "    apt-get update"
     echo "    apt-get install -y <one of: $PACKAGES>"
     [[ -n $NMAP_BIN ]] && echo "    setcap $CAPS $NMAP_BIN   (to restore nmap's capabilities after an update)"
-    [[ -n $NMAP_BIN ]] && echo "    nmap ...                 (fallback for UDP and SYN scans when capabilities aren't set)"
     read -r -p "  $verb the rule? [y/N] " answer
     [[ $answer =~ ^[Yy]$ ]] && add_rule=1
+    if (( add_rule )) && [[ -n $NMAP_BIN ]]; then
+      echo
+      echo "  A separate choice. When nmap's capabilities aren't set, RunBook can run UDP and SYN scans through"
+      echo "  sudo instead. That needs nmap in the rule with any options, and nmap can run scripts, so it is the"
+      echo "  same as giving $(id -un), and anything running as $(id -un), full root access without a password."
+      echo "  Setting nmap's capabilities does those scans without it."
+      read -r -p "  Let nmap run as root without a password? [y/N] " answer
+      [[ $answer =~ ^[Yy]$ ]] && add_nmap=1
+    fi
   elif [[ $rule_state == outdated ]]; then
     warn "$RULE doesn't cover the newer tools. Run: bash setup.sh --sudo-rule"
   fi
@@ -270,18 +292,23 @@ if [[ $rule_state != current ]]; then
     for p in $PACKAGES; do cmds+=", $apt install -y $p"; done
     # Commas inside a command's arguments must be escaped in sudoers.
     [[ -n $NMAP_BIN ]] && cmds+=", $SETCAP ${CAPS//,/\\,} $NMAP_BIN"
-    # Allow sudo nmap as a fallback for UDP and SYN scans when capabilities aren't set.
-    [[ -n $NMAP_BIN ]] && cmds+=", $NMAP_BIN"
+    # sudo nmap, the fallback for UDP and SYN scans, only when asked for: it amounts to full root.
+    (( add_nmap )) && [[ -n $NMAP_BIN ]] && cmds+=", $NMAP_BIN"
     tmp=$(mktemp)
     echo "$(id -un) ALL=(root) NOPASSWD: $cmds" > "$tmp"
     if sudo visudo -cf "$tmp" >/dev/null; then
       sudo install -m 0440 -o root -g root "$tmp" "$RULE"
       ok "$done_word $RULE (remove it any time with: sudo rm $RULE)"
+      rule_written=1
+      (( has_nmap && ! add_nmap )) && warn "nmap was taken out of the sudo rule. UDP and SYN scans now need its capabilities (bash setup.sh --nmap-caps)"
     else
       warn "the sudo rule didn't validate, so it wasn't changed"
     fi
     rm -f "$tmp"
   fi
+fi
+if (( has_nmap && ! rule_written )) && [[ $SUDO_NMAP != yes ]]; then
+  warn "$RULE lets nmap run as root without a password, which amounts to full root access. Take it out with: bash setup.sh --sudo-rule"
 fi
 
 # --- 6. Tests --------------------------------------------------------------------------------

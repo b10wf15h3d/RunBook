@@ -420,6 +420,14 @@
     // The exact command is one hover away while the tool is closed.
     function showRunTitle(reason) { runBtn.title = reason || "Runs: " + preview.textContent; }
     const canRun = () => blockedBox.children.length === 0 && notInstalled.hidden;
+    let question = "";     // what must be answered yes before these options run (see Module.confirmation)
+    // Asks it, and adds the answer to what is sent. False means don't run.
+    const confirmed = (data) => {
+      if (!question) return true;
+      if (!confirm(question)) return false;
+      data.confirmed = "yes";
+      return true;
+    };
     const scopeState = panel.querySelector(".scope-state");
     const runBtn = panel.querySelector(".run");
     const runError = panel.querySelector(".run-error");
@@ -469,6 +477,7 @@
           }
         }
         preview.textContent = data.command;
+        question = data.confirm;
         showAuthChoices(data.auth_choices, data.auth);
         warnings.innerHTML = data.warnings.map((w) => '<div class="note">' + esc(w) + "</div>").join("");
         showWarnCount();
@@ -499,6 +508,7 @@
       if (!chosen) return;
       if (choose) data.targets = chosen.join("\n");
       else { data.expected_count = chosen.length; data.expected_targets = chosen.join("\n"); }
+      if (!confirmed(data)) return;
       runError.textContent = "";
       btn.disabled = true;
       const label = btn.textContent;
@@ -533,6 +543,7 @@
         const optData = {};
         for (const [k, v] of Object.entries(data)) optData[k] = v;
         optData.expected_command = preview.textContent;
+        if (!confirmed(optData)) return;
         const res = await post("/engagements/" + engagement + "/modules/" + moduleId + "/run", optData);
         if (!res.matches_preview) {
           runError.textContent = "Note: the queued command differs from the preview. Check the job page.";
@@ -846,10 +857,14 @@
     const picks = () => [...root.querySelectorAll("input.pick")];
     const chosen = () => picks().filter((c) => c.checked);
     const groups = [...root.querySelectorAll(".finding-group")];
+    const all = root.querySelector("#bulk-all");     // only there when the matches run over more than one page
+    let everywhere = null;      // { ids, issues } once every match, on every page, is selected
     const update = () => {
-      const n = chosen().length;
+      const n = everywhere ? everywhere.issues : chosen().length;
       bar.hidden = n === 0;
       root.querySelector("#bulk-count").textContent = n;
+      root.querySelector("#bulk-scope").textContent = everywhere ? ", across all pages" : "";
+      if (all) all.hidden = !!everywhere;
       picks().forEach((c) => c.closest("tr").classList.toggle("picked", c.checked));
       groups.forEach((g) => {
         const all = [...g.querySelectorAll("input.pick")], on = all.filter((c) => c.checked).length;
@@ -858,23 +873,41 @@
         box.indeterminate = on > 0 && on < all.length;
       });
     };
-    picks().forEach((c) => c.addEventListener("change", update));
+    // Ticking or unticking anything goes back to what's ticked on this page
+    const own = () => { everywhere = null; update(); };
+    const clear = () => { picks().forEach((c) => { c.checked = false; }); own(); };
+    picks().forEach((c) => c.addEventListener("change", own));
     groups.forEach((g) => g.querySelector(".select-group").addEventListener("change", (ev) => {
       g.querySelectorAll("input.pick").forEach((c) => { c.checked = ev.target.checked; });
-      update();
+      own();
     }));
-    root.querySelector("#bulk-clear").addEventListener("click", () => { picks().forEach((c) => { c.checked = false; }); update(); });
+    root.querySelector("#bulk-clear").addEventListener("click", clear);
+    if (all) all.addEventListener("click", async () => {
+      try {
+        const res = await fetch(location.pathname + "/matching" + location.search);
+        if (!res.ok) throw new Error("Request failed (" + res.status + ")");
+        everywhere = await res.json();
+        picks().forEach((c) => { c.checked = true; });
+        clearError(all);
+        update();
+      } catch (e) { showError(all, "Couldn't select them. " + e.message); }
+    });
     const apply = (id, field, show) => {
       const sel = root.querySelector(id);
       sel.addEventListener("change", async () => {
         const boxes = chosen(), value = sel.value, label = sel.options[sel.selectedIndex].text;
+        const whole = everywhere;
         sel.value = "";
         if (!value || !boxes.length) return;
+        if (whole && !confirm("Set " + field + " to “" + label + "” on all " + whole.issues +
+                              " matching issues, on every page?")) return;
+        const ids = whole ? whole.ids.join(",") : boxes.map((c) => c.value).join(",");
         try {
-          await post("/engagements/" + bulkEngagement + "/findings/bulk", { ids: boxes.map((c) => c.value).join(","), [field]: value });
+          await post("/engagements/" + bulkEngagement + "/findings/bulk", { ids, [field]: value });
           boxes.forEach((c) => show(c.closest("tr").querySelector("select." + field), value));
           clearError(sel);
-          saved("✓ " + boxes.length + " set to " + label);
+          saved("✓ " + (whole ? whole.issues : boxes.length) + " set to " + label);
+          if (whole) { clear(); await refreshContent(); }     // pages other than this one changed too
         } catch (e) { showError(sel, "Not saved. " + e.message); }
       });
     };
@@ -924,8 +957,14 @@
   }
 
   // Triage from the keyboard. Keys do nothing while you're typing, in a menu or with Ctrl, Alt or Cmd held.
+  // Single letters and digits can be turned off, for anyone who'd set them off by accident (speech input does).
   function bindShortcuts() {
     const help = document.getElementById("shortcuts");
+    const toggle = document.getElementById("single-keys");
+    try { toggle.checked = localStorage.getItem("runbook-single-keys") !== "off"; } catch (e) { /* stays on */ }
+    toggle.addEventListener("change", () => {
+      try { localStorage.setItem("runbook-single-keys", toggle.checked ? "on" : "off"); } catch (e) { /* this page only */ }
+    });
     document.addEventListener("click", (ev) => { if (ev.target.id === "shortcuts-button") help.showModal(); });
     const rows = () => [...document.querySelectorAll("tr.issue")];
     let current = null;
@@ -952,6 +991,7 @@
     document.addEventListener("keydown", (ev) => {
       const on = document.activeElement;
       if (ev.ctrlKey || ev.altKey || ev.metaKey || document.querySelector("dialog[open]")) return;
+      if (!toggle.checked && ev.key.length === 1) return;
       if (on && (/^(INPUT|SELECT|TEXTAREA|BUTTON|A|SUMMARY)$/.test(on.tagName) || on.id === "live-output" || on.id === "dock-grip")) return;
       const key = ev.key.toLowerCase(), all = rows();
       if (current && !current.isConnected) current = document.getElementById(current.id);
@@ -1509,6 +1549,8 @@
   function initJobs(engagementId) {
     initTab(engagementId, { onQueue: refreshContent });
     document.getElementById("refreshable").addEventListener("click", async (ev) => {
+      const again = ev.target.closest(".run-check-again");
+      if (again) { await runCheckAgain(engagementId, again); return; }
       const remove = ev.target.closest(".queue-remove");
       const stop = ev.target.closest(".queue-stop");
       const btn = remove || stop;
@@ -1518,6 +1560,21 @@
       try { await post("/jobs/" + btn.dataset.id + path); await refreshContent(); }
       catch (e) { btn.disabled = false; await refreshContent(); showError(document.getElementById("live-title"), e.message); }
     });
+  }
+
+  // The "Needs check" list: the same tools, targets and options, queued again after a yes.
+  async function runCheckAgain(engagementId, btn) {
+    const n = Number(btn.dataset.count);
+    if (!confirm("Queue " + (n === 1 ? "this job" : "these " + n + " jobs") + " again, with the same targets and options?")) return;
+    btn.disabled = true;
+    const note = document.getElementById("run-check-note");
+    try {
+      const res = await post("/engagements/" + engagementId + "/jobs/run-check-again", { ids: btn.dataset.ids });
+      note.textContent = "Queued " + res.count + " job" + (res.count === 1 ? "" : "s") + "." +
+        (res.skipped.length ? "\nNot queued:\n" + res.skipped.join("\n") : "");
+      note.hidden = false;
+      await refreshContent();
+    } catch (e) { btn.disabled = false; showError(btn, e.message); }
   }
 
   // --- job page -----------------------------------------------------------------

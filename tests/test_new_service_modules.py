@@ -51,7 +51,7 @@ def test_commands_are_scoped_to_the_service_port():
     assert "couchdb-databases" not in safe[safe.index("--script") + 1]
     # Elasticsearch adds -sV for a robust version.
     es = elasticsearch.build_command("10.0.0.5:9200", elasticsearch.resolve_options({}), Context())
-    assert "-sV" in es and es[es.index("--script") + 1] == "+http-get"
+    assert "-sV" in es and es[es.index("--script") + 1].endswith("tools/nse/runbook-http-root.nse")
 
 
 def test_ipv6_targets_add_dash_6():
@@ -91,7 +91,7 @@ def test_couchdb_lists_databases_without_auth(tmp_path):
     r = parse(tmp_path, couchdb, 5984,
               '<port protocol="tcp" portid="5984"><state state="open"/>'
               '<script id="couchdb-stats" output="version: 3.3.2"/>'
-              '<script id="couchdb-databases" output="Databases&#10;  _users&#10;  _replicator&#10;  customers"/></port>')
+              '<script id="couchdb-databases" output="1 = _users&#10;  2 = _replicator&#10;  3 = customers"/></port>')
     sev_titles = titles(r)
     assert ("high", "CouchDB: unauthenticated database access") in sev_titles
     assert any("v3.3.2" in t for _, t in sev_titles) and "NO AUTH" in r.summary
@@ -100,35 +100,35 @@ def test_couchdb_lists_databases_without_auth(tmp_path):
 def test_couchdb_auth_required_is_not_flagged_high(tmp_path):
     r = parse(tmp_path, couchdb, 5984,
               '<port protocol="tcp" portid="5984"><state state="open"/>'
-              '<script id="couchdb-databases" output="{&quot;error&quot;:&quot;unauthorized&quot;}"/></port>')
+              '<script id="couchdb-databases" output="error = unauthorized&#10;  reason = You are not a server admin."/></port>')
     assert all(sev != "high" for sev, _ in titles(r)) and "auth required" in r.summary
 
 
 def test_elasticsearch_banner_is_unauth_high(tmp_path):
-    body = ('HTTP/1.0 200 OK&#10;&#10;{ &quot;name&quot; : &quot;node-1&quot;, '
+    body = ('status: 200&#10;{ &quot;name&quot; : &quot;node-1&quot;, '
             '&quot;cluster_name&quot; : &quot;prod&quot;, &quot;version&quot; : { &quot;number&quot; : &quot;8.11.1&quot; }, '
             '&quot;tagline&quot; : &quot;You Know, for Search&quot; }')
     r = parse(tmp_path, elasticsearch, 9200,
               f'<port protocol="tcp" portid="9200"><state state="open"/>'
               f'<service name="http" product="Elasticsearch REST API" version="8.11.1"/>'
-              f'<script id="http-get" output="{body}"/></port>')
+              f'<script id="runbook-http-root" output="{body}"/></port>')
     assert any(sev == "high" and "unauthenticated access" in t for sev, t in titles(r))
     assert any("v8.11.1" in t for _, t in titles(r)) and "NO AUTH" in r.summary
 
 
 def test_elasticsearch_product_only_is_medium(tmp_path):
-    # -sV fingerprinted ES but http-get's body markers weren't captured.
+    # -sV fingerprinted ES but the banner markers weren't captured.
     r = parse(tmp_path, elasticsearch, 9200,
               '<port protocol="tcp" portid="9200"><state state="open"/>'
               '<service name="http" product="Elasticsearch REST API" version="8.11.1"/>'
-              '<script id="http-get" output="HTTP/1.0 200 OK"/></port>')
+              '<script id="runbook-http-root" output="status: 200"/></port>')
     assert any(sev == "medium" for sev, _ in titles(r)) and "likely open" in r.summary
 
 
 def test_elasticsearch_other_service_not_confirmed(tmp_path):
     r = parse(tmp_path, elasticsearch, 9200,
               '<port protocol="tcp" portid="9200"><state state="open"/>'
-              '<service name="http" product="nginx"/><script id="http-get" output="HTTP/1.1 401"/></port>')
+              '<service name="http" product="nginx"/><script id="runbook-http-root" output="status: 404"/></port>')
     assert titles(r) == [("info", "Elasticsearch not confirmed on this port")]
 
 

@@ -308,6 +308,11 @@ class Module:
         Each is checked against scope and the engagement dates when the job is queued and when it starts."""
         return []
 
+    def confirmation(self, opts: dict[str, str]) -> str:
+        """A question the tester must answer yes to before a job with these options is queued, or "". For
+        options that do more than look, such as trying to exploit something."""
+        return ""
+
     def notes(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
         """Notes shown under the command preview, e.g. which pages a job will cover."""
         return []

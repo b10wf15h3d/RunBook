@@ -16,7 +16,7 @@ from app.db import log_activity
 from app.merge import SEVERITY_RANK, Issue, merge_findings
 from app.models import Engagement, Finding
 
-_lock = threading.Lock()      # jobs that end together mustn't hand out the same number
+lock = threading.RLock()      # jobs that end together mustn't hand out the same number
 
 
 def label(number: int | None) -> str:
@@ -37,7 +37,7 @@ def attach(session: Session, engagement_id: int, new: list[Finding] | None = Non
     """Number the issues that have no number yet. new: findings just saved by a job, which take the triage
     state, rating, notes and retest state of an issue they belong to."""
     new_ids = {f.id for f in new or []}
-    with _lock:
+    with lock:
         findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement_id)
                                      .order_by(col(Finding.id))))
         engagement = session.get(Engagement, engagement_id)

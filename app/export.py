@@ -120,14 +120,33 @@ def _fence(text: str) -> str:
     return "`" * max(3, longest + 1)
 
 
+_URL = re.compile(r"(https?://[^\s<>\[\]()`|!\\]+)")
+_MARKUP = re.compile(r"([\\`*_\[\]<>!|#~])")
+
+
+def _inline(text: str) -> str:
+    """Text from a tool or a note, on one line, shown as written: no HTML, links, images or headings.
+    Plain URLs are left alone, so they can still be followed."""
+    parts = _URL.split(" ".join(text.split()))
+    return "".join(part if i % 2 else _MARKUP.sub(r"\\\1", part) for i, part in enumerate(parts))
+
+
+def _code(text: str) -> str:
+    """Text as inline code, which backticks of its own can't end early."""
+    text = " ".join(text.split())
+    ticks = "`" * (max((len(m) for m in re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{ticks}{pad}{text}{pad}{ticks}"
+
+
 def issue_markdown(issue: Issue, jobs: dict[int, Job], label: str = "") -> str:
     """One issue as Markdown, for pasting into a report."""
-    lines = [f"### {label + ': ' if label else ''}{issue.title}", ""]
+    lines = [f"### {label + ': ' if label else ''}{_inline(issue.title)}", ""]
     lines.append(f"- **Severity:** {issue.severity.capitalize()}")
     lines.append(f"- **Triage:** {TRIAGE.get(issue.triage, issue.triage)}")
     if issue.retest:
         lines.append(f"- **Retest:** {RETEST[issue.retest]}")
-    lines.append("- **Affected:** " + ", ".join(f"`{t}`" for t in issue.targets))
+    lines.append("- **Affected:** " + ", ".join(_code(t) for t in issue.targets))
     lines.append("- **Found by:** " + ", ".join(f"{tool_name(f.module)} (job #{f.job_id})" for f in issue.findings))
     refs = []
     for f in issue.findings:
@@ -136,13 +155,13 @@ def issue_markdown(issue: Issue, jobs: dict[int, Job], label: str = "") -> str:
             if re.match(r"\s*(CVE|CWE|CVSS|Reference|WPScan|EDB)\b[^:]*:\s*\S", line, re.I):
                 refs.append(line.strip())
     if refs:
-        lines.append("- **References:** " + "; ".join(dict.fromkeys(refs)))
+        lines.append("- **References:** " + "; ".join(_inline(r) for r in dict.fromkeys(refs)))
     if issue.notes:
-        lines += ["", f"**Notes:** {issue.notes}"]
+        lines += ["", f"**Notes:** {_inline(issue.notes)}"]
     lines += ["", "**Evidence**", ""]
     for f in issue.findings:
         where = evidence_path(jobs.get(f.job_id), f.raw_file)
-        lines.append(f"{tool_name(f.module)}, job #{f.job_id}: {f.title}" + (f" (`{where}`)" if where else ""))
+        lines.append(f"{tool_name(f.module)}, job #{f.job_id}: {_inline(f.title)}" + (f" ({_code(where)})" if where else ""))
         body = f"{f.target}\n{f.detail}".strip()
         fence = _fence(body)
         lines += ["", fence, body, fence, ""]
@@ -153,14 +172,14 @@ def _group_markdown(issues: list[Issue], jobs: dict[int, Job]) -> str:
     """One kind of issue wherever it was found."""
     if len(issues) == 1:
         return issue_markdown(issues[0], jobs, issues[0].label)
-    def cell(text: str) -> str:
-        return " ".join(text.split()).replace("|", "\\|")
-    lines = [f"### {issues[0].group[1]}", "", f"Affects {len(issues)} places.", "",
+    def cell(targets: list[str]) -> str:
+        return ", ".join(_code(t) for t in targets).replace("|", "\\|")
+    lines = [f"### {_inline(issues[0].group[1])}", "", f"Affects {len(issues)} places.", "",
              "| ID | Affected | Severity | Triage | Retest | Found by | Notes |", "|---|---|---|---|---|---|---|"]
     for i in issues:
         found = ", ".join(dict.fromkeys(f"{tool_name(f.module)} (job #{f.job_id})" for f in i.findings))
-        lines.append("| " + " | ".join([i.label, cell(", ".join(f"`{t}`" for t in i.targets)), i.severity.capitalize(),
-                                         TRIAGE.get(i.triage, i.triage), RETEST[i.retest], found, cell(i.notes)]) + " |")
+        lines.append("| " + " | ".join([i.label, cell(i.targets), i.severity.capitalize(),
+                                         TRIAGE.get(i.triage, i.triage), RETEST[i.retest], found, _inline(i.notes)]) + " |")
     first = issues[0].findings[0]
     body = f"{first.target}\n{first.detail}".strip()
     fence = _fence(body)
@@ -179,7 +198,7 @@ def findings_markdown(session: Session, engagement: Engagement, ids: set[int] | 
         return "\n".join(issue_markdown(i, jobs, i.label) for i in chosen)
     chosen = [i for i in issues
               if i.triage != "false_positive" and (include_info or i.severity != "info")]
-    head = [f"# Findings: {engagement.name}" + (f" ({engagement.client})" if engagement.client else ""), "",
+    head = [f"# Findings: {_inline(engagement.name)}" + (f" ({_inline(engagement.client)})" if engagement.client else ""), "",
             f"Exported from RunBook on {datetime.now():%Y-%m-%d %H:%M}. {len(chosen)} issue(s); false positives "
             + ("" if include_info else "and info ") + "left out. Duplicates reported by several tools are merged, "
             "with each source listed.", ""]

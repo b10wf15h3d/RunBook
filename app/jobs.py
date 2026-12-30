@@ -7,8 +7,10 @@ output, and in its own process group so Stop can end it and anything it started.
 from __future__ import annotations
 
 import codecs
+import errno
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import pty
@@ -16,6 +18,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import termios
@@ -30,8 +33,8 @@ from sqlmodel import col, select, update
 
 from app import auth, issues
 from app.config import settings
-from app.core import SWEEP_TARGET, engagement_folder, queued_job_check, scope_entries
-from app.db import log_activity, session_scope
+from app.core import SWEEP_TARGET, engagement_folder, queued_job_check, running_job_check, scope_entries
+from app.db import log_activity, one_transaction, session_scope
 from app.models import AuthProfile, Engagement, Finding, Job, Service
 from app.registry import get_module
 from app.scope import ScopeError, in_scope, matches, normalise, parse_target
@@ -48,6 +51,48 @@ MIN_FREE_BYTES = 200 * 1024 * 1024    # a job isn't started with less free space
 # host_key for a job that must run on its own (a Nuclei-network sweep touches every service, so it can't
 # share the box with anything). It never collides with a real hostname.
 EXCLUSIVE_HOST = "\x00exclusive"
+TERM_GRACE = 5.0            # seconds a tool has to end after SIGTERM before everything it started is killed
+SCOPE_CHECK_SECONDS = 60    # how often running jobs are checked against the scope and dates again
+LOOKUP_SECONDS = 300        # how long the addresses of a host name are remembered
+SAVE_ATTEMPTS = 3           # tries at saving a job's results while the database is busy
+DISK_FULL = "The disk filled up during the scan. Free some space, then run it again."
+
+
+def lookup(name: str) -> tuple[str, ...]:
+    """The addresses a host name stands for, or () if it can't be looked up."""
+    try:
+        found = socket.getaddrinfo(name, None, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError, ValueError):
+        return ()
+    return tuple(sorted({item[4][0].split("%")[0] for item in found}))
+
+
+def disk_full(exc: BaseException) -> bool:
+    return (isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT)) or "disk is full" in str(exc)
+
+
+def _group_alive(proc: subprocess.Popen) -> bool:
+    proc.poll()      # collect the leader if it has ended, so it doesn't count as still there
+    try:
+        os.killpg(proc.pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _finish_off(proc: subprocess.Popen) -> None:
+    """Wait for a tool's whole process group to end, then SIGKILL whatever is left of it."""
+    deadline = time.monotonic() + TERM_GRACE
+    while time.monotonic() < deadline:
+        if not _group_alive(proc):
+            return
+        time.sleep(0.1)
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
 
 
 def strip_ansi(text: str) -> str:
@@ -131,7 +176,7 @@ def sha256(path: Path) -> str:
 class JobRunner:
     """Runs queued jobs. A single dispatcher thread decides what may start and launches a worker thread
     per job, so all the scheduling rules live in one place: at most settings.max_concurrent_jobs jobs at
-    once, never two on the same host, and a sweep (Nuclei network) only ever on its own. The database's
+    once, never two that reach the same address, and a sweep (Nuclei network) only ever on its own. The database's
     atomic claim (UPDATE ... WHERE status='queued') is the final guard against a job starting twice."""
 
     # Only one dispatcher runs per process. The app uses the module-global `runner`; a test may build a
@@ -147,7 +192,11 @@ class JobRunner:
         # Jobs running now: id -> its process (None between reserving the slot and the tool starting).
         self._running: dict[int, subprocess.Popen | None] = {}
         self._running_host: dict[int, str] = {}   # id -> host_key, for the one-job-per-host rule
+        self._running_nets: dict[int, list] = {}  # id -> the networks that host stood for when it started
+        self._addresses: dict[str, tuple[float, tuple[str, ...]]] = {}   # host name -> (when, addresses)
+        self._scope_checked = time.monotonic()
         self._stop_requested: set[int] = set()
+        self._stop_reason: dict[int, str] = {}    # why RunBook itself stopped a job
         self._expired_stop: set[int] = set()     # jobs stopped because their session expired
         self._held: set[int] = set()             # jobs left in the queue by the last run of RunBook (see start)
         self._thread: threading.Thread | None = None
@@ -247,8 +296,9 @@ class JobRunner:
         portal and keep hitting the client. Called from the app's lifespan on exit."""
         with self._lock:
             procs = [p for p in self._running.values() if p]
-        for proc in procs:
-            self._terminate(proc)
+        for thread in [self._terminate(proc) for proc in procs]:
+            if thread:       # wait, or the process could exit before the SIGKILL is sent
+                thread.join(TERM_GRACE + 1)
 
     def forget_all(self) -> None:
         """Drop all kept live output, after the database was replaced by a restore."""
@@ -307,21 +357,50 @@ class JobRunner:
         return count
 
     @staticmethod
-    def _terminate(proc: subprocess.Popen) -> None:
+    def _terminate(proc: subprocess.Popen) -> "threading.Thread | None":
+        """SIGTERM the tool's process group now, and SIGKILL what is left of it after TERM_GRACE seconds.
+        The whole group is waited for, not only its leader: something the tool started can ignore SIGTERM."""
         try:
             os.killpg(proc.pid, signal.SIGTERM)
         except ProcessLookupError:
-            return
+            return None
+        except PermissionError:
+            pass
+        thread = threading.Thread(target=_finish_off, args=(proc,), daemon=True)
+        thread.start()
+        return thread
 
-        def kill_later() -> None:
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-        threading.Thread(target=kill_later, daemon=True).start()
+    def enforce_scope(self, engagement_id: int | None = None) -> list[int]:
+        """Stop running jobs that the scope or the engagement's dates no longer allow, and say why on each.
+        Called when an engagement is saved and every SCOPE_CHECK_SECONDS, so a job can't carry on past the
+        agreed end date. Queued jobs are checked when they are due to start. Returns the jobs stopped."""
+        running = self.running_jobs()
+        if not running:
+            return []
+        refused = []
+        with session_scope() as session:
+            query = select(Job).where(col(Job.id).in_(running))
+            if engagement_id is not None:
+                query = query.where(Job.engagement_id == engagement_id)
+            for job in session.exec(query.order_by(Job.id)).all():
+                engagement = session.get(Engagement, job.engagement_id)
+                reason = running_job_check(scope_entries(session, engagement.id), engagement, get_module(job.module),
+                                           job.target, json.loads(job.command) if job.command else [])
+                if reason:
+                    refused.append((job.id, job.engagement_id, job.target, reason))
+            stopped = []
+            for job_id, owner, target, reason in refused:
+                with self._lock:
+                    if job_id not in self._running or job_id in self._stop_requested:
+                        continue
+                    self._stop_reason[job_id] = reason
+                    self._stop_requested.add(job_id)
+                    proc = self._running[job_id]
+                    if proc:
+                        self._terminate(proc)
+                stopped.append(job_id)
+                log_activity(session, owner, "job stopped", f"Job #{job_id} on {target} stopped by RunBook: {reason}")
+        return stopped
 
     # --- output ---------------------------------------------------------------
     def lines(self, job_id: int, start: int = 0) -> list[str]:
@@ -375,6 +454,9 @@ class JobRunner:
         while True:
             self._resume.wait()
             try:
+                if time.monotonic() - self._scope_checked >= SCOPE_CHECK_SECONDS:
+                    self._scope_checked = time.monotonic()
+                    self.enforce_scope()
                 self._try_start_jobs()
             except Exception:
                 traceback.print_exc()
@@ -394,6 +476,28 @@ class JobRunner:
         except ScopeError:
             return job.target.lower()
 
+    def _addresses_of(self, name: str) -> tuple[str, ...]:
+        now = time.monotonic()
+        cached = self._addresses.get(name)
+        if cached is None or now - cached[0] > LOOKUP_SECONDS:
+            cached = self._addresses[name] = (now, lookup(name))
+        return cached[1]
+
+    def _networks(self, host_key: str) -> list:
+        """The addresses a host key covers: the address or network itself, or what the name resolves to."""
+        if host_key == EXCLUSIVE_HOST:
+            return []
+        try:
+            return [ipaddress.ip_network(host_key, strict=False)]
+        except ValueError:
+            return [ipaddress.ip_network(address) for address in self._addresses_of(host_key)]
+
+    @staticmethod
+    def _overlap(host_key: str, nets: list, other_key: str, other_nets: list) -> bool:
+        """Could two jobs reach the same machine? The same name, or any address in common."""
+        return host_key == other_key or any(a.version == b.version and a.overlaps(b)
+                                            for a in nets for b in other_nets)
+
     def _try_start_jobs(self) -> int:
         """Launch every queued job that can run right now, newest scheduling decision each time."""
         started = 0
@@ -401,16 +505,17 @@ class JobRunner:
             with self._lock:
                 if not self._resume.is_set() or len(self._running) >= self._max_concurrent():
                     break
-                busy_hosts = set(self._running_host.values())
+                busy = [(key, self._running_nets.get(job_id, [])) for job_id, key in self._running_host.items()]
                 any_running = bool(self._running)
-            any_exclusive = EXCLUSIVE_HOST in busy_hosts
-            claimed = self._claim_next(busy_hosts, any_running, any_exclusive)
+            any_exclusive = any(key == EXCLUSIVE_HOST for key, _ in busy)
+            claimed = self._claim_next(busy, any_running, any_exclusive)
             if not claimed:
                 break
-            job_id, host_key = claimed
+            job_id, host_key, nets = claimed
             with self._lock:
                 self._running[job_id] = None          # a slot is taken; the process is set once it starts
                 self._running_host[job_id] = host_key
+                self._running_nets[job_id] = nets
             try:
                 threading.Thread(target=self._run_wrapper, args=(job_id,),
                                  name=f"runbook-job-{job_id}", daemon=True).start()
@@ -421,6 +526,7 @@ class JobRunner:
                 with self._lock:
                     self._running.pop(job_id, None)
                     self._running_host.pop(job_id, None)
+                    self._running_nets.pop(job_id, None)
                 self._requeue(job_id)
                 break
             started += 1
@@ -436,39 +542,45 @@ class JobRunner:
         except Exception:
             traceback.print_exc()
 
-    def _claim_next(self, busy_hosts: set[str], any_running: bool, any_exclusive: bool):
+    def _claim_next(self, busy: list[tuple[str, list]], any_running: bool, any_exclusive: bool):
         """Find the lowest-id queued job that may run alongside what's already running, and claim it in
-        the database. Returns (job_id, host_key) or None. Only the dispatcher calls this, so there's no
-        race between picking a job and reserving its host."""
+        the database. Returns (job_id, host_key, networks) or None. Only the dispatcher calls this, so there's
+        no race between picking a job and reserving its host."""
         with session_scope() as session:
-            for job in session.exec(select(Job).where(Job.status == "queued").order_by(Job.id)):
-                if job.id in self._held:
-                    continue          # left over from before a restart: waits for release_held()
-                host_key = self._host_key(job)
+            # Read them all first: looking a name up can take a while, and mustn't hold the database.
+            queued = session.exec(select(Job).where(Job.status == "queued").order_by(Job.id)).all()
+            candidates = [(job.id, self._host_key(job)) for job in queued if job.id not in self._held]
+            waiting: list[tuple[str, list]] = []   # earlier jobs still waiting: later ones don't jump ahead
+            for job_id, host_key in candidates:
                 if host_key == EXCLUSIVE_HOST and any_running:
                     return None       # a sweep waits until the box is clear, and later jobs wait behind it
                 if host_key != EXCLUSIVE_HOST and any_exclusive:
                     continue          # nothing else runs while a sweep does
-                if host_key in busy_hosts:
-                    continue          # that host already has a job
-                claimed = session.exec(update(Job).where(Job.id == job.id, Job.status == "queued")
+                nets = self._networks(host_key)
+                if any(self._overlap(host_key, nets, *other) for other in busy + waiting):
+                    waiting.append((host_key, nets))
+                    continue          # that machine already has a job
+                claimed = session.exec(update(Job).where(Job.id == job_id, Job.status == "queued")
                                        .values(status="running", started_at=datetime.now())).rowcount
                 session.commit()
                 if claimed:
-                    return job.id, host_key
+                    return job_id, host_key, nets
                 # Someone stopped/removed it in the meantime; keep looking.
         return None
 
     def _run_wrapper(self, job_id: int) -> None:
         try:
             self._run(job_id)
-        except Exception:
-            self._mark_failed(job_id, traceback.format_exc(limit=5))
+        except Exception as exc:
+            traceback.print_exc()
+            self._mark_failed(job_id, DISK_FULL if disk_full(exc) else traceback.format_exc(limit=5))
         finally:
             with self._lock:
                 self._running.pop(job_id, None)
                 self._running_host.pop(job_id, None)
+                self._running_nets.pop(job_id, None)
                 self._stop_requested.discard(job_id)
+                self._stop_reason.pop(job_id, None)
             # A worker has exited, so its job cannot still be running. If _run was interrupted before it
             # recorded a result (e.g. the database was briefly locked and both the normal and the error
             # path failed to write), the row would otherwise stay 'running' forever — a phantom that the
@@ -615,6 +727,7 @@ class JobRunner:
                 self._emit(job_id, f"[RunBook] Couldn't tidy the job's folder: {exc}")
 
         stopped = job_id in self._stop_requested
+        stop_reason = self._stop_reason.pop(job_id, "")
         expired_stop = job_id in self._expired_stop
         self._stop_requested.discard(job_id)
         self._expired_stop.discard(job_id)
@@ -666,12 +779,14 @@ class JobRunner:
                     if ok_at else f"{profile.name}'s session expired {window}: results may be unauthenticated"
                 note += (f" ({len(later)} finding{'' if len(later) == 1 else 's'} marked)." if later else ".")
             summary = f"{note} {summary}".strip()
+        if stop_reason:
+            summary = f"Stopped by RunBook. {stop_reason}. {summary}".strip()
         (folder / "findings.json").write_text(json.dumps({
             "job": job_id, "module": module.id, "target": target, "parse_status": parse_status,
             "summary": summary, "findings": [f.as_dict() for f in findings],
         }, indent=2), encoding="utf-8")
 
-        with session_scope() as session:
+        def save(session) -> None:
             job = session.get(Job, job_id)
             job.status = status
             job.exit_code = exit_code
@@ -705,6 +820,32 @@ class JobRunner:
             log_activity(session, job.engagement_id, f"job {status}",
                          f"Job #{job.id} {module.name} on {target}: exit {exit_code}. {summary}")
 
+        self._save_or_fail(job_id, folder, save)
+
+    def _save_or_fail(self, job_id: int, folder: Path, save) -> None:
+        """Run save(session) as one transaction, so a job is never shown as finished with some of its results
+        missing. A busy database is tried again. If the results still can't be saved, the job is marked failed
+        and its evidence is kept."""
+        for attempt in range(1, SAVE_ATTEMPTS + 1):
+            try:
+                # The lock is taken before anything is written: issues.attach needs it, and another thread
+                # holding it may be waiting to write.
+                with issues.lock, one_transaction() as session:
+                    save(session)
+                return
+            except Exception as exc:
+                traceback.print_exc()
+                busy = "locked" in str(exc) or "busy" in str(exc)
+                if busy and attempt < SAVE_ATTEMPTS:
+                    time.sleep(1)
+                    continue
+                why = "the database stayed busy" if busy else f"{type(exc).__name__}: see RunBook's log"
+                error = DISK_FULL if disk_full(exc) else (
+                    f"The results couldn't be saved ({why}), so none of them are shown. The raw output and "
+                    f"findings.json are kept in {folder}. Run it again.")
+                self._mark_failed(job_id, error)
+                return
+
     def _execute(self, job_id: int, command: list[str], folder: Path, raw_name: str = "",
                  secret_pairs: list[tuple[str, str]] | None = None, extra_env: dict[str, str] | None = None) -> int:
         master, slave = pty.openpty()
@@ -737,7 +878,10 @@ class JobRunner:
                     session.add(job)
                     session.commit()
             self._read_output(job_id, master, folder, raw_name, secret_pairs or [])
-            return proc.wait()
+            code = proc.wait()
+            if job_id in self._stop_requested:
+                self._end(proc)      # not recorded as stopped until everything it started has gone
+            return code
         except BaseException:
             self._end(proc)
             raise
@@ -746,17 +890,14 @@ class JobRunner:
 
     @staticmethod
     def _end(proc: subprocess.Popen) -> None:
-        """Stop a tool and wait until it has gone: SIGTERM, then SIGKILL after five seconds."""
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(proc.pid, sig)
-            except OSError:
-                pass
-            try:
-                proc.wait(timeout=5)
-                return
-            except subprocess.TimeoutExpired:
-                continue
+        """Stop a tool and wait until everything it started has gone."""
+        thread = JobRunner._terminate(proc)
+        if thread:
+            thread.join(TERM_GRACE + 1)
+        try:
+            proc.wait(timeout=TERM_GRACE)
+        except subprocess.TimeoutExpired:
+            pass
 
     def _read_output(self, job_id: int, master: int, folder: Path, raw_name: str,
                      secret_pairs: list[tuple[str, str]]) -> None:

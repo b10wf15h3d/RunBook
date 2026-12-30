@@ -8,7 +8,10 @@ setting the triage state of a merged issue sets it on every finding in it.
 Two findings are merged when they're about the same host and port and either
 - a rule below recognises both as the same issue (e.g. "missing HSTS" from shcheck, Nuclei, Nikto
   and testssl.sh, or a cookie without its security flags from Web checks and Nikto), or
-- they come from the same tool with the same title and detail, apart from times (the same finding from a re-run).
+- they come from the same tool with the same title and target, and name the same CVEs and Nuclei template (the
+  same finding from a re-run). Values that change from run to run, such as counts, sizes, extracted tokens and
+  times, don't make it a new issue. When one run reports two such findings that differ, they're two things that
+  share a title, and are told apart by their detail.
 
 FTP and SMB issues are about the machine rather than a site, so for those a name and its address count as one
 host when Nmap reported them together ("files.example.com (203.0.113.5)"). Web and TLS issues stay separate,
@@ -46,6 +49,10 @@ GIT_TEMPLATES = {"git-config", "git-config-nginxoffbyslash", "git-logs-exposure"
 _GIT_FOLDER = re.compile(r"/\.git(/|$)")
 _TIMES = re.compile(r"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?|\b\d\d:\d\d:\d\d\b")
 _NAMED = re.compile(r"^(\S+) \(([0-9a-fA-F:.]+)\)$")     # Nmap's "name (address)"
+_CVE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.I)
+# A number in a title that counts what was found: "12 endpoint(s) discovered", "TFTP files readable: 3".
+_COUNTS = re.compile(r"\b\d+(?= (?:[\w-]+ ){0,2}[\w-]+\(s\))|(?<=files readable: )\d+|(?<=^Caching headers \()\d+")
+_EXTRACTED = re.compile(r"^Extracted: .*$", re.M)          # Nuclei: tokens and the like, new each time
 _SMB_TITLES = (                                         # (start of the title, lower case; key; merged title)
     ("smb signing", "smb-signing", "SMB signing not required"),
     ("smbv1 enabled", "smb-v1", "SMBv1 enabled"),
@@ -277,23 +284,52 @@ class Issue:
         return "\n".join(f"{f.title}\n{f.detail}\n{f.target}\n{f.notes}" for f in self.findings) + f"\n{self.title}\n{self.label}"
 
 
+def _identity(finding: Finding) -> str:
+    """What stays the same when a tool reports the same thing again."""
+    title = finding.title
+    if finding.module == "testssl":          # "id: message"; numbers in the message are days left, key sizes...
+        ident, colon, message = title.partition(": ")
+        title = ident + colon + re.sub(r"\d+", "#", message)
+    else:
+        title = _COUNTS.sub("#", title)
+    template = _NUCLEI_TEMPLATE.search(finding.detail or "") if finding.module.startswith("nuclei") else None
+    cves = sorted({c.upper() for c in _CVE.findall(finding.detail or "")})
+    return "\n".join([f"{finding.module}:{title}", finding.target.lower(), template[0] if template else "",
+                      " ".join(cves)])
+
+
+def _steady(detail: str) -> str:
+    return _TIMES.sub("", _EXTRACTED.sub("", detail or ""))
+
+
 def merge_findings(findings: list[Finding]) -> list[Issue]:
     """Group findings into issues, keeping the order of each issue's first finding."""
     addresses = {m[1].lower(): m[2].lower() for f in findings if (m := _NAMED.match(f.target))}
     issues: dict[tuple, Issue] = {}
-    for f in findings:
-        recognised = issue_key(f)
-        # Otherwise only an exact repeat merges: same tool, title and detail (e.g. a re-run). Different
-        # findings can share a title (JoomScan lists two CVEs as "Core Security Bypass Vulnerability").
-        key, title = recognised if recognised else (f"{f.module}:{f.title}\n{_TIMES.sub('', f.detail)}", f.title)
+    keys = [(f, issue_key(f)) for f in findings]
+    # One run reporting two different things under one title (JoomScan lists two CVEs as "Core Security Bypass
+    # Vulnerability") means the title and target don't tell them apart: the detail has to.
+    said: dict[tuple, set[str]] = {}
+    for f, recognised in keys:
+        if not recognised:
+            said.setdefault((f.job_id, _identity(f)), set()).add(_steady(f.detail))
+    shared = {identity for (_, identity), details in said.items() if len(details) > 1}
+    for f, recognised in keys:
+        if recognised:
+            key, title = recognised
+        else:
+            key, title = _identity(f), f.title
+            if key in shared:
+                key += "\n" + _steady(f.detail)
         place = _place(key, location(f), addresses)
         issue = issues.get((key, place))
         if issue is None:
             issue = issues[(key, place)] = Issue(key=key, title=title)
         issue.findings.append(f)
     for issue in issues.values():
-        if len(issue.findings) == 1:          # nothing merged: keep the tool's own title
-            issue.title = issue.findings[0].title
+        newest = max(issue.findings, key=lambda f: f.id or 0)
+        if len(issue.findings) == 1 or not issue_key(newest):     # the tool's own title, with its latest count
+            issue.title = newest.title
     return list(issues.values())
 
 

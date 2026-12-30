@@ -3,7 +3,7 @@
 UDP scans need raw sockets. The preferred method is giving nmap the capabilities it needs once
 (setup.sh --nmap-caps or Tool check), so the command includes --privileged and nmap uses them.
 When capabilities aren't set (e.g. after an nmap update), RunBook falls back to sudo -n nmap,
-which works when the sudoers rule from setup.sh --sudo-rule is in place. If neither method is
+which works only when the sudoers rule includes nmap (setup.sh --sudo-nmap). If neither method is
 available the panel says so and Run is disabled.
 
 UDP is slow (hosts rate-limit the ICMP replies that show a port is closed), so the port choices are

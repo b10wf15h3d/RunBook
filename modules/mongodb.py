@@ -28,6 +28,11 @@ CHECK_SCRIPTS = {
 }
 
 
+# MongoDB's own refusal ("errmsg = ... requires authentication", code 13), or the script's failed login.
+DENIED = re.compile(r"(?im)^\s*(?:errmsg|codeName) = .*(?:auth|unauthorized)|^\s*code = 13\s*$|"
+                    r"requires authentication|not authorized|authentication failed")
+
+
 class MongodbModule(Module):
     id = "mongodb"
     name = "MongoDB"
@@ -122,33 +127,33 @@ class MongodbModule(Module):
 
         # mongodb-databases
         out = outputs.get(MONGO_DBS)
+        inconclusive = False
         if out is not None:
-            lower = out.lower()
-            if "unauthorized" in lower or "auth" in lower:
-                add("MongoDB: authentication required", "info",
-                    f"mongodb-databases: {out}")
+            # The script prints a nested table in which each database has exactly one "name = X" line. That
+            # list is looked for first, so a database called "auth" doesn't read as "authentication required".
+            db_names = re.findall(r"(?m)^\s*name\s*=\s*(\S+)", out)
+            if db_names:
+                listed = ", ".join(db_names[:20]) + (" …" if len(db_names) > 20 else "")
+                add("MongoDB: unauthenticated database access", "high",
+                    f"mongodb-databases:\n{out}\n\n"
+                    f"{len(db_names)} database(s) accessible without authentication "
+                    f"({listed}). An attacker can read and modify all data.")
+                parts.append(f"NO AUTH — {len(db_names)} databases exposed")
+            elif DENIED.search(out):
+                add("MongoDB: authentication required", "info", f"mongodb-databases: {out}")
                 parts.append("auth required")
             else:
-                # The script prints a nested table — each database spans several lines
-                # (name/empty/sizeOnDisk). Counting non-"_id" lines (the old approach) multiplied
-                # the real count several times over. Each database has exactly one "name = X" line.
-                db_names = re.findall(r"\bname\s*=\s*(\S+)", out)
-                if db_names:
-                    listed = ", ".join(db_names[:20]) + (" …" if len(db_names) > 20 else "")
-                    add("MongoDB: unauthenticated database access", "high",
-                        f"mongodb-databases:\n{out}\n\n"
-                        f"{len(db_names)} database(s) accessible without authentication "
-                        f"({listed}). An attacker can read and modify all data.")
-                    parts.append(f"NO AUTH — {len(db_names)} databases exposed")
-                else:
-                    add("MongoDB databases response", "info",
-                        f"mongodb-databases:\n{out}")
+                add("MongoDB database listing inconclusive", "info", f"mongodb-databases:\n{out}")
+                inconclusive = True
 
         if not findings:
             return ParseResult("empty", "No MongoDB results: the scripts didn't run or gave no answer. "
                                "Check the raw output.", findings)
 
         summary = "; ".join(parts) if parts else f"{len(findings)} finding(s)"
+        if inconclusive:
+            return ParseResult("partial", "Couldn't tell whether listing databases needs authentication: check the "
+                               f"raw output. {summary}", findings)
         return ParseResult("ok", summary, findings)
 
 

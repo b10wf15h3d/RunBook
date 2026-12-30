@@ -180,6 +180,11 @@ input[type="checkbox"] { width: 16px; height: 16px; padding: 0; margin: 2px 0 0;
 
 /* Engagement tabs */
 .page-top { position: sticky; top: 0; z-index: 6; }
+.skip-link { position: absolute; left: -999em; z-index: 10; padding: 8px 12px; background: var(--surface); color: var(--accent);
+             border: 2px solid var(--accent); border-radius: var(--radius); }
+.skip-link:focus { left: 8px; top: 8px; }
+#main { scroll-margin-top: calc(var(--top, 94px) + 8px); }
+#main:focus { outline: none; }
 .tabbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; border-bottom: 1px solid var(--border); padding: 0 8px; background: var(--surface); }
 .tab { padding: 9px 14px; font-size: 14px; color: var(--text-2); text-decoration: none; border-bottom: 2px solid transparent;
        margin-bottom: -1px; display: flex; gap: 7px; align-items: center; }
@@ -202,6 +207,9 @@ input[type="checkbox"] { width: 16px; height: 16px; padding: 0; margin: 2px 0 0;
 .panel.highlight { outline: 2px solid var(--accent); outline-offset: -2px; transition: outline-color .3s; }
 
 /* Services tab */
+.host-block { position: relative; }
+.hostjobs { position: absolute; top: 10px; right: 16px; }
+@media (max-width: 700px) { .hostjobs { position: static; padding: 6px 16px 0; } }
 .host-block > summary { list-style: none; }
 .host-block > summary::-webkit-details-marker { display: none; }
 .hosthead { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--surface-alt);

@@ -30,6 +30,9 @@ CHECK_SCRIPTS = {
 }
 
 
+DENIED = re.compile(r'(?i)\berror"?\s*[=:]\s*"?(?:unauthorized|forbidden)')
+
+
 class CouchdbModule(Module):
     id = "couchdb"
     name = "CouchDB"
@@ -117,31 +120,34 @@ class CouchdbModule(Module):
                 parts.append(f"v{version}")
 
         out = outputs.get(COUCHDB_DATABASES)
+        inconclusive = False
         if out is not None:
-            lower = out.lower()
-            if "unauthorized" in lower or "authentication" in lower or "forbidden" in lower:
+            # The script numbers the database names: "1 = customers". A refusal is CouchDB's own reply,
+            # "error = unauthorized". Anything else (an HTML error page, no data) proves neither.
+            names = re.findall(r"(?m)^\s*\d+ = (\S+)\s*$", out)
+            if names:
+                listed = ", ".join(names[:20]) + (" …" if len(names) > 20 else "")
+                add("CouchDB: unauthenticated database access", "high",
+                    f"couchdb-databases:\n{out}\n\n"
+                    f"{len(names)} database(s) are readable without authentication ({listed}). "
+                    "An attacker can read and modify all data, and an open admin ('admin party') "
+                    "CouchDB can be taken over entirely.")
+                parts.append(f"NO AUTH — {len(names)} databases exposed")
+            elif DENIED.search(out):
                 add("CouchDB: authentication required", "info", f"couchdb-databases:\n{out}")
                 parts.append("auth required")
             else:
-                # The script prints each database name on its own line under a heading.
-                names = [ln.strip() for ln in out.splitlines()
-                         if ln.strip() and not ln.strip().lower().startswith(("database", "couchdb"))]
-                if names:
-                    listed = ", ".join(names[:20]) + (" …" if len(names) > 20 else "")
-                    add("CouchDB: unauthenticated database access", "high",
-                        f"couchdb-databases:\n{out}\n\n"
-                        f"{len(names)} database(s) are readable without authentication ({listed}). "
-                        "An attacker can read and modify all data, and an open admin ('admin party') "
-                        "CouchDB can be taken over entirely.")
-                    parts.append(f"NO AUTH — {len(names)} databases exposed")
-                else:
-                    add("CouchDB databases response", "info", f"couchdb-databases:\n{out}")
+                add("CouchDB database listing inconclusive", "info", f"couchdb-databases:\n{out}")
+                inconclusive = True
 
         if not findings:
             return ParseResult("empty", "No CouchDB results: the scripts didn't run or gave no answer. "
                                "Check the raw output.", findings)
 
         summary = "; ".join(parts) if parts else f"{len(findings)} finding(s)"
+        if inconclusive:
+            return ParseResult("partial", "Couldn't tell whether listing databases needs authentication: check the "
+                               f"raw output. {summary}", findings)
         return ParseResult("ok", summary, findings)
 
 

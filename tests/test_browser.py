@@ -92,3 +92,92 @@ def test_triage_from_the_keyboard_is_a_small_request(site, browser):
     assert row.locator("select.retest").is_visible() and page.locator("[data-chip=high]").inner_text() == "High 1"
     assert received and sum(size for _, size in received) < 20_000, received     # two changes
     page.close()
+
+
+def test_triage_everything_that_matches(site, browser):
+    base, eid, _ = site
+    page = browser.new_page()
+    questions, errors = [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(f"{base}/engagements/{eid}/findings?sev=low")
+    page.locator("input.pick").first.check()
+    page.get_by_role("button", name="Select all 239 that match these filters").click()
+    page.locator("#bulk-count", has_text="239").wait_for()      # (the page's CSP rules out wait_for_function)
+    page.once("dialog", lambda d: (questions.append(d.message), d.dismiss()))
+    page.select_option("#bulk-triage", "false_positive")
+    assert "239" in questions[0] and page.locator("[data-chip=low]").inner_text() == "Low 239"
+    page.once("dialog", lambda d: d.accept())
+    page.select_option("#bulk-triage", "false_positive")
+    page.locator("#save-status", has_text="239 set to").wait_for()
+    page.goto(f"{base}/engagements/{eid}/findings?sev=low&triage=false_positive")
+    assert page.locator(".findings-count").inner_text().startswith("Showing 239 of 240")
+    assert not errors, errors
+    page.close()
+
+
+def test_keyboard_and_screen_reader_basics(site, browser):
+    base, eid, _ = site
+    page = browser.new_page()
+    for tab in ("", "/jobs", "/services", "/map", "/findings", "/screenshots", "/activity"):
+        page.goto(f"{base}/engagements/{eid}{tab}")
+        assert page.locator("h1").count() == 1, tab
+        assert page.locator("a.skip-link[href='#main']").count() == 1 and page.locator("main#main").count() == 1
+        # No link or button inside another control (a <summary>, or an SVG marked as a picture)
+        assert page.locator("summary a, summary button, summary input, [role=img] [tabindex]").count() == 0, tab
+    page.goto(f"{base}/engagements/{eid}/findings")
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.className") == "skip-link"
+
+    # With single-key shortcuts turned off, a stray key changes nothing; it's remembered
+    page.get_by_role("button", name="Shortcuts").click()
+    page.get_by_label("Single-key shortcuts").uncheck()
+    page.get_by_role("button", name="Close").click()
+    page.reload()
+    page.locator("tr.issue").first.focus()
+    for key in ("j", "?"):
+        page.keyboard.press(key)
+    assert page.locator("tr.current").count() == 0 and not page.locator("dialog#shortcuts[open]").count()
+    page.get_by_role("button", name="Shortcuts").click()
+    page.get_by_label("Single-key shortcuts").check()
+    page.get_by_role("button", name="Close").click()
+    page.locator("tr.issue").first.focus()
+    page.keyboard.press("j")
+    assert page.locator("tr.current").count() == 1
+    page.close()
+
+
+@pytest.mark.parametrize("width,height", SIZES)
+def test_a_large_map_opens_readable(site, browser, width, height):
+    base, eid, _ = site
+    page = browser.new_page(viewport={"width": width, "height": height})
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(f"{base}/engagements/{eid}/map")
+    page.locator(".map-host").nth(29).wait_for(state="attached")
+    scale = "() => { const s = document.getElementById('map-svg-el'); return s.getBoundingClientRect().width / s.viewBox.baseVal.width }"
+    top = "() => document.getElementById('map-svg-el').viewBox.baseVal.y"
+    assert page.evaluate(scale) > 0.95          # host addresses at full size, not shrunk to fit
+    host = lambda ip: page.locator(f"g.map-host[data-host='{ip}']")
+    assert host("192.0.2.1").is_visible()
+
+    # Search opens a host wherever it is
+    page.get_by_label("Find a host").fill("192.0.2.30")
+    page.keyboard.press("Enter")
+    page.locator("g.map-port[data-host='192.0.2.30']").wait_for()
+    assert page.locator("#map-details .panel-title").inner_text() == "192.0.2.30"
+    page.get_by_label("Find a host").fill("198.51.100.1")
+    page.keyboard.press("Enter")
+    page.locator("#map-details", has_text="No host on the map matches").wait_for()
+
+    # Scrolling moves down the grid without zooming
+    page.get_by_role("button", name="Fit").click()
+    page.get_by_role("button", name="Zoom in").click()
+    for _ in range(3):
+        page.get_by_role("button", name="Zoom in").click()
+    before, at = page.evaluate(scale), page.evaluate(top)
+    page.locator("#map-svg-el").hover()
+    page.mouse.wheel(0, 200)
+    page.wait_for_timeout(200)
+    assert page.evaluate(top) > at and abs(page.evaluate(scale) - before) < 0.01
+    assert not errors, errors
+    page.close()

@@ -36,12 +36,12 @@ class SubfinderModule(Module):
                 Choice("default", "Default sources"),
                 Choice("all", "All sources (-all, slower but more thorough)"),
             ], default="default"),
-            Option("recursive", "Recursive", [
-                Choice("off", "Off (top-level subdomains only)"),
-                Choice("on", "On (-recursive, also enumerate found subdomains)"),
+            Option("recursive", "Recursion-capable sources only", [
+                Choice("off", "Off: use every source chosen above"),
+                Choice("on", "On (-recursive): fewer sources, so usually fewer results"),
             ], default="off",
-               help="Recursive mode takes each discovered subdomain and enumerates it again. "
-                    "Thorough but slower."),
+               help="-recursive doesn't search again inside each subdomain found. It limits Subfinder to the "
+                    "sources that can look below a subdomain, which helps when the target is itself one."),
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:

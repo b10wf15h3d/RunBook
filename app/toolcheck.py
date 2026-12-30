@@ -252,8 +252,7 @@ def environment_checks() -> list[EnvCheck]:
             checks.append(EnvCheck(
                 "Nmap SYN and UDP scans", "warn",
                 f"not available: {nmap_path()} has no raw socket capabilities and sudo nmap isn't allowed. "
-                "TCP connect scans (-sT) still work. Run bash setup.sh --sudo-rule to add the sudo rule, "
-                "or bash setup.sh --nmap-caps to set capabilities.",
+                "TCP connect scans (-sT) still work. Run bash setup.sh --nmap-caps to set capabilities.",
                 install=NMAP_CAPS))
     return checks
 

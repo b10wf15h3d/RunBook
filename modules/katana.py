@@ -110,6 +110,7 @@ class KatanaModule(Module):
         forms: set[str] = set()
         scripts: set[str] = set()
         bad_lines = 0
+        failed: list[str] = []      # requests that got no response: not endpoints
         for line in text.splitlines():
             line = line.strip()
             if not line:
@@ -126,6 +127,9 @@ class KatanaModule(Module):
             url = str(request["endpoint"])
             method = str(request.get("method") or "GET").upper()
             response = item.get("response") if isinstance(item.get("response"), dict) else {}
+            if item.get("error") and not response.get("status_code"):
+                failed.append(f"{url}: {item['error']}")
+                continue
             status = str(response.get("status_code", "")) or "-"
             endpoints.setdefault(url, (method, status))
             parts = urlsplit(url)
@@ -137,6 +141,9 @@ class KatanaModule(Module):
                 scripts.add(url)
 
         if not endpoints:
+            if failed:
+                return ParseResult("empty", f"No endpoints answered: {len(failed)} request(s) failed, for example "
+                                   f"{failed[0][:200]}. Check the raw output.")
             raise ParseError("katana.jsonl does not contain Katana JSONL results")
 
         listing = [f"{method:<6} {status:>4}  {url}" for url, (method, status) in sorted(endpoints.items())]
@@ -174,6 +181,8 @@ class KatanaModule(Module):
 
         summary = (f"{len(endpoints)} endpoint(s), {len(params)} with parameters, {len(forms)} form(s), "
                    f"{len(scripts)} JS file(s), {sensitive} potentially sensitive")
+        if failed:
+            summary += f", {len(failed)} request(s) failed"
         if bad_lines:
             summary += f" ({bad_lines} unreadable line(s): check raw output)"
         return ParseResult("ok", summary, findings)
