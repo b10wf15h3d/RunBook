@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="{{ asset('style.css') }}">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <div class="page-top" id="page-top">
 <header class="topbar">
   <a class="brand" href="/">RunBook</a>
@@ -72,7 +73,7 @@
   <button class="button small-button danger" type="button" data-queue="clear">Remove {{ 'it' if held_jobs == 1 else 'them' }} from the queue</button></span>
 </div>
 {% endif %}
-<main class="wrap{% block wrap_class %}{% endblock %}">
+<main class="wrap{% block wrap_class %}{% endblock %}" id="main" tabindex="-1">
 {% block content %}{% endblock %}
 </main>
 {% block dock %}{% endblock %}

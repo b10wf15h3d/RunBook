@@ -176,6 +176,31 @@ def job_result(job: Job) -> tuple[str, str]:
     return job.status, job.status
 
 
+def needs_check(jobs: list[Job]) -> list[Job]:
+    """The "check result" jobs still to be dealt with, newest first. One is dealt with once a later run of the
+    same check (tool, target, options and login) has given a full result; a later run that still needs
+    checking takes its place in the list. A sweep only counts for the services it covered."""
+    from app.core import SWEEP_TARGET, sweep_command_members
+
+    def members(job: Job) -> set[str]:
+        return set(sweep_command_members(json.loads(job.command or "[]"))) if job.target == SWEEP_TARGET else set()
+
+    open_: dict[tuple[str, str, str, str], list[Job]] = {}
+    for job in sorted(jobs, key=lambda j: j.id):
+        kind = job_result(job)[1]
+        if kind not in ("check", "finished"):
+            continue
+        covered = members(job)
+        left = [old for old in open_.get(run_key(job), []) if not members(old) <= covered]
+        open_[run_key(job)] = left + [job] if kind == "check" else left
+    return sorted((j for group in open_.values() for j in group), key=lambda j: j.id, reverse=True)
+
+
+def run_key(job: Job) -> tuple[str, str, str, str]:
+    """What makes two jobs the same check."""
+    return job.module, job.target, job.options, job.auth_name
+
+
 @dataclass
 class Runs:
     """Which tools have finished on which targets: {(module, target): job}."""

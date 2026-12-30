@@ -5,6 +5,7 @@
 {% block dock %}{% include "_dock.html" %}{% endblock %}
 {% block wrap_class %} wrap-run{% endblock %}
 {% block content %}
+<h1 class="sr-only">{{ engagement.name }}: Findings</h1>
 
 <div id="refreshable">
 <div class="findings-bar" id="findings-card" data-engagement="{{ engagement.id }}">
@@ -54,7 +55,8 @@
   </div>
   </div>
   <div class="bulk" id="bulk-bar" hidden>
-    <strong><span id="bulk-count">0</span> selected</strong>
+    <strong><span id="bulk-count">0</span> selected<span id="bulk-scope"></span></strong>
+    {% if pages > 1 %}<button class="link-button" type="button" id="bulk-all">Select all {{ shown }} that match these filters</button>{% endif %}
     <label>Set severity <select id="bulk-severity"><option value="">Choose…</option>{% for s in SEVERITIES %}<option value="{{ s }}">{{ s|capitalize }}</option>{% endfor %}<option value="tool">The tool's rating</option></select></label>
     <label>Set triage <select id="bulk-triage"><option value="">Choose…</option>{% for key, label in TRIAGE.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
     <label>Set retest <select id="bulk-retest"><option value="">Choose…</option>{% for key, label in RETEST.items() %}<option value="{{ key or 'none' }}">{{ label }}</option>{% endfor %}</select></label>
@@ -130,6 +132,7 @@
     <dt><kbd>X</kbd></dt><dd>Select it, to change several at once</dd>
     <dt><kbd>/</kbd></dt><dd>Search</dd>
   </dl>
+  <p><label class="toggle"><input type="checkbox" id="single-keys" checked> Single-key shortcuts</label></p>
   <form method="dialog"><button class="button">Close</button></form>
 </dialog>
 {% endblock %}

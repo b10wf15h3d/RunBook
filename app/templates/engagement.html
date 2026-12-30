@@ -4,6 +4,7 @@
 {% block dock %}{% include "_dock.html" %}{% endblock %}
 {% block wrap_class %} wrap-run{% endblock %}
 {% block content %}
+<h1 class="sr-only">{{ engagement.name }}: Run tools</h1>
 {# One tool: a row with its state, target and Run, above its options and command. Opening a section
    shows them for each of its tools; "Hide options" collapses a tool to its row (app.js). #}
 {% macro render_panel(p) %}

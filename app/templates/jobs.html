@@ -2,6 +2,7 @@
 {% block title %}Jobs · {{ engagement.name }} · RunBook{% endblock %}
 {% block tabs %}{% include "_tabs.html" %}{% endblock %}
 {% block content %}
+<h1 class="sr-only">{{ engagement.name }}: Jobs</h1>
 <section class="card" id="live">
   <div class="row">
     <span class="panel-title" id="live-title">No job running</span>
@@ -23,8 +24,10 @@
       {% for n in conc_options %}<option value="{{ n }}"{{ ' selected' if n == max_concurrent }}>{{ n }}</option>{% endfor %}
     </select>
     job{{ '' if max_concurrent == 1 else 's' }} at once</label>
-  <span class="muted small">Jobs on the same target name or address take turns, and a sweep runs on its own. Two names for one machine count as two hosts. Takes effect immediately.</span>
+  <span class="muted small">Jobs that reach the same address take turns (names are looked up), and a sweep runs on its own. Takes effect immediately.</span>
 </div>
+
+<div id="run-check-note" class="note note-info" role="status" hidden></div>
 
 <div id="refreshable">
 {% if running|length > 1 %}
@@ -69,9 +72,12 @@
 </section>
 <section class="card table-card history" id="history">
   <div class="row card-head"><span class="panel-title">History</span>
-    {% for key, label in [('', 'All'), ('failed', 'Failed'), ('finished', 'Finished'), ('stopped', 'Stopped')] %}
-    <a class="chip {{ 'on' if jobs_status == key }}" href="?{{ 'jobs=' + key if key }}#history">{{ label }}{% if key == 'failed' and failed_jobs %} ({{ failed_jobs }}){% endif %}</a>
+    {% for key, label in [('', 'All'), ('check', 'Needs check'), ('failed', 'Failed'), ('finished', 'Finished'), ('stopped', 'Stopped')] %}
+    <a class="chip {{ 'on' if jobs_status == key }}" href="?{{ 'jobs=' + key if key }}#history">{{ label }}{% if key == 'failed' and failed_jobs %} ({{ failed_jobs }}){% elif key == 'check' and check_jobs %} ({{ check_jobs|length }}){% endif %}</a>
     {% endfor %}
+    {% if jobs_status == 'check' and check_jobs %}
+    <button class="button small-button run-check-again" type="button" data-ids="{{ check_jobs|map(attribute='id')|join(' ') }}" data-count="{{ check_jobs|length }}">Run {{ 'this one' if check_jobs|length == 1 else 'these ' ~ check_jobs|length }} again</button>
+    {% endif %}
     <span class="spacer"></span>
     {% if jobs_matching > jobs|length %}<span class="muted small">Latest {{ jobs|length }} of {{ jobs_matching }} · <a href="?{{ 'jobs=' + jobs_status + '&' if jobs_status }}all_jobs=1#history">Show all</a></span>
     {% elif show_all %}<span class="muted small">All {{ jobs_matching }} · <a href="?{{ 'jobs=' + jobs_status if jobs_status }}#history">Show latest 10</a></span>{% endif %}
@@ -88,11 +94,12 @@
       <td><span class="pill status-{{ job_result(j)[1] }}">{{ job_result(j)[0] }}</span>{% if j.session_failed_at %} <span class="pill pill-danger" title="The session expired during the job">session expired</span>{% endif %}</td>
       <td class="{{ 'warn' if j.parse_status in ('failed', 'empty', 'partial') else '' }}">{{ j.summary or j.error }}</td>
       <td class="nowrap">{{ j.started_at.strftime('%d %b %H:%M') if j.started_at else '' }}</td>
-      <td class="actions">{% set again = run_again(engagement, j) %}{% if again %}<a class="button small-button" href="{{ again }}" aria-label="Run job {{ j.id }} again" title="Opens the tool with this target and these options. Nothing runs until you press Run.">Run again…</a>{% endif %}</td>
+      <td class="actions">{% set again = run_again(engagement, j) %}{% if again %}<a class="button small-button" href="{{ again }}" aria-label="Run again: job {{ j.id }}" title="Opens the tool with this target and these options. Nothing runs until you press Run.">Run again…</a>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
   </table>
+  {% elif jobs_status == 'check' %}<p class="muted pad">Nothing needs checking: no tool finished without a full result, or each one has since had one.</p>
   {% elif jobs_total %}<p class="muted pad">No {{ jobs_status }} jobs.</p>
   {% else %}<p class="muted pad">No jobs have ended yet. Choose a tool on the <a href="/engagements/{{ engagement.id }}">Run</a> tab and press Run.</p>{% endif %}
 </section>

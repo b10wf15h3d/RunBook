@@ -30,8 +30,9 @@ VULN_CVE = "ftp-vuln-cve2010-4221"
 BANNER = "banner"
 
 # Scripts run on every check level
+EXPLOIT_SCRIPTS = [VSFTPD, PROFTPD]   # they run a command on a backdoored server: asked for separately
 CHECK_SCRIPTS = {
-    "all":   [ANON, BOUNCE, SYST, VSFTPD, PROFTPD, VULN_CVE],
+    "all":   [ANON, BOUNCE, SYST, VULN_CVE],
     "safe":  [ANON, SYST],
     "anon":  [ANON],
 }
@@ -54,12 +55,18 @@ class FtpModule(Module):
     def options(self) -> list[Option]:
         return [
             Option("checks", "Checks", [
-                Choice("all", "Full: anonymous login, bounce, SYST, backdoors and known CVEs"),
+                Choice("all", "Full: anonymous login, bounce, SYST and a known CVE"),
                 Choice("safe", "Safe: anonymous login and SYST only"),
                 Choice("anon", "Minimal: anonymous login only"),
             ], default="safe",
-               help="The 'full' set includes checks for vsftpd 2.3.4 backdoor, ProFTPD backdoor "
-                    "and CVE-2010-4221. 'Safe' avoids scripts that may trigger IDS alerts."),
+               help="The 'full' set adds the bounce check and CVE-2010-4221, which Nmap classes as intrusive. "
+                    "'Safe' avoids scripts that may trigger IDS alerts."),
+            Option("exploit", "Backdoor checks", [
+                Choice("off", "Off"),
+                Choice("on", "On: tries to exploit the vsftpd and ProFTPD backdoors"),
+            ], default="off",
+               help="These don't only detect. Against a backdoored server they open the backdoor and run a "
+                    "command on it. Turn on only if the client has agreed to exploitation."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
@@ -73,9 +80,16 @@ class FtpModule(Module):
             raise ValueError(str(exc)) from exc
         if t.kind != "service":
             raise ValueError("The FTP module needs a host:port service target")
-        scripts = ",".join("+" + s for s in CHECK_SCRIPTS[opts["checks"]])
+        wanted = CHECK_SCRIPTS[opts["checks"]] + (EXPLOIT_SCRIPTS if opts.get("exploit") == "on" else [])
+        scripts = ",".join("+" + s for s in wanted)
         return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
                 "-oX", "ftp.xml", "-oN", "ftp.txt", t.host]
+
+    def confirmation(self, opts: dict[str, str]) -> str:
+        if opts.get("exploit") != "on":
+            return ""
+        return ("The backdoor checks try to exploit the server: if it is backdoored, they run a command on it. "
+                "Has the client agreed to this?")
 
     def version_command(self) -> list[str]:
         return ["nmap", "--version"]

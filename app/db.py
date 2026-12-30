@@ -186,6 +186,17 @@ def session_scope() -> Iterator[Session]:
         yield session
 
 
+@contextmanager
+def one_transaction() -> Iterator[Session]:
+    """A session whose changes are saved together or not at all. commit() inside the block only writes to the
+    open transaction, which is committed when the block ends without an error."""
+    with engine.connect() as connection:
+        with connection.begin():
+            with Session(bind=connection, join_transaction_mode="rollback_only") as session:
+                yield session
+                session.commit()
+
+
 def log_activity(session: Session, engagement_id: int | None, action: str, detail: str = "") -> None:
     """Record an entry in the activity log (the evidence trail of what was done and when).
     engagement_id None means an app-wide event, shown on the App activity page."""

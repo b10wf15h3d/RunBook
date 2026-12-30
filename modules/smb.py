@@ -18,6 +18,7 @@ Findings:
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
@@ -285,23 +286,38 @@ class SmbModule(Module):
 
         # --- Errors reported by enum4linux-ng ---
         errors = data.get("errors") or {}
-        if isinstance(errors, dict) and errors:
-            error_parts = []
-            for module_name, error_msg in errors.items():
-                error_parts.append(f"  {module_name}: {error_msg}")
-            if error_parts and not findings:
-                return ParseResult("empty",
-                                   "enum4linux-ng couldn't enumerate the target. Check the raw output.",
-                                   [FindingData("enum4linux-ng errors", "info", target,
-                                                "Errors reported:\n" + "\n".join(error_parts),
-                                                "enum4linux-ng.json")])
+        error_parts, failed = [], []
+        if isinstance(errors, dict):
+            for section, detail in errors.items():
+                error_parts.append(f"  {section}: {detail}")
+                if _check_failed(detail):
+                    failed.append(section)
+        errors_found = FindingData("enum4linux-ng errors", "info", target,
+                                   "Errors reported:\n" + "\n".join(error_parts), "enum4linux-ng.json")
+        if error_parts and not findings:
+            return ParseResult("empty", "enum4linux-ng couldn't enumerate the target. Check the raw output.",
+                               [errors_found])
 
         if not findings:
             return ParseResult("empty", "No SMB results: enum4linux-ng returned no data. "
                                "Check the raw output.", findings)
 
         summary = "; ".join(parts) if parts else f"{len(findings)} finding(s)"
+        if failed:
+            findings.append(errors_found)
+            return ParseResult("partial", f"Partial: enum4linux-ng reported errors in {', '.join(failed)}, so what "
+                               f"it didn't list there may still exist. {summary}", findings)
         return ParseResult("ok", summary, findings)
+
+
+def _check_failed(detail) -> bool:
+    """Is this section of enum4linux-ng's errors a check that couldn't be done? A host that isn't a domain
+    controller always refuses LDAP, which only says that nothing listens there."""
+    if isinstance(detail, dict):
+        return any(_check_failed(value) for value in detail.values())
+    if isinstance(detail, list):
+        return any(_check_failed(value) for value in detail)
+    return not re.match(r"Could not connect to LDAPS? on \d+/tcp", str(detail))
 
 
 module = SmbModule()

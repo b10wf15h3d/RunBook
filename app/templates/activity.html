@@ -3,6 +3,7 @@
 {% block tabs %}{% if engagement %}{% include "_tabs.html" %}{% endif %}{% endblock %}
 {% block dock %}{% if engagement %}{% include "_dock.html" %}{% endif %}{% endblock %}
 {% block content %}
+<h1 class="sr-only">{{ engagement.name ~ ': ' if engagement }}Activity log</h1>
 <div id="refreshable">
 <section class="card table-card">
   <div class="row card-head">

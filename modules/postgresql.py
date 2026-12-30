@@ -183,30 +183,30 @@ class PostgresqlModule(Module):
             least_strength = None
             for line in out.splitlines():
                 line = line.strip()
-                if line.startswith("TLSv1.0") or line.startswith("SSLv"):
-                    weak_protos.append(line.split()[0] if line.split() else line)
+                if line.startswith(("TLSv1.0", "TLSv1.1", "SSLv")):
+                    weak_protos.append(line.split()[0].rstrip(":"))
                 if "least strength:" in line.lower():
-                    strength = line.split(":")[-1].strip()
-                    least_strength = strength
+                    least_strength = line.split(":")[-1].strip().upper()
 
+            # Old protocols and weak ciphers are separate problems: one doesn't hide the other.
             if weak_protos:
                 add(f"PostgreSQL: weak TLS protocols ({', '.join(weak_protos)})", "medium",
                     detail + f"\nWeak protocol(s) supported: {', '.join(weak_protos)}. "
                     "Consider disabling SSLv3, TLSv1.0 and TLSv1.1.")
                 parts.append(f"weak TLS: {', '.join(weak_protos)}")
-            elif least_strength and least_strength.upper() in ("A", "B", "C"):
-                grade = least_strength.upper()
-                if grade in ("B", "C"):
-                    add(f"PostgreSQL TLS cipher strength: {grade}", "medium",
-                        detail + f"\nLeast cipher strength is grade {grade}. "
-                        "Consider removing weak cipher suites.")
-                    parts.append(f"cipher strength: {grade}")
+            if least_strength in ("B", "C", "D", "E", "F"):
+                add(f"PostgreSQL TLS cipher strength: {least_strength}",
+                    "medium" if least_strength in ("B", "C") else "high",
+                    detail + f"\nLeast cipher strength is grade {least_strength}. "
+                    "Consider removing weak cipher suites.")
+                parts.append(f"cipher strength: {least_strength}")
+            elif not weak_protos:
+                if least_strength == "A":
+                    add("PostgreSQL TLS ciphers: grade A", "info", detail)
+                    parts.append("ciphers: grade A")
                 else:
-                    add(f"PostgreSQL TLS ciphers: grade {grade}", "info", detail)
-                    parts.append(f"ciphers: grade {grade}")
-            else:
-                add("PostgreSQL TLS ciphers enumerated", "info", detail)
-                parts.append("ciphers enumerated")
+                    add("PostgreSQL TLS ciphers enumerated", "info", detail)
+                    parts.append("ciphers enumerated")
 
         if not findings:
             return ParseResult("empty", "No PostgreSQL results: the scripts didn't run or gave no "

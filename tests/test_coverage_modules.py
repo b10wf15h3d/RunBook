@@ -164,7 +164,7 @@ def test_snmp_sweep_silent_is_empty(tmp_path):
 # --- TFTP / NetBIOS / mDNS / rpcbind ----------------------------------------------
 
 def test_tftp_exposed(tmp_path):
-    r = parse(tmp_path, tftp, 69, script("tftp-enum", "/config.txt found"), proto="udp")
+    r = parse(tmp_path, tftp, 69, script("tftp-enum", "&#10;  bootrom.ld"), proto="udp")
     assert any("TFTP service exposed" in t for _, t in titles(r)) and "TFTP exposed" in r.summary
 
 

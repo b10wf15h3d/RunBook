@@ -3,14 +3,13 @@ version.
 
 Elasticsearch speaks HTTP on 9200, which Nmap labels "http" with -sV rather than a distinct service
 name, so this module is offered by the well-known port (9200/9300) as well as by name. It runs -sV
-(whose structured product/version fields are robust across Nmap releases) together with Nmap's generic
-http-get script against "/", which is where Elasticsearch returns its banner JSON (cluster name,
-version, the "You Know, for Search" tagline).
+together with RunBook's own small script (tools/nse/runbook-http-root.nse), which asks for "/" and prints
+the status and body: that is where Elasticsearch returns its banner JSON (cluster name, version, the
+"You Know, for Search" tagline). Nmap has no script of its own that prints a response body.
 
-Because http-get's human-readable output format can vary between Nmap versions, the unauthenticated
-finding is raised from either signal: the banner markers in the script output, or -sV identifying the
-product (Nmap only fingerprints Elasticsearch when "/" answered unauthenticated). Listing indices
-(GET /_cat/indices) is a one-line manual follow-up this deliberately leaves to the tester.
+A 200 with the banner is unauthenticated access, and a 401 or 403 means it asks who you are. -sV naming
+the product is a weaker signal, used when neither was seen. Listing indices (GET /_cat/indices) is a
+one-line manual follow-up this deliberately leaves to the tester.
 
 NOTE: this targets plain-HTTP 9200. An Elasticsearch behind TLS (9243/9200 with https) is picked up by
 the web pipeline (httpx, Nuclei) instead.
@@ -25,7 +24,8 @@ from app.scope import ScopeError, parse_target
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
 from modules.nmap import ipv6_args
 
-HTTP_GET = "http-get"
+BANNER = "runbook-http-root"
+BANNER_SCRIPT = Path(__file__).resolve().parent.parent / "tools" / "nse" / f"{BANNER}.nse"
 # Markers in the "/" response that identify an Elasticsearch node answering unauthenticated.
 ES_MARKERS = ("cluster_name", "you know, for search", "lucene_version", "cluster_uuid")
 
@@ -62,7 +62,7 @@ class ElasticsearchModule(Module):
         if t.kind != "service":
             raise ValueError("The Elasticsearch module needs a host:port service target")
         return ["nmap", "-sT", "-sV", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port),
-                "--script", "+" + HTTP_GET, "-oX", "elasticsearch.xml", "-oN", "elasticsearch.txt", t.host]
+                "--script", f"+{BANNER_SCRIPT}", "-oX", "elasticsearch.xml", "-oN", "elasticsearch.txt", t.host]
 
     def version_command(self) -> list[str]:
         return ["nmap", "--version"]
@@ -92,13 +92,15 @@ class ElasticsearchModule(Module):
             how = f"{state.get('state')} ({state.get('reason')})" if state is not None else "not open"
             return ParseResult("empty", f"Port {port_number} is {how}: nothing was tested.")
 
-        # Version from the structured -sV service element (robust), plus whatever http-get returned.
+        # Version from the structured -sV service element (robust), plus whatever "/" returned.
         service = port.find("service")
         product = (service.get("product") or "") if service is not None else ""
         svc_version = (service.get("version") or "") if service is not None else ""
         is_es_product = "elasticsearch" in (product + " " + (service.get("name", "") if service is not None else "")).lower()
         http_out = next((((s.get("output") or "").strip()) for s in port.findall("script")
-                        if s.get("id") == HTTP_GET), "")
+                        if s.get("id") == BANNER), "")
+        status = re.match(r"status: (\d+)", http_out)
+        status = int(status[1]) if status else None
         # Version from the banner JSON if -sV didn't give one.
         if not svc_version:
             m = re.search(r'"number"\s*:\s*"([\w.]+)"', http_out)
@@ -112,6 +114,11 @@ class ElasticsearchModule(Module):
         def add(title: str, severity: str, detail: str) -> None:
             findings.append(FindingData(title, severity, target, detail, "elasticsearch.txt"))
 
+        if status in (401, 403):
+            add(f"Elasticsearch: authentication required{version_text}" if is_es_product else
+                "Port asks for authentication", "info",
+                f"GET / was refused with HTTP {status}.\n\n{http_out}")
+            return ParseResult("ok", f"auth required (HTTP {status})", findings)
         if banner_seen:
             add(f"Elasticsearch: unauthenticated access{version_text}", "high",
                 f"GET / returned the Elasticsearch node banner without authentication.\n\n{http_out}\n\n"
@@ -126,10 +133,14 @@ class ElasticsearchModule(Module):
                 f"'/'. The banner markers weren't captured in this run, so confirm by hand with GET / and "
                 "GET /_cat/indices?v, but a node that answers -sV unauthenticated is normally fully open.")
             return ParseResult("ok", f"likely open — {product} {svc_version}".rstrip(), findings)
-        detail = f"http-get:\n{http_out}" if http_out else "http-get returned no output."
+        answered = status is not None
+        detail = f"GET /:\n{http_out}" if http_out else "GET / got no output: the script may not have run."
         add("Elasticsearch not confirmed on this port", "info",
             "Port open, but neither the node banner nor an Elasticsearch -sV fingerprint was seen. It may "
-            f"require authentication, use TLS, or not be Elasticsearch.\n\n{detail}")
+            f"use TLS or not be Elasticsearch.\n\n{detail}")
+        if not answered:
+            return ParseResult("partial", "Not confirmed: GET / got no HTTP response. Check the raw output.",
+                               findings)
         return ParseResult("ok", "not confirmed", findings)
 
 

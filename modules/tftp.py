@@ -14,12 +14,17 @@ Findings:
 """
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
 from modules.nmap import ipv6_args, nmap_needs_sudo, udp_blocked
+
+
+CONFIG_FILE = re.compile(r"(?i)confg?\b|config|running|startup|passw|secret|backup|"
+                         r"\.(?:cfg|cnf|conf|ini|xml|bak|key|pem|pcf)$")
 
 
 class TftpModule(Module):
@@ -92,9 +97,16 @@ class TftpModule(Module):
                                 "firmware by name.", "tftp.txt")]
         out = outputs.get("tftp-enum")
         if out:
-            files = [line.strip() for line in out.splitlines() if line.strip() and "found" in line.lower()]
+            # The script prints one file name to a line, and nothing else.
+            files = [line.strip() for line in out.splitlines()
+                     if line.strip() and not line.strip().startswith("ERROR")]
+            configs = [name for name in files if CONFIG_FILE.search(name)]
+            detail = f"tftp-enum:\n{out}"
+            if configs:
+                detail += ("\n\nThese look like configuration or key files, which often hold passwords: "
+                           f"{', '.join(configs[:20])}. Download them and check.")
             findings.append(FindingData(f"TFTP files readable: {len(files)}" if files else "TFTP enumeration output",
-                                        "unrated" if files else "info", target, f"tftp-enum:\n{out}", "tftp.txt"))
+                                        "unrated" if files else "info", target, detail, "tftp.txt"))
             return ParseResult("ok", f"TFTP exposed{f', {len(files)} file(s)' if files else ''}", findings)
         return ParseResult("ok", "TFTP exposed", findings)
 

@@ -28,6 +28,7 @@ from app.config import BASE_DIR, settings
 from urllib.parse import quote, urlencode
 
 from app.core import (web_url_choices, ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FOR_TYPE, SWEEP_TARGET, cms_notes, command_text, create_job,
+                      needs_confirmation,
                       delete_engagement, engagement_folder, engagement_type, has_url_entries, has_web_services, no_targets_message,
                       in_subset, panel_subsets, prepare, run_all_label, scope_domains, scope_entries, service_notes, target_choices)
 from app.db import (CONCURRENCY_KEY, MAX_CONCURRENCY, clamp_concurrency, get_session, init_db, load_runtime_settings,
@@ -38,7 +39,8 @@ from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
 from app import auth, backup, export, toolcheck
 from app.sites import left_out
-from app.sections import infra_services_found, infra_sections, job_result, plain_section, sidebar, web_sections
+from app.sections import (infra_services_found, infra_sections, job_result, needs_check, plain_section, run_key,
+                          sidebar, web_sections)
 from app.views import (SEVERITIES, engagement_rows, findings_view, map_view, run_again_link, screenshots_view,
                        services_view, tab_counts)
 
@@ -321,6 +323,8 @@ def save_engagement(request: Request, engagement_id: int | None = None,
                      "services are kept; only the module panels offered change.")
     log_activity(session, engagement.id, "engagement created" if created else "engagement updated",
                  f"{engagement.name} ({ENGAGEMENT_TYPES[kind]}, {engagement.start_date} to {engagement.end_date})")
+    if not created:
+        runner.enforce_scope(engagement.id)     # stop anything this change no longer allows
     return RedirectResponse(f"/engagements/{engagement.id}", status_code=303)
 
 
@@ -545,18 +549,59 @@ def jobs_page(engagement_id: int, request: Request, session: Session = Depends(g
     all_jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement_id).order_by(col(Job.id).desc())))
     ended = [j for j in all_jobs if j.status not in ACTIVE]
     jobs_status = request.query_params.get("jobs", "")
-    if jobs_status not in ("failed", "finished", "stopped"):
+    if jobs_status not in ("check", "failed", "finished", "stopped"):
         jobs_status = ""
-    jobs = [j for j in ended if not jobs_status or j.status == jobs_status]
+    check = needs_check(ended)
+    jobs = check if jobs_status == "check" else [j for j in ended if not jobs_status or j.status == jobs_status]
     show_all = request.query_params.get("all_jobs") == "1"
     return page(request, "jobs.html", engagement=engagement, engagements=all_engagements(session), tab="jobs",
                 counts=tab_counts(session, engagement_id), jobs=jobs if show_all else jobs[:10],
                 jobs_matching=len(jobs), jobs_total=len(ended), jobs_status=jobs_status, show_all=show_all,
-                failed_jobs=sum(1 for j in ended if j.status == "failed"),
+                failed_jobs=sum(1 for j in ended if j.status == "failed"), check_jobs=check,
                 running=[j for j in all_jobs if j.status == "running"],
                 max_concurrent=settings.max_concurrent_jobs, conc_options=concurrency_options(),
                 queued=[j for j in reversed(all_jobs) if j.status == "queued"], run_again=run_again_link,
                 modules={m.id: m for m in all_modules()})
+
+
+@app.post("/engagements/{engagement_id}/jobs/run-check-again")
+def run_check_again(engagement_id: int, ids: str = Form("")):
+    """Queue the listed "Needs check" jobs again, each with its own target and options. Every one goes through
+    the same checks as pressing Run. Ones that have to be started by hand are reported, not guessed at."""
+    if runner.paused:
+        return JSONResponse({"error": "A backup is being restored. Try again when it has finished."}, status_code=409)
+    wanted = {int(i) for i in ids.split() if i.isdigit()}
+    queued, skipped = [], []
+    with session_scope() as session:
+        engagement = get_engagement(session, engagement_id)
+        jobs = list(session.exec(select(Job).where(Job.engagement_id == engagement_id)))
+        waiting = {run_key(j) for j in jobs if j.status in ACTIVE}
+        for job in sorted(needs_check([j for j in jobs if j.status not in ACTIVE]), key=lambda j: j.id):
+            if job.id not in wanted:
+                continue
+            module = get_module(job.module)
+            name = f"#{job.id} {module.name if module else job.module} on {job.target}"
+            if run_key(job) in waiting:
+                skipped.append(f"{name}: already queued or running")
+            elif module is None:
+                skipped.append(f"{name}: the tool is no longer available")
+            elif job.auth_name:
+                skipped.append(f"{name}: it used a login, so choose the profile on the Run tab")
+            elif module.confirmation(json.loads(job.options or "{}")):
+                skipped.append(f"{name}: it asks you to confirm, so run it from the Run tab")
+            else:
+                try:
+                    queued.append(create_job(session, engagement, module, job.target,
+                                             json.loads(job.options or "{}")).id)
+                    waiting.add(run_key(job))      # two partial sweeps are one sweep now
+                except ValueError as exc:
+                    skipped.append(f"{name}: {exc}")
+        if queued:
+            log_activity(session, engagement_id, "run again",
+                         f"{len(queued)} job(s) that needed checking queued again (jobs #{queued[0]} to #{queued[-1]})")
+    for job_id in queued:
+        runner.enqueue(job_id)
+    return {"job_ids": queued, "count": len(queued), "skipped": skipped}
 
 
 @app.get("/engagements/{engagement_id}/services")
@@ -586,6 +631,14 @@ def findings_page(engagement_id: int, request: Request, session: Session = Depen
     return page(request, "findings.html", engagement=engagement, engagements=all_engagements(session), tab="findings",
                 counts=tab_counts(session, engagement_id), modules={m.id: m for m in all_modules()},
                 **findings_view(session, engagement, dict(request.query_params)))
+
+
+@app.get("/engagements/{engagement_id}/findings/matching")
+def findings_matching(engagement_id: int, request: Request, session: Session = Depends(get_session)):
+    """Every finding that the Findings page's filters match, on every page, for "Select all". The page then
+    sends exactly these ids back, so what's changed is what was counted and confirmed."""
+    view = findings_view(session, get_engagement(session, engagement_id), dict(request.query_params))
+    return {"ids": view["matching_ids"], "issues": view["shown"]}
 
 
 @app.get("/engagements/{engagement_id}/findings/counts")
@@ -747,7 +800,7 @@ async def csp_middleware(request: Request, call_next):
     request.state.csp_nonce = nonce
     response = await call_next(request)
     ct = response.headers.get("content-type", "")
-    if "text/html" in ct:
+    if "text/html" in ct and "content-security-policy" not in response.headers:
         response.headers["Content-Security-Policy"] = CSP_TEMPLATE.format(nonce=nonce)
     return response
 
@@ -915,6 +968,7 @@ def preview(engagement_id: int, module_id: str, request: Request, session: Sessi
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return {"command": command_text(prepared.command), "options": prepared.options,
+            "confirm": module.confirmation(prepared.options),
             "auth": str(prepared.auth_profile.id) if prepared.auth_profile else "",
             "auth_choices": [{"id": str(i), "label": label} for i, label in prepared.auth_choices]
             if module.supports_auth else None,
@@ -934,6 +988,9 @@ async def run_module(engagement_id: int, module_id: str, request: Request):
         if not module:
             raise HTTPException(404, "Unknown module")
         submitted = _option_values(form)
+        question = needs_confirmation(module, submitted, str(form.get("confirmed", "")))
+        if question:
+            return JSONResponse({"error": f"Not queued until you confirm. {question}"}, status_code=400)
         try:
             job = create_job(session, engagement, module, str(form.get("target", "")), submitted,
                              auth=str(form.get("auth", "") or ""))
@@ -976,6 +1033,9 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
         submitted = _option_values(form)
         if chosen is None:
             targets = in_subset(target_choices(session, engagement, module), subset)
+        question = needs_confirmation(module, submitted, str(form.get("confirmed", "")))
+        if question:
+            return JSONResponse({"error": f"Nothing was queued until you confirm. {question}"}, status_code=400)
         if not targets:
             return JSONResponse({"error": no_targets_message(engagement, module, session, subset)}, status_code=400)
         expected = form.get("expected_count")
@@ -1182,6 +1242,12 @@ def set_concurrency(value: int = Form(...), session: Session = Depends(get_sessi
     return {"value": value}
 
 
+# For files from a job's folder: opened on their own (an SVG, say) they can't run anything or reach RunBook,
+# and the browser doesn't guess a different type for them.
+EVIDENCE_HEADERS = {"Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+                    "X-Content-Type-Options": "nosniff"}
+
+
 @app.get("/jobs/{job_id}/files/{name:path}")
 def job_file(job_id: int, name: str, session: Session = Depends(get_session)):
     """A file from the job's evidence folder, including its subfolders (e.g. httpx's screenshots)."""
@@ -1193,9 +1259,14 @@ def job_file(job_id: int, name: str, session: Session = Depends(get_session)):
     if folder not in path.parents or not path.is_file():
         raise HTTPException(404, "File not found")
     kind, _ = mimetypes.guess_type(path.name)
-    if kind in (None, "text/plain", "application/json", "application/xml", "text/xml") or path.suffix in (".log", ".nmap"):
-        return PlainTextResponse(path.read_text(encoding="utf-8", errors="replace"))
-    return FileResponse(path)
+    # Evidence is whatever a target sent back, so it's never run: text is shown as text, pictures as pictures,
+    # and anything else (HTML included) is downloaded.
+    if (kind is None or kind in ("application/json", "application/xml", "application/javascript")
+            or (kind.startswith("text/") and kind != "text/html") or path.suffix in (".log", ".nmap")):
+        return PlainTextResponse(path.read_text(encoding="utf-8", errors="replace"), headers=EVIDENCE_HEADERS)
+    if kind.startswith("image/"):
+        return FileResponse(path, headers=EVIDENCE_HEADERS)
+    return FileResponse(path, headers=EVIDENCE_HEADERS, filename=path.name)
 
 
 # --- exports -------------------------------------------------------------------

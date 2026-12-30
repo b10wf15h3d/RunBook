@@ -108,11 +108,11 @@
     return Math.max(110, measure(h.host, 12, c.mono) + 22, measure(sub, 10, c.font) + 22);
   }
 
-  // Each subnet is a block: its name, then its hosts in rows.
+  // Each subnet is a block: its name, then its hosts in rows, as many across as fit the screen at full size.
   function gridLayout(tree, c) {
     const width = [...walk(tree)].reduce((m, n) => (n.type === "host" ? Math.max(m, hostBoxWidth(n.host, c)) : m), 110) + 16;
     const most = Math.max(...tree.children.map((g) => g.children.length));
-    const columns = Math.min(most, Math.max(4, Math.min(8, Math.ceil(Math.sqrt(data.hosts.length * 0.5)))));
+    const columns = Math.max(1, Math.min(most, Math.floor((svg.getBoundingClientRect().width - 32) / width)));
     let y = 0;
     for (const group of tree.children) {
       group.x = measure(group.name, 11, c.mono) / 2 + 9;
@@ -263,7 +263,10 @@
       if (node.type === "port") drawPort(nodes, node, c);
     }
     applyFocus();
-    if (!state.view) fit();
+    const hint = document.getElementById("map-hint");
+    hint.textContent = useGrid() ? "Drag or scroll to move. Ctrl with scroll, or + and −, zooms. ⤢ shows every host."
+      : "Drag to pan, scroll to zoom.";
+    if (!state.view) home();
     else setView(state.view);
   }
 
@@ -276,14 +279,15 @@
 
   function drawHost(parent, node, c) {
     const h = node.host;
-    const g = el("g", { class: "map-host", "data-host": h.host, tabindex: 0, role: "button",
-                        "aria-label": "Host " + h.host + ", " + h.ports.length + " ports" }, parent);
     const sub = h.ports.length + " port" + (h.ports.length === 1 ? "" : "s") + " · " + h.issues + " issue" + (h.issues === 1 ? "" : "s")
       + (h.open ? "" : " · ▸ open");
+    const g = el("g", { class: "map-host", "data-host": h.host, tabindex: 0, role: "button",
+                        "aria-label": h.host + " " + sub }, parent);
     const w = Math.max(110, measure(h.host, 12, c.mono) + 22, measure(sub, 10, c.font) + 22);
     el("rect", { x: node.x - w / 2, y: node.y - 22, width: w, height: 44, rx: 10, fill: c.surface,
                  stroke: c.line, "stroke-width": 2 }, g);
     text(g, node.x, node.y - 4, h.host, { "text-anchor": "middle", "font-size": 12, "font-weight": 600, "font-family": c.mono, fill: c.text });
+    g.append(" ");     // keeps the two lines apart when read as one (nothing is drawn for it)
     text(g, node.x, node.y + 12, sub, { "text-anchor": "middle", "font-size": 10, fill: c.text2 });
     const choose = () => {
       if (!h.open) {
@@ -316,7 +320,8 @@
     const right = Math.cos(node.angle) >= -0.01;
     const x0 = right ? node.x : node.x - w;
     const selected = state.selected && state.selected.id === p.id;
-    const g = el("g", { class: "map-port", "data-host": node.host.host, tabindex: 0, role: "button", "aria-label": label }, parent);
+    const name = label + (p.issues ? " " + p.issues + " finding" + (p.issues === 1 ? "" : "s") : "");
+    const g = el("g", { class: "map-port", "data-host": node.host.host, tabindex: 0, role: "button", "aria-label": name }, parent);
     el("rect", { x: x0, y: node.y - 11, width: w, height: 22, rx: 11, fill: colours[0],
                  stroke: selected ? c.accent : colours[1], "stroke-width": selected ? 2.5 : 1.2,
                  "stroke-dasharray": p.kind === "guess" ? "3 2" : null }, g);
@@ -324,6 +329,7 @@
     if (p.issues) {
       const bx = right ? x0 + w - 2 : x0 + 2;
       el("circle", { cx: bx, cy: node.y - 10, r: 8, fill: c.danger }, g);
+      g.append(" ");
       text(g, bx, node.y - 6.5, String(p.issues), { "text-anchor": "middle", "font-size": 10, "font-weight": 700, fill: c.surface });
     }
     const choose = () => {
@@ -400,6 +406,49 @@
     setView({ x: b.x + b.w / 2 - w / 2, y: b.y + b.h / 2 - h / 2, w, h });
   }
   function fit() { if (root) frame(boxOf([root]), 30); }
+  // Where the map opens. A grid of many hosts starts at full size, from the top, so the addresses can be read;
+  // anything smaller is shown whole.
+  function home() {
+    if (!root) return;
+    if (!useGrid()) { fit(); return; }
+    const rect = svg.getBoundingClientRect(), b = boxOf([root]), pad = 16;
+    const scale = Math.min(1, rect.width / (b.w + pad * 2));
+    const w = rect.width / scale;
+    setView({ x: b.x + b.w / 2 - w / 2, y: b.y - pad, w, h: rect.height / scale });
+  }
+  // Scrolling moves down the grid, and no further than its ends. False at an end, so the page scrolls instead.
+  function scrollGrid(dx, dy) {
+    const v = state.view, b = boxOf([root]), k = v.w / svg.getBoundingClientRect().width, pad = 16;
+    const within = (to, from, low, high) => Math.min(Math.max(to, Math.min(from, low)), Math.max(from, high));
+    const x = within(v.x + dx * k, v.x, b.x - pad, b.x + b.w + pad - v.w);
+    const y = within(v.y + dy * k, v.y, b.y - pad, b.y + b.h + pad - v.h);
+    if (x === v.x && y === v.y) return false;
+    setView({ x, y, w: v.w, h: v.h });
+    return true;
+  }
+  // A host or port reached with Tab is brought into view
+  function reveal(node) {
+    const b = node.getBBox(), v = state.view;
+    const into = (at, size, from, room) => (at < from || at + size > from + room ? at + size / 2 - room / 2 : from);
+    setView({ x: into(b.x, b.width, v.x, v.w), y: into(b.y, b.height, v.y, v.h), w: v.w, h: v.h });
+  }
+  function find(query) {
+    const q = query.trim().toLowerCase();
+    if (!q) return;
+    const hosts = visibleHosts();
+    const match = hosts.find((h) => h.host.toLowerCase() === q) || hosts.find((h) => h.host.toLowerCase().includes(q));
+    if (!match) {
+      details.innerHTML = "";
+      details.append(html("p", { class: "muted small", role: "status" }, "No host on the map matches “" + query.trim() + "”."));
+      return;
+    }
+    state.expanded.set(match.host, true);
+    state.focus = match.host;
+    state.view = null;
+    draw();
+    zoomTo(match.host);
+    showHost(match);
+  }
   function zoomTo(host) {
     const parts = [...root.querySelectorAll('[data-host="' + CSS.escape(host) + '"]')].filter((n) => n.tagName !== "line");
     if (parts.length) frame(boxOf(parts), 60);
@@ -412,7 +461,17 @@
     setView({ x: cx - (cx - v.x) * factor, y: cy - (cy - v.y) * factor, w: v.w * factor, h: v.h * factor });
   }
   function bindPanZoom() {
+    svg.addEventListener("focusin", (ev) => {
+      const node = ev.target.closest(".map-host, .map-port");
+      if (node && state.view && node.matches(":focus-visible")) reveal(node);
+    });
     svg.addEventListener("wheel", (ev) => {
+      if (!state.view) return;
+      if (useGrid() && !ev.ctrlKey && !ev.metaKey) {
+        const step = ev.deltaMode === 1 ? 20 : 1;     // some browsers count in lines, not pixels
+        if (scrollGrid(ev.deltaX * step, ev.deltaY * step)) ev.preventDefault();
+        return;
+      }
       ev.preventDefault();
       const rect = svg.getBoundingClientRect(), v = state.view;
       const cx = v.x + ((ev.clientX - rect.left) / rect.width) * v.w;
@@ -500,6 +559,10 @@
     }));
     const hide = document.getElementById("hide-guesses"), only = document.getElementById("issues-only");
     const layoutSel = document.getElementById("map-layout");
+    const search = document.getElementById("map-find");
+    search.addEventListener("change", () => find(search.value));
+    search.addEventListener("keydown", (ev) => { if (ev.key === "Enter") find(search.value); });
+    document.getElementById("map-host-list").replaceChildren(...data.hosts.map((h) => html("option", { value: h.host })));
     hide.addEventListener("change", () => { state.hideGuesses = hide.checked; state.view = null; draw(); });
     only.addEventListener("change", () => { state.issuesOnly = only.checked; state.view = null; draw(); });
     layoutSel.addEventListener("change", () => { state.layout = layoutSel.value; state.view = null; state.focus = null; draw(); });
@@ -534,7 +597,7 @@
     // Colours follow the theme: redraw when it changes.
     new MutationObserver(() => { const v = state.view; draw(); if (v) setView(v); })
       .observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    window.addEventListener("resize", () => { if (!state.focus) fit(); });
+    window.addEventListener("resize", () => { if (!state.focus) { state.view = null; draw(); } });
   }
 
   window.RunBookMap = { init, reload, state };

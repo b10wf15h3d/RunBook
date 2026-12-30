@@ -109,12 +109,14 @@ class MemcachedModule(Module):
             if version:
                 add(f"Memcached server info: v{version[:30]}", "info", f"memcached-info:\n{out}")
                 parts.append(f"v{version[:30]}")
-        else:
+        elif not self.crashed_scripts(folder):
             add("Memcached: no response to memcached-info", "info",
                 "The memcached-info script returned no output. The port is open but didn't answer the "
                 "probe; it may require SASL authentication, or not be Memcached.")
             parts.append("no script output")
 
+        if not findings:
+            return ParseResult("empty", "No Memcached results. Check the raw output.")
         summary = "; ".join(parts) if parts else f"{len(findings)} finding(s)"
         return ParseResult("ok", summary, findings)
 

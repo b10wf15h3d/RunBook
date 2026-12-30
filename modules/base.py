@@ -148,6 +148,11 @@ class Coverage:
         return any(first <= port <= last for first, last in self.ports.get(protocol, []))
 
 
+# What Nmap writes as a script's output when the script itself crashed. It tested nothing.
+CRASHED_SCRIPT = re.compile(r'<script id="([^"]*)" output="ERROR: Script execution failed \(use -d to debug\)"\s*'
+                            r'(?:/>|>(?:(?!<script\b).)*?</script>)', re.S)
+
+
 @dataclass
 class ParseResult:
     # "ok" = output read and understood; "empty" = nothing was tested or no results, check the raw output;
@@ -308,6 +313,11 @@ class Module:
         Each is checked against scope and the engagement dates when the job is queued and when it starts."""
         return []
 
+    def confirmation(self, opts: dict[str, str]) -> str:
+        """A question the tester must answer yes to before a job with these options is queued, or "". For
+        options that do more than look, such as trying to exploit something."""
+        return ""
+
     def notes(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
         """Notes shown under the command preview, e.g. which pages a job will cover."""
         return []
@@ -395,7 +405,18 @@ class Module:
 
     @staticmethod
     def read_text(folder: Path, name: str) -> str:
+        """A tool's output file. In XML, Nmap scripts that crashed are left out, so no parser reads the
+        crash message as a result. The file itself isn't changed."""
         path = folder / name
         if not path.exists():
             raise ParseError(f"{name} was not created")
-        return path.read_text(encoding="utf-8", errors="replace")
+        text = path.read_text(encoding="utf-8", errors="replace")
+        return CRASHED_SCRIPT.sub("", text) if name.endswith(".xml") else text
+
+    @staticmethod
+    def crashed_scripts(folder: Path) -> list[str]:
+        """The Nmap scripts that crashed during this job, by name."""
+        names: set[str] = set()
+        for path in folder.glob("*.xml"):
+            names.update(CRASHED_SCRIPT.findall(path.read_text(encoding="utf-8", errors="replace")))
+        return sorted(names)

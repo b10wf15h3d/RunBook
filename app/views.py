@@ -323,6 +323,7 @@ def findings_view(session: Session, engagement: Engagement, args: dict) -> dict:
             "module_ids": modules, "info_hidden": "info" not in selected and counts["info"] > 0,
             "show_info": link(sev=",".join(selected + ["info"])), "grouped": group,
             "page": number, "pages": pages, "page_link": lambda n: link(page=str(n)),
+            "matching_ids": [n for i in shown for n in i.ids],     # every match, on every page
             "first": first + 1 if shown else 0, "last": min(last, len(shown)),
             "filters": {"sev": ",".join(selected), "triage": triage, "retest": retest, "module": module, "host": target_host,
                         "q": args.get("q", "")}}

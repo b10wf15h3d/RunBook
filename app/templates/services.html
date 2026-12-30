@@ -3,6 +3,7 @@
 {% block tabs %}{% include "_tabs.html" %}{% endblock %}
 {% block dock %}{% include "_dock.html" %}{% endblock %}
 {% block content %}
+<h1 class="sr-only">{{ engagement.name }}: Services</h1>
 <div id="refreshable">
 <section class="card table-card">
   <form class="filters" method="get" id="service-filters">
@@ -20,9 +21,8 @@
   {% for b in blocks %}
   <details class="host-block" open>
     <summary class="hosthead"><strong class="mono">{{ b.host }}</strong>
-      <span class="muted">{{ b.rows|length }} service{{ '' if b.rows|length == 1 else 's' }}</span>
-      <span class="spacer"></span>
-      <span class="muted small">{% for j in b.jobs %}<a href="/jobs/{{ j }}">job #{{ j }}</a>{{ ' · ' if not loop.last }}{% endfor %}</span></summary>
+      <span class="muted">{{ b.rows|length }} service{{ '' if b.rows|length == 1 else 's' }}</span></summary>
+    {% if b.jobs %}<div class="hostjobs muted small">{% for j in b.jobs %}<a href="/jobs/{{ j }}">job #{{ j }}</a>{{ ' · ' if not loop.last }}{% endfor %}</div>{% endif %}
     <table class="table">
       <thead><tr><th>Port</th><th>Service</th><th>Product</th><th>HTTP (httpx)</th><th>Run a tool on it</th><th>Tool output</th><th>Screenshot</th></tr></thead>
       <tbody>

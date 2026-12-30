@@ -22,11 +22,11 @@ PROGRESS = ["-v"]
 # capabilities instead (setup.sh or Tool check: setcap CAPABILITIES <nmap>). With them, nmap still
 # refuses these scans unless it's told it's privileged, so those commands include --privileged.
 # When capabilities aren't set (e.g. after an nmap update), RunBook falls back to sudo -n nmap,
-# which works when the sudoers rule from setup.sh --sudo-rule is in place.
+# which works only when the sudoers rule includes nmap (setup.sh --sudo-nmap: it amounts to full root).
 CAPABILITIES = "cap_net_raw,cap_net_admin,cap_net_bind_service+eip"
 RAW_BLOCKED = ("needs raw socket access. Set nmap's capabilities from the Tool check page "
-               "(or bash setup.sh --nmap-caps), or add the sudo rule (bash setup.sh --sudo-rule) "
-               "to let RunBook use sudo for these scans.")
+               "(or bash setup.sh --nmap-caps). bash setup.sh --sudo-nmap lets RunBook use sudo instead, but "
+               "that amounts to giving your user root without a password.")
 _raw_cache: dict = {"at": 0.0, "value": None}
 _sudo_cache: dict = {"at": 0.0, "value": None}
 
@@ -107,7 +107,7 @@ def sudo_nmap_available() -> bool:
     """Can we run 'sudo -n nmap' without a password? Cached for 30 seconds.
 
     This is the fallback when nmap's capabilities aren't set (e.g. after an apt upgrade).
-    The sudoers rule from setup.sh --sudo-rule allows passwordless nmap.
+    Only a sudoers rule that includes nmap (setup.sh --sudo-nmap) allows it.
     """
     if os.geteuid() == 0:
         return True
