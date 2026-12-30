@@ -4,6 +4,7 @@ import re
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlmodel import select
 
 from app.db import session_scope
 from app.main import app
@@ -179,9 +180,11 @@ def test_run_on_the_targets_ticked(client, site):
     assert client.post(url, data={"targets": ""}).status_code == 400
     assert client.post(url, data={}).status_code == 400
     # Never anything the tool isn't offered, and then nothing at all is queued
-    before = client.get(f"/engagements/{site}/jobs").text.count("/jobs/")
     assert client.post(url, data={"targets": f"{A}\nhttps://evil.test"}).status_code == 409
     assert client.post(f"/engagements/{site}/modules/testssl/run-all", data={"targets": "http://a.example.test"}).status_code == 409
-    assert client.get(f"/engagements/{site}/jobs").text.count("/jobs/") == before
+    # Ask the database: the Jobs page changes by itself while the two accepted jobs run.
+    with session_scope() as session:
+        jobs = session.exec(select(Job.id).where(Job.engagement_id == site)).all()
+    assert sorted(jobs) == sorted(res.json()["job_ids"])
     infra = make_engagement(client, name="Sites infra", scope="127.0.0.1", kind="infra")
     assert client.post(f"/engagements/{infra}/modules/ssh-audit/run-all", data={"targets": "127.0.0.1:22"}).status_code == 400
