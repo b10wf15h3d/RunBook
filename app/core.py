@@ -8,6 +8,7 @@ import shlex
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Iterable
 
 from sqlmodel import Session, col, select
 
@@ -16,7 +17,7 @@ from app.db import log_activity
 from app.models import AuthProfile, Engagement, Job, ScopeEntry, Service
 from app.auth import choice_label as auth_choice_label, exclude_list, placeholder_headers
 from app.auth import profiles_for as auth_profiles_for, unusable as auth_unusable
-from app.scope import ScopeError, ScopeResult, check_target, in_scope, normalise, parse_target, service_target
+from app.scope import ScopeError, ScopeResult, Target, check_target, in_scope, normalise, parse_target, service_target
 from modules.base import Context, Module
 
 
@@ -80,10 +81,21 @@ def scope_entries(session: Session, engagement_id: int) -> list[ScopeEntry]:
                              .order_by(ScopeEntry.id)))
 
 
+def scope_targets(entries: Iterable[ScopeEntry]) -> list[Target]:
+    """The scope entries as Targets. One saved by an older RunBook that is no longer accepted is left out:
+    it allows nothing (see in_scope)."""
+    targets = []
+    for entry in entries:
+        try:
+            targets.append(normalise(entry.value))
+        except ScopeError:
+            continue
+    return targets
+
+
 def scope_domains(session: Session, engagement_id: int) -> list[str]:
     """The hostnames in scope: the choices of a tool that tests a domain (Module.needs_domain)."""
-    targets = [normalise(e.value) for e in scope_entries(session, engagement_id)]
-    return [str(t) for t in targets if t.kind == "host"]
+    return [str(t) for t in scope_targets(scope_entries(session, engagement_id)) if t.kind == "host"]
 
 
 def identified(svc: Service) -> bool:
@@ -99,7 +111,7 @@ def matching_services(session: Session, engagement: Engagement, module: Module) 
     """Discovered services this module handles, by the name Nmap identified (never the port
     number, except for Module.accepts_guessed).
     Web services are left out: web modules get those as URLs. Scope isn't checked here."""
-    rows = session.exec(select(Service).where(Service.engagement_id == engagement.id,
+    rows = session.exec(select(Service).where(Service.engagement_id == engagement.id, col(Service.gone_job).is_(None),
                                               col(Service.protocol).in_(module.protocols))
                         .order_by(Service.host, Service.port))
     matched = [svc for svc in rows if (identified(svc) or module.accepts_guessed)
@@ -154,8 +166,7 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
         if in_scope(entries, target) and module.accepts_target(str(target)):
             seen.setdefault(str(target))
 
-    for entry in entries if module.target_type in ("host", "url") else []:
-        target = normalise(entry.value)
+    for target in scope_targets(entries) if module.target_type in ("host", "url") else []:
         if module.target_type == "host":
             if target.kind in ("host", "ip", "network"):
                 add(str(target))
@@ -168,7 +179,8 @@ def target_choices(session: Session, engagement: Engagement, module: Module) -> 
                 add(f"http://{host}")
     if module.target_type == "url":
         services = session.exec(select(Service).where(Service.engagement_id == engagement.id,
-                                                      Service.url != "", Service.in_scope == True)  # noqa: E712
+                                                      Service.url != "", Service.in_scope == True,  # noqa: E712
+                                                      col(Service.gone_job).is_(None))
                                 .order_by(Service.host, Service.port))
         for svc in services:
             add(svc.url)
@@ -482,12 +494,12 @@ def check_command_targets(engagement: Engagement, entries: list[ScopeEntry], mod
 
 def has_url_entries(session: Session, engagement_id: int) -> bool:
     """Does the scope list any full URLs? On infrastructure engagements these are web targets too."""
-    return any(normalise(e.value).kind == "url" for e in scope_entries(session, engagement_id))
+    return any(t.kind == "url" for t in scope_targets(scope_entries(session, engagement_id)))
 
 
 def has_web_services(session: Session, engagement_id: int) -> tuple[bool, bool]:
     """(any web service discovered, any of them in scope)"""
-    found = list(session.exec(select(Service.in_scope).where(Service.engagement_id == engagement_id,
+    found = list(session.exec(select(Service.in_scope).where(Service.engagement_id == engagement_id, col(Service.gone_job).is_(None),
                                                               Service.url != "")))
     return bool(found), any(found)
 
@@ -575,7 +587,8 @@ def web_services_on(session: Session, engagement_id: int, target: str) -> list[s
     network = ipaddress.ip_network(t.host) if t.kind == "network" else None
     urls = []
     for svc in session.exec(select(Service).where(Service.engagement_id == engagement_id, Service.url != "",
-                                                  Service.in_scope == True)  # noqa: E712
+                                                  Service.in_scope == True,  # noqa: E712
+                                                  col(Service.gone_job).is_(None))
                             .order_by(Service.host, Service.port)):
         if network is not None:
             try:

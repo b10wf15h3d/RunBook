@@ -29,10 +29,15 @@ def test_nmap(tmp_path):
     assert ssh.product == "OpenSSH" and not ssh.url
 
 
-@pytest.mark.parametrize("fixture", ["nmap_malformed.xml", "nmap_incomplete.xml"])
-def test_nmap_bad(tmp_path, fixture):
+def test_nmap_bad(tmp_path):
     with pytest.raises(ParseError):
-        nmap.parse(stage(tmp_path, fixture, "nmap.xml"), "x")
+        nmap.parse(stage(tmp_path, "nmap_malformed.xml", "nmap.xml"), "x")
+
+
+def test_nmap_cut_short_keeps_the_finished_hosts_and_says_so(tmp_path):
+    result = nmap.parse(stage(tmp_path, "nmap_incomplete.xml", "nmap.xml"), "x")
+    assert result.status == "partial" and "didn't finish" in result.summary
+    assert [(s.host, s.port) for s in result.services] == [("192.0.2.10", 80)] and result.coverage is None
 
 
 def test_missing_output(tmp_path):

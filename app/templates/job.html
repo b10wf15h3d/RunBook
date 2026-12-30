@@ -10,7 +10,7 @@
   <div class="row">
     <h1>Job #{{ job.id }} · {{ tool }}</h1>
     <span class="mono">{{ job.target }}</span>
-    <span class="pill status-{{ job.status }}" id="job-status">{{ job.status }}</span>
+    <span class="pill status-{{ job_result(job)[1] }}" id="job-status" data-status="{{ job.status }}">{{ job_result(job)[0] }}</span>
     {% if job.auth_name %}<span class="pill pill-accent" title="Ran with this authentication profile">🔒 {{ job.auth_name }}{{ ' (Burp keeps the session)' if job.auth_mode == 'burp' }}</span>{% endif %}
     {% if job.session_failed_at %}<span class="pill pill-danger">Session expired during the job</span>{% endif %}
     <span class="spacer"></span>

@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
+from modules import _netexec
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
 
@@ -32,12 +33,12 @@ class NetexecWinrmModule(Module):
     order = 52
     stdout_file = "nxc-winrm.out"
     ok_exit_codes = (0, 1)
-    expected_flags = ("winrm", "-u", "-p", "--port", "--check-proto", "--timeout")
+    expected_flags = ("winrm", "-u", "-p", "--port", "--check-proto", "--http-timeout")
 
     def options(self) -> list[Option]:
         return [
-            Option("timeout", "Timeout", [
-                Choice("10", "10 seconds (default)"),
+            Option("timeout", "Connection timeout", [
+                Choice("10", "10 seconds"),
                 Choice("30", "30 seconds"),
                 Choice("60", "60 seconds"),
             ], default="10"),
@@ -57,8 +58,14 @@ class NetexecWinrmModule(Module):
         https = t.port == 5986 or ctx.service_tls
         cmd = ["nxc", "winrm", t.host, "--port", str(t.port),
                "--check-proto", "https" if https else "http",
-               "-u", "", "-p", "", "--timeout", opts["timeout"]]
+               "-u", "", "-p", "", "--http-timeout", opts["timeout"]]
         return cmd
+
+    def environment(self, folder: Path) -> dict[str, str]:
+        return _netexec.environment(folder)
+
+    def tidy(self, folder: Path) -> None:
+        _netexec.tidy(folder)
 
     def version_command(self) -> list[str]:
         return ["nxc", "--version"]
@@ -72,9 +79,10 @@ class NetexecWinrmModule(Module):
             raise ParseError("nxc WinRM output file not found")
 
         raw = strip_ansi(out_path.read_text(errors="replace"))
-        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in raw.splitlines() if _netexec.about_host(ln.strip())]
         if not lines:
-            raise ParseError("nxc WinRM produced no output")
+            return ParseResult("empty", "NetExec reported nothing about this service: it may not have answered. "
+                               "Check the raw output.")
 
         findings: list[FindingData] = []
         banner_info: dict[str, str] = {}

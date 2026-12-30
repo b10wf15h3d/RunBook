@@ -13,7 +13,6 @@ Findings:
 """
 from __future__ import annotations
 
-import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -28,7 +27,6 @@ NTP_MONLIST = "ntp-monlist"
 CHECK_SCRIPTS = {
     "all":     [NTP_INFO, NTP_MONLIST],
     "safe":    [NTP_INFO],
-    "minimal": [NTP_INFO],
 }
 
 
@@ -52,7 +50,6 @@ class NtpModule(Module):
             Option("checks", "Checks", [
                 Choice("all", "Full: info and monlist amplification check"),
                 Choice("safe", "Safe: info only (no monlist)"),
-                Choice("minimal", "Minimal: info only"),
             ], default="safe",
                help="The monlist check requests the NTP monitor list. On misconfigured servers "
                     "this can return a large response. 'Safe' skips it."),

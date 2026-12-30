@@ -178,6 +178,7 @@ class IkescanModule(Module):
                 title="ike-scan output", severity="info", target=target,
                 detail=text[:2000],
                 raw_file=self.stdout_file))
+            return ParseResult("empty", "ike-scan's output has nothing RunBook recognises. Check the raw output.", findings)
 
         summary = "; ".join(parts) if parts else f"{len(findings)} finding(s)"
         return ParseResult("ok", summary, findings)

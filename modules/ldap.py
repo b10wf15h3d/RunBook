@@ -27,7 +27,6 @@ LDAP_SEARCH = "ldap-search"
 CHECK_SCRIPTS = {
     "all":     [LDAP_ROOTDSE, LDAP_SEARCH],
     "safe":    [LDAP_ROOTDSE],
-    "minimal": [LDAP_ROOTDSE],
 }
 
 
@@ -50,7 +49,6 @@ class LdapModule(Module):
             Option("checks", "Checks", [
                 Choice("all", "Full: Root DSE and anonymous search"),
                 Choice("safe", "Safe: Root DSE only"),
-                Choice("minimal", "Minimal: Root DSE only"),
             ], default="safe",
                help="The anonymous search attempts a base-scope LDAP search without credentials. "
                     "'Safe' skips it to avoid triggering audit alerts."),

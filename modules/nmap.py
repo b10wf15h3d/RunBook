@@ -9,7 +9,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from modules.base import (Choice, Context, FindingData, Module, Option, ParseError,
+from modules.base import (Choice, Context, Coverage, FindingData, Module, Option, ParseError,
                           ParseResult, ServiceData)
 
 WEB_PORTS = "80,443,8000,8008,8080,8081,8443,8888,9000,9443"
@@ -251,14 +251,29 @@ class NmapModule(Module):
     def parse(self, folder: Path, target: str) -> ParseResult:
         name = self.xml_file
         text = self.read_text(folder, name)
+        problem = ""                  # why this isn't a complete scan
         try:
             root = ET.fromstring(text)
         except ET.ParseError as exc:
-            raise ParseError(f"{name} is not valid XML ({exc})") from exc
+            root = _finished_hosts(text)
+            if root is None:
+                raise ParseError(f"{name} is not valid XML ({exc})") from exc
+            problem = "the scan didn't finish"
         if root.tag != "nmaprun":
             raise ParseError(f"{name} is not Nmap XML output")
-        if root.find("runstats/finished") is None:
-            raise ParseError(f"{name} is incomplete (the scan did not finish)")
+        ending = root.find("runstats/finished")
+        if ending is None:
+            problem = "the scan didn't finish"
+        elif ending.get("exit") == "error":
+            problem = "Nmap stopped with an error" + (f" ({ending.get('errormsg')})" if ending.get("errormsg") else "")
+        if problem and root.find("host") is None:
+            raise ParseError(f"{name} has no results: {problem}")
+        totals = root.find("runstats/hosts")
+        if not problem and totals is not None and totals.get("up") == "0":
+            warning = re.search(r"Failed to resolve [^\n]*|WARNING: No targets [^\n]*", self.console(folder))
+            why = (f" Nmap said: {warning[0].strip()}" if warning else "" if totals.get("total") == "0" else
+                   " No host answered Nmap's ping. If you know it's up, choose \"Skip host discovery\".")
+            return ParseResult("empty", f"No hosts were scanned, so nothing was tested.{why}")
         no_response: list[str] = []   # UDP ports that didn't answer: open|filtered
         issues = 0                    # issues flagged from default script output
 
@@ -347,6 +362,8 @@ class NmapModule(Module):
         if stats is not None and str(stats.get("up", "")).isdigit():
             hosts_up = int(stats.get("up"))
         web = sum(1 for s in services if s.url)
+        if problem:
+            hosts_up = len(root.findall("host"))
         summary = f"{hosts_up} host(s) up, {len(services)} open port(s), {web} web service(s)"
         if issues:
             summary += f", {issues} issue(s) from scripts"
@@ -357,7 +374,61 @@ class NmapModule(Module):
                 detail="No response, so Nmap can't tell whether these are open or filtered. They aren't offered "
                        "to other tools.\n" + "\n".join(f"  {p}" for p in no_response), raw_file=self.text_file))
             summary += f", {len(no_response)} open|filtered (no response)"
-        return ParseResult("ok", summary, findings, services)
+        if problem:
+            return ParseResult("partial", f"Partial: {problem}, so only the hosts Nmap had finished are here. {summary}",
+                               findings, services)
+        return ParseResult("ok", summary, findings, services, coverage=_coverage(root, bool(no_response)))
+
+
+def _finished_hosts(text: str) -> ET.Element | None:
+    """The hosts Nmap had finished writing when its XML was cut short, or None if there are none."""
+    parser = ET.XMLPullParser(("start", "end"))
+    root, stack = None, []
+    try:
+        parser.feed(text)
+    except ET.ParseError:
+        pass
+    done = []
+    try:
+        for event, element in parser.read_events():
+            if event == "start":
+                root = element if root is None else root
+                stack.append(element)
+            else:
+                stack.pop()
+                if element.tag == "host" and stack == [root]:
+                    done.append(element)
+    except ET.ParseError:       # raised here once everything before the break has been read
+        pass
+    if root is None or not done:
+        return None
+    result = ET.Element(root.tag)
+    result.extend(done)
+    return result
+
+
+def _coverage(root: ET.Element, silent_udp: bool) -> Coverage | None:
+    """Which ports a complete scan covered, and the hosts it couldn't reach. None if Nmap didn't say.
+    Silent (open|filtered) UDP ports might still be open, so a scan with any doesn't count for UDP."""
+    silent_udp = silent_udp or any(e.get("state") == "open|filtered" for e in root.iter("extraports"))
+    ports: dict[str, list[tuple[int, int]]] = {}
+    for info in root.findall("scaninfo"):
+        protocol = info.get("protocol", "")
+        if protocol == "udp" and silent_udp:
+            continue
+        for part in filter(None, info.get("services", "").split(",")):
+            first, _, last = part.partition("-")
+            ports.setdefault(protocol, []).append((int(first), int(last or first)))
+    unreachable = set()
+    for host in root.findall("host"):
+        status = host.find("status")
+        if (status is not None and status.get("state") != "up") or host.get("timedout") == "true":
+            unreachable |= {a.get("addr", "").lower() for a in host.findall("address")}
+            unreachable |= {h.get("name", "").lower() for h in host.findall("hostnames/hostname")}
+    down = root.find("runstats/hosts")
+    if down is None or not down.get("down", "").isdigit() or (int(down.get("down")) and not unreachable):
+        return None         # some hosts were down, and Nmap didn't say which
+    return Coverage(ports, unreachable) if ports else None
 
 
 module = NmapModule()

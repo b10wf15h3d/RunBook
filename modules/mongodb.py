@@ -25,7 +25,6 @@ MONGO_DBS = "mongodb-databases"
 CHECK_SCRIPTS = {
     "all":     [MONGO_INFO, MONGO_DBS],
     "safe":    [MONGO_INFO],
-    "minimal": [MONGO_INFO],
 }
 
 
@@ -48,7 +47,6 @@ class MongodbModule(Module):
             Option("checks", "Checks", [
                 Choice("all", "Full: info and database listing"),
                 Choice("safe", "Safe: info only (no database listing)"),
-                Choice("minimal", "Minimal: info only"),
             ], default="safe",
                help="The database listing enumerates all databases without authentication. "
                     "'Safe' skips it."),

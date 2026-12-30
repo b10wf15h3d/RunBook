@@ -11,7 +11,6 @@ Findings:
 """
 from __future__ import annotations
 
-import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -20,12 +19,6 @@ from modules.base import Choice, Context, FindingData, Module, Option, ParseErro
 from modules.nmap import ipv6_args
 
 REDIS_INFO = "redis-info"
-
-CHECK_SCRIPTS = {
-    "all":     [REDIS_INFO],
-    "safe":    [REDIS_INFO],
-    "minimal": [REDIS_INFO],
-}
 
 
 class RedisModule(Module):
@@ -44,12 +37,6 @@ class RedisModule(Module):
 
     def options(self) -> list[Option]:
         return [
-            Option("checks", "Checks", [
-                Choice("all", "Full: server info"),
-                Choice("safe", "Safe: server info"),
-                Choice("minimal", "Minimal: server info"),
-            ], default="safe",
-               help="The redis-info script is read-only and safe for live systems."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
@@ -63,8 +50,7 @@ class RedisModule(Module):
             raise ValueError(str(exc)) from exc
         if t.kind != "service":
             raise ValueError("The Redis module needs a host:port service target")
-        scripts = ",".join("+" + s for s in CHECK_SCRIPTS[opts["checks"]])
-        return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
+        return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script", "+" + REDIS_INFO,
                 "-oX", "redis.xml", "-oN", "redis.txt", t.host]
 
     def version_command(self) -> list[str]:

@@ -215,10 +215,10 @@ class DnsreconModule(Module):
                 raw_file=self.stdout_file))
             parts.append(f"{len(info_lines)} lines of output")
 
-        if not findings:
-            return ParseResult("empty", "dnsrecon found no records. Check the raw output.")
+        if not zone_transfer:
+            return ParseResult("empty", "dnsrecon didn't write its results file. Check the raw output.", findings)
 
-        summary = "; ".join(parts) if parts else f"{len(findings)} finding(s)"
+        summary = "; ".join(parts)
         return ParseResult("ok", summary, findings)
 
 

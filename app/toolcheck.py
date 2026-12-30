@@ -48,6 +48,7 @@ class ToolStatus:
     path: str | None
     version: str = ""
     missing_flags: list[str] = field(default_factory=list)
+    deprecated_flags: list[str] = field(default_factory=list)   # still accepted, but its help says they're on the way out
     help_error: str = ""
 
     @property
@@ -93,13 +94,17 @@ class Program:
         return next((t.help_error for t in self.tools if t.help_error), "")
 
     @property
+    def deprecated_flags(self) -> list[str]:
+        return sorted({f for t in self.tools for f in t.deprecated_flags})
+
+    @property
     def package(self) -> str:
         return next((package_of(t.module) for t in self.tools if package_of(t.module)), "")
 
     @property
     def state(self) -> str:
-        """fail: not installed, or an option is missing. warn: couldn't check. ok: ready."""
-        return "fail" if not self.path or self.missing_flags else "warn" if self.help_error else "ok"
+        """fail: not installed, or an option is missing. warn: couldn't check, or an option is deprecated. ok: ready."""
+        return "fail" if not self.path or self.missing_flags else "warn" if self.help_error or self.deprecated_flags else "ok"
 
 
 def programs(tools: list[ToolStatus]) -> list[Program]:
@@ -139,6 +144,13 @@ def flag_present(flag: str, help_text: str) -> bool:
                for group in re.finditer(r"(?<![\w/-])(-{1,2})(\w[\w-]*(?:/\w[\w-]*)+)", help_text))
 
 
+def flag_deprecated(flag: str, help_text: str) -> bool:
+    """Does the option's own entry in the help text say it's deprecated? Many tools ignore such an option rather
+    than refuse it, so the job would run without it."""
+    entry = re.search(r"^[ \t]*(?:-\w[^\n]*?, )?" + re.escape(flag) + r"(?![\w-])[^\n]*(?:\n[ \t]+[^\s-][^\n]*)*", help_text, re.M)
+    return bool(entry and "deprecated" in entry[0].lower())
+
+
 def check_tool(module: Module) -> ToolStatus:
     path = module.resolved_path()
     status = ToolStatus(module, path)
@@ -156,6 +168,7 @@ def check_tool(module: Module) -> ToolStatus:
             status.help_error = "no help output"
         else:
             status.missing_flags = [f for f in module.expected_flags if not flag_present(f, text)]
+            status.deprecated_flags = [f for f in module.expected_flags if flag_deprecated(f, text)]
     return status
 
 

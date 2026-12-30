@@ -114,7 +114,7 @@ class SmbModule(Module):
                 return ParseResult("empty", "Access denied. The service may require "
                                    "credentials. Check the raw output.")
             # No JSON but we have stdout — report what we can
-            return ParseResult("ok", "Results in raw output only (no JSON file). "
+            return ParseResult("empty", "enum4linux-ng didn't write its results file. "
                                "Check enum4linux-ng.out.",
                                [FindingData("enum4linux-ng results (raw output only)", "info",
                                             target, "JSON output wasn't written. Review the "

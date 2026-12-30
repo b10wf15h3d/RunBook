@@ -139,7 +139,7 @@ class Section:
         if not self.panels:
             return ("", "") if self.swept else ("No RunBook tool yet", "neutral")
         done, total = self.progress
-        return progress_badge(done, total, done > 0)
+        return progress_badge(done, total, any(p["runs"] or p["unsure"] for p in self.panels))
 
 
 def _service_rows(session: Session, engagement: Engagement) -> list[Service]:
@@ -147,7 +147,8 @@ def _service_rows(session: Session, engagement: Engagement) -> list[Service]:
     Scope is checked here, as for the target dropdowns: a service's stored in_scope is for web URLs."""
     from app.core import scope_entries
     entries = scope_entries(session, engagement.id)
-    rows = session.exec(select(Service).where(Service.engagement_id == engagement.id, Service.url == "")
+    rows = session.exec(select(Service).where(Service.engagement_id == engagement.id, Service.url == "",
+                                              col(Service.gone_job).is_(None))
                         .order_by(Service.host, Service.port))
     kept = []
     for svc in rows:
@@ -167,36 +168,59 @@ def infra_services_found(session: Session, engagement: Engagement, in_scope_only
                         .limit(1)).first() is not None
 
 
-def finished_runs(session: Session, engagement: Engagement) -> dict[tuple[str, str], int]:
-    """{(module, target): its latest finished job}. A sweep job counts for each service in its command."""
+def job_result(job: Job) -> tuple[str, str]:
+    """(label, status-… style) for a job. A tool can finish without having tested anything, or only part of it,
+    so only a job whose results were read in full looks finished."""
+    if job.status == "finished" and (job.parse_status != "ok" or job.session_failed_at):
+        return "check result", "check"
+    return job.status, job.status
+
+
+@dataclass
+class Runs:
+    """Which tools have finished on which targets: {(module, target): job}."""
+    done: dict[tuple[str, str], int] = field(default_factory=dict)      # results read in full
+    unsure: dict[tuple[str, str], int] = field(default_factory=dict)    # only runs that tested nothing or part
+
+
+def finished_runs(session: Session, engagement: Engagement) -> Runs:
+    """The latest finished job of each tool on each target. A sweep job counts for each service in its command."""
     from app.core import SWEEP_TARGET, sweep_command_members
-    runs = {}
+    runs = Runs()
     for j in session.exec(select(Job).where(Job.engagement_id == engagement.id, Job.status == "finished")
                           .order_by(col(Job.id))):
         targets = sweep_command_members(json.loads(j.command or "[]")) if j.target == SWEEP_TARGET else [j.target]
-        runs.update({(j.module, t): j.id for t in targets})
+        into = runs.done if job_result(j)[1] == "finished" else runs.unsure
+        into.update({(j.module, t): j.id for t in targets})
+    runs.unsure = {k: job for k, job in runs.unsure.items() if k not in runs.done}
     return runs
 
 
-def _set_status(panel: dict, targets: list[str], finished: dict[tuple[str, str], int], partial: bool = False) -> None:
-    """Adds "done" ({target: its latest finished job}), "last_job" (the latest of those), "runs" (how many
-    targets have one), "status" (the panel's badge text) and "status_style".
+def _set_status(panel: dict, targets: list[str], runs: Runs, partial: bool = False) -> None:
+    """Adds "done" ({target: its latest job with full results}), "unsure" (the same for targets whose only runs
+    tested nothing or part), "last_job" (the latest of those), "runs" (how many targets are done), "status" (the
+    panel's badge text) and "status_style".
     With partial, a panel run on only some of its targets says so and looks partly done."""
     module = panel["module"]
-    panel["done"] = {t: finished[(module.id, t)] for t in targets if (module.id, t) in finished}
-    panel["last_job"] = max(panel["done"].values(), default=None)
+    panel["done"] = {t: runs.done[(module.id, t)] for t in targets if (module.id, t) in runs.done}
+    panel["unsure"] = {t: runs.unsure[(module.id, t)] for t in targets if (module.id, t) in runs.unsure}
+    unsure = len(panel["unsure"])
+    panel["last_job"] = max((panel["unsure"] or panel["done"]).values(), default=None)
     panel["runs"] = len(panel["done"])
-    panel["status_style"] = "ok" if panel["runs"] else "neutral"
+    panel["status_style"] = "pending" if unsure else "ok" if panel["runs"] else "neutral"
     if not targets:
         panel["status"] = ""
     elif not panel["runs"]:
-        panel["status"] = "not run"
+        panel["status"] = ("not run" if not unsure else "! check result" if len(targets) == 1 else
+                           f"! check {unsure} of {len(targets)}")
     elif len(targets) == 1:
         panel["status"] = "✓ run"
     elif partial and panel["runs"] < len(targets):
         panel["status"], panel["status_style"] = f"run on {panel['runs']} of {len(targets)}", "pending"
     else:
-        panel["status"] = f"✓ run on {panel['runs']} of {len(targets)}"
+        panel["status"] = f"{'' if unsure else '✓ '}run on {panel['runs']} of {len(targets)}"
+    if panel["runs"] and unsure:
+        panel["status"] += f", check {unsure}"
 
 
 def infra_sections(session: Session, engagement: Engagement, panels: list[dict]) -> dict:
@@ -230,7 +254,7 @@ def infra_sections(session: Session, engagement: Engagement, panels: list[dict])
     # What the sweep covered and found, per section
     sweep_ids = {p["module"].id for p in sweep_panels}
     if sweep_ids:
-        covered = {t for m, t in finished if m in sweep_ids}
+        covered = {t for m, t in finished.done if m in sweep_ids}
         found = _sweep_findings(session, engagement, sweep_ids)
         for sec in sections.values():
             places = {(s.host.lower(), s.port) for s in sec.services}
@@ -322,7 +346,7 @@ class WebSection:
 
     @property
     def started(self) -> bool:
-        return any(p["runs"] for p in self.panels)
+        return any(p["runs"] or p["unsure"] for p in self.panels)
 
     @property
     def about(self) -> str:
@@ -386,7 +410,7 @@ def plain_section(session: Session, engagement: Engagement, panels: list[dict]) 
     for panel in panels:
         _set_status(panel, list(panel["targets"]), finished)
     done, total = progress(panels)
-    return {"progress": (done, total), "badge": progress_badge(done, total, any(p["runs"] for p in panels))}
+    return {"progress": (done, total), "badge": progress_badge(done, total, any(p["runs"] or p["unsure"] for p in panels))}
 
 
 def _nav_item(section_id: str, label: str, counts: tuple[int, int], missing: bool = False) -> dict:

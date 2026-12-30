@@ -10,6 +10,7 @@ Safe defaults for client work:
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, parse_timestamp
@@ -99,6 +100,14 @@ class NucleiModule(Module):
 
     def version_command(self) -> list[str]:
         return ["nuclei", "-version"]
+
+    def partial_reason(self, folder: Path) -> str:
+        skipped = re.findall(r"Skipped (\S+) from target list as found unresponsive", self.console(folder))
+        if skipped:
+            hosts = list(dict.fromkeys(skipped))
+            return (f"Nuclei gave up on {', '.join(hosts[:3])}" + (f" and {len(hosts) - 3} more" if len(hosts) > 3 else "")
+                    + " after too many errors")
+        return "the results file ends part way through a line" if self.cut_off(folder, "nuclei.jsonl") else ""
 
     def parse(self, folder: Path, target: str) -> ParseResult:
         path = folder / "nuclei.jsonl"

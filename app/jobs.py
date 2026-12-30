@@ -1,4 +1,4 @@
-"""The job runner: one job at a time, live output, evidence folders, parsing.
+"""The job runner: a few jobs at once, live output, evidence folders, parsing.
 
 Jobs run in a background thread inside the portal process, so they carry on if the
 browser is closed. Each tool runs under a pseudo-terminal so it doesn't buffer its
@@ -6,6 +6,7 @@ output, and in its own process group so Stop can end it and anything it started.
 """
 from __future__ import annotations
 
+import codecs
 import fcntl
 import hashlib
 import json
@@ -13,6 +14,7 @@ import os
 import pty
 import re
 import shlex
+import shutil
 import signal
 import struct
 import subprocess
@@ -24,15 +26,15 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from sqlmodel import select, update
+from sqlmodel import col, select, update
 
-from app import auth
+from app import auth, issues
 from app.config import settings
 from app.core import SWEEP_TARGET, engagement_folder, queued_job_check, scope_entries
 from app.db import log_activity, session_scope
 from app.models import AuthProfile, Engagement, Finding, Job, Service
 from app.registry import get_module
-from app.scope import ScopeError, check_target, in_scope, normalise, parse_target
+from app.scope import ScopeError, in_scope, matches, normalise, parse_target
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1b[@-Z\\-_]")
 MAX_MEMORY_LINES = 20000
@@ -40,6 +42,9 @@ KEEP_OUTPUT_FOR_JOBS = 30   # finished jobs whose output stays in memory; older 
 ACTIVE = ("queued", "running")
 SECONDS_PER_MINUTE = 60     # for session check intervals; the tests make it shorter
 SESSION_LOG = "session-checks.jsonl"
+MAX_LINE = 65536            # characters; a longer line of output is broken up
+MAX_LIVE_LINE = 4096        # characters of a line kept for the live output. stdout.log has all of it
+MIN_FREE_BYTES = 200 * 1024 * 1024    # a job isn't started with less free space than this for its evidence
 # host_key for a job that must run on its own (a Nuclei-network sweep touches every service, so it can't
 # share the box with anything). It never collides with a real hostname.
 EXCLUSIVE_HOST = "\x00exclusive"
@@ -75,6 +80,46 @@ def _kill_group(pid: int) -> None:
         time.sleep(0.3)
 
 
+class LineSplitter:
+    """Turns a tool's output, as it arrives, into lines with session values replaced.
+
+    Only new data is searched for line endings, so one enormous line doesn't get slower as it grows. A line
+    over MAX_LINE is broken up. The last few characters are held back when that happens, so a session value
+    that has only partly arrived isn't written out in two halves."""
+
+    def __init__(self, secret_pairs: list[tuple[str, str]]) -> None:
+        self.pairs = secret_pairs
+        self.keep = max((len(secret) for secret, _ in secret_pairs), default=1) - 1
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.pending: list[str] = []
+        self.size = 0
+
+    def feed(self, data: bytes) -> list[str]:
+        *ended, rest = re.split(r"\r\n|\n|\r", self.decoder.decode(data))
+        lines = []
+        for part in ended:
+            self._add(part)
+            lines += self._take(everything=True)
+        self._add(rest)
+        return lines + (self._take(everything=False) if self.size > MAX_LINE + self.keep else [])
+
+    def finish(self) -> list[str]:
+        self._add(self.decoder.decode(b"", final=True))
+        return self._take(everything=True)
+
+    def _add(self, text: str) -> None:
+        self.pending.append(text)
+        self.size += len(text)
+
+    def _take(self, everything: bool) -> list[str]:
+        text = auth.redact("".join(self.pending), self.pairs)
+        end = len(text) if everything else len(text) - self.keep
+        pieces = [text[i:min(i + MAX_LINE, end)] for i in range(0, end, MAX_LINE)]
+        self.pending = [text[end:]] if end < len(text) else []
+        self.size = len(text) - end
+        return pieces
+
+
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as fh:
@@ -104,6 +149,7 @@ class JobRunner:
         self._running_host: dict[int, str] = {}   # id -> host_key, for the one-job-per-host rule
         self._stop_requested: set[int] = set()
         self._expired_stop: set[int] = set()     # jobs stopped because their session expired
+        self._held: set[int] = set()             # jobs left in the queue by the last run of RunBook (see start)
         self._thread: threading.Thread | None = None
         self._wake = threading.Event()     # nudges the dispatcher: a job was enqueued, ended, or resumed
         self._resume = threading.Event()   # cleared while a backup is being restored
@@ -133,7 +179,9 @@ class JobRunner:
                 job.finished_at = datetime.now()
                 session.add(job)
             session.commit()
-        # Queued jobs are picked up from the database by the dispatcher; no in-memory queue to rebuild.
+            # Jobs still queued from before wait for you to say so. They may be days old, and the time agreed
+            # with the client may have passed. Jobs queued from now on run as usual.
+            self._held = set(session.exec(select(Job.id).where(Job.status == "queued")))
         with JobRunner._dispatcher_guard:
             running = JobRunner._dispatcher_thread
             if running is not None and running.is_alive():
@@ -145,6 +193,26 @@ class JobRunner:
     def enqueue(self, job_id: int) -> None:
         # The job is already saved as "queued"; just wake the dispatcher to consider it.
         self._wake.set()
+
+    def held_jobs(self) -> list[int]:
+        """Jobs left in the queue when RunBook last stopped, which don't start until release_held()."""
+        if not self._held:
+            return []
+        with session_scope() as session:
+            waiting = set(session.exec(select(Job.id).where(col(Job.id).in_(self._held), Job.status == "queued")))
+        self._held &= waiting
+        return sorted(waiting)
+
+    def release_held(self) -> int:
+        """Let the held jobs run, in their order in the queue."""
+        count = len(self.held_jobs())
+        self._held = set()
+        self._wake.set()
+        return count
+
+    def clear_held(self) -> int:
+        """Take the held jobs off the queue."""
+        return sum(self.remove(job_id) for job_id in self.held_jobs())
 
     def kick(self) -> None:
         """Nudge the dispatcher to re-evaluate now (e.g. after the concurrency limit was raised)."""
@@ -187,6 +255,7 @@ class JobRunner:
         with self._lock:
             self._output.clear()
             self._dropped.clear()
+        self._held = set()      # a restore takes queued jobs off the queue
 
     def remove(self, job_id: int) -> bool:
         """Take a job off the queue. Never touches a job that has started, even a moment ago."""
@@ -373,9 +442,11 @@ class JobRunner:
         race between picking a job and reserving its host."""
         with session_scope() as session:
             for job in session.exec(select(Job).where(Job.status == "queued").order_by(Job.id)):
+                if job.id in self._held:
+                    continue          # left over from before a restart: waits for release_held()
                 host_key = self._host_key(job)
                 if host_key == EXCLUSIVE_HOST and any_running:
-                    continue          # a sweep waits until the box is clear
+                    return None       # a sweep waits until the box is clear, and later jobs wait behind it
                 if host_key != EXCLUSIVE_HOST and any_exclusive:
                     continue          # nothing else runs while a sweep does
                 if host_key in busy_hosts:
@@ -487,6 +558,18 @@ class JobRunner:
                 session.expunge(profile)
             proxy = engagement.proxy
 
+            free = free_space(engagement_folder(engagement))
+            if free is not None and free < MIN_FREE_BYTES:
+                job.status = "failed"
+                job.finished_at = datetime.now()
+                job.error = (f"Not started: only {free // (1024 * 1024)} MB is free on the disk that holds the "
+                             "evidence. Free some space, then run it again.")
+                session.add(job)
+                session.commit()
+                log_activity(session, job.engagement_id, "job refused", f"Job #{job.id} {module.name} on "
+                             f"{job.target}: not enough free disk space")
+                return
+
             folder = engagement_folder(engagement) / module.id / f"{started:%Y-%m-%d_%H%M%S}_job{job.id}"
             folder.mkdir(parents=True, exist_ok=False)
             job.folder = str(folder)
@@ -516,13 +599,20 @@ class JobRunner:
             real = [fill_placeholders(part, auth.real_values(profile)) for part in command] if profile else command
             if monitor:
                 monitor.start()
+            began = time.monotonic()
             try:
-                exit_code = self._execute(job_id, real, folder, module.stdout_file, pairs)
+                exit_code = self._execute(job_id, real, folder, module.stdout_file, pairs, module.environment(folder))
             finally:
                 if monitor:
                     monitor.stop()
+            with (folder / "versions.txt").open("a", encoding="utf-8") as fh:
+                fh.write(f"ran for: {time.monotonic() - began:.0f} seconds\n")
             if monitor:
                 monitor.check("after")
+            try:
+                module.tidy(folder)
+            except OSError as exc:
+                self._emit(job_id, f"[RunBook] Couldn't tidy the job's folder: {exc}")
 
         stopped = job_id in self._stop_requested
         expired_stop = job_id in self._expired_stop
@@ -537,7 +627,7 @@ class JobRunner:
         else:
             status = "failed"
 
-        findings, services, probes, parse_status, summary = [], [], [], "", ""
+        findings, services, probes, coverage, parse_status, summary = [], [], [], None, "", ""
         if refused:
             parse_status, summary = "", f"Not started: the session isn't logged in ({refused})"
         elif exit_code is None:
@@ -546,7 +636,7 @@ class JobRunner:
             try:
                 result = module.parse(folder, target)
                 findings, services, probes = result.findings, result.services, result.probes
-                parse_status, summary = result.status, result.summary
+                parse_status, summary, coverage = result.status, result.summary, result.coverage
             except Exception as exc:  # ParseError or anything unexpected: never report a clean result
                 parse_status = "failed"
                 summary = f"Parse failed: check raw output ({exc})"
@@ -595,25 +685,31 @@ class JobRunner:
                 job.error = f"{module.binary} exited with code {exit_code}"
             job.session_ok_at, job.session_failed_at = ok_at, failed_at
             session.add(job)
+            saved = []
             for f in findings:
                 after = bool(failed_at and ok_at and f.found_at and f.found_at > ok_at)
-                session.add(Finding(engagement_id=job.engagement_id, job_id=job.id, module=module.id,
-                                    target=f.target or target, title=f.title, severity=f.severity,
-                                    detail=f.detail, raw_file=f.raw_file, found_at=f.found_at,
-                                    after_session_expired=after))
+                saved.append(Finding(engagement_id=job.engagement_id, job_id=job.id, module=module.id,
+                                     target=f.target or target, title=f.title, severity=f.severity,
+                                     detail=f.detail, raw_file=f.raw_file, found_at=f.found_at,
+                                     after_session_expired=after))
+            session.add_all(saved)
             session.commit()
+            if saved:
+                issues.attach(session, job.engagement_id, saved)
             if services:
                 self._save_services(session, job, services)
+            if coverage and status == "finished" and parse_status == "ok":
+                self._mark_gone(session, job, services, coverage)
             if probes:
                 self._save_probes(session, job, probes)
             log_activity(session, job.engagement_id, f"job {status}",
                          f"Job #{job.id} {module.name} on {target}: exit {exit_code}. {summary}")
 
     def _execute(self, job_id: int, command: list[str], folder: Path, raw_name: str = "",
-                 secret_pairs: list[tuple[str, str]] | None = None) -> int:
+                 secret_pairs: list[tuple[str, str]] | None = None, extra_env: dict[str, str] | None = None) -> int:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 220, 0, 0))
-        env = dict(os.environ, TERM="xterm-256color", COLUMNS="220", LINES="50")
+        env = dict(os.environ, TERM="xterm-256color", COLUMNS="220", LINES="50", **(extra_env or {}))
         try:
             proc = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=slave,
                                     stderr=slave, env=env, start_new_session=True, close_fds=True)
@@ -629,47 +725,74 @@ class JobRunner:
             self._running[job_id] = proc
             if job_id in self._stop_requested:   # Stop pressed while the tool was starting
                 self._terminate(proc)
-        # Record the tool's process-group leader, so an orphan can be found and stopped if RunBook is
-        # restarted while it's still running (start() does this on the next boot).
-        with session_scope() as session:
-            job = session.get(Job, job_id)
-            if job:
-                job.pid = proc.pid
-                session.add(job)
-                session.commit()
+        # If anything goes wrong from here (a full disk, a locked database), the tool must not carry on: the job
+        # would be marked failed and leave the running list, so nothing could stop it.
+        try:
+            # Record the tool's process-group leader, so an orphan can be found and stopped if RunBook is
+            # restarted while it's still running (start() does this on the next boot).
+            with session_scope() as session:
+                job = session.get(Job, job_id)
+                if job:
+                    job.pid = proc.pid
+                    session.add(job)
+                    session.commit()
+            self._read_output(job_id, master, folder, raw_name, secret_pairs or [])
+            return proc.wait()
+        except BaseException:
+            self._end(proc)
+            raise
+        finally:
+            os.close(master)
 
-        pending = b""
+    @staticmethod
+    def _end(proc: subprocess.Popen) -> None:
+        """Stop a tool and wait until it has gone: SIGTERM, then SIGKILL after five seconds."""
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=5)
+                return
+            except subprocess.TimeoutExpired:
+                continue
+
+    def _read_output(self, job_id: int, master: int, folder: Path, raw_name: str,
+                     secret_pairs: list[tuple[str, str]]) -> None:
+        """Copy the tool's output to the live view and stdout.log (and, untouched, to raw_name) until it ends."""
+        splitter = LineSplitter(secret_pairs)
         raw = (folder / raw_name).open("wb") if raw_name else None
-        with (folder / "stdout.log").open("a", encoding="utf-8") as log:
-            def flush_line(raw: bytes) -> None:
-                text = auth.redact(raw.decode("utf-8", errors="replace").rstrip(), secret_pairs or [])
-                if not strip_ansi(text).strip():
-                    return
-                self._emit(job_id, text)
-                log.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {strip_ansi(text)}\n")
-                log.flush()
+        try:
+            with (folder / "stdout.log").open("a", encoding="utf-8") as log:
+                def write(lines: list[str]) -> None:
+                    for line in lines:
+                        text = line.rstrip()
+                        plain = strip_ansi(text)
+                        if not plain.strip():
+                            continue
+                        more = len(text) - MAX_LIVE_LINE
+                        self._emit(job_id, text if more <= 0 else
+                                   f"{text[:MAX_LIVE_LINE]} … {more} more characters in stdout.log")
+                        log.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {plain}\n")
+                    if lines:
+                        log.flush()
 
-            while True:
-                try:
-                    data = os.read(master, 65536)
-                except OSError:
-                    break
-                if not data:
-                    break
-                if raw:
-                    raw.write(data)
-                    raw.flush()
-                pending += data
-                parts = re.split(rb"\r\n|\n|\r", pending)
-                pending = parts.pop()
-                for part in parts:
-                    flush_line(part)
-            if pending:
-                flush_line(pending)
-        if raw:
-            raw.close()
-        os.close(master)
-        return proc.wait()
+                while True:
+                    try:
+                        data = os.read(master, 65536)
+                    except OSError:
+                        break
+                    if not data:
+                        break
+                    if raw:
+                        raw.write(data)
+                        raw.flush()
+                    write(splitter.feed(data))
+                write(splitter.finish())
+        finally:
+            if raw:
+                raw.close()
 
     @staticmethod
     def _write_versions(folder: Path, module, options: dict[str, str], profile=None) -> None:
@@ -715,8 +838,36 @@ class JobRunner:
             svc.tls, svc.url, svc.in_scope = data.tls, data.url, in_scope_flag
             svc.method = data.method
             svc.discovered_at = datetime.now()
+            svc.gone_job = None
             session.add(svc)
         session.commit()
+
+    @staticmethod
+    def _mark_gone(session, job: Job, found, coverage) -> None:
+        """After a complete Nmap scan, mark the services it covered but didn't find open. coverage says which
+        ports it scanned and which hosts it couldn't reach (nothing is concluded about those)."""
+        try:
+            scanned = parse_target(job.target)
+        except ScopeError:
+            return
+        seen = {(s.host, s.port, s.protocol) for s in found}
+        gone = []
+        for svc in session.exec(select(Service).where(Service.engagement_id == job.engagement_id,
+                                                      col(Service.gone_job).is_(None))):
+            try:
+                covered = matches(scanned, parse_target(svc.host))
+            except ScopeError:
+                continue
+            if (covered and svc.host not in coverage.unreachable and coverage.covers(svc.protocol, svc.port)
+                    and (svc.host, svc.port, svc.protocol) not in seen):
+                svc.gone_job = job.id
+                session.add(svc)
+                gone.append(f"{svc.host} {svc.port}/{svc.protocol}")
+        session.commit()
+        if gone:
+            log_activity(session, job.engagement_id, "services not seen", f"Job #{job.id} scanned but didn't find "
+                         f"{len(gone)} port(s) that were open before: {', '.join(gone[:50])}"
+                         + (f" and {len(gone) - 50} more" if len(gone) > 50 else ""))
 
     @staticmethod
     def _save_probes(session, job: Job, probes) -> None:
@@ -742,6 +893,8 @@ class JobRunner:
                     continue
                 svc = Service(engagement_id=job.engagement_id, job_id=job.id, host=host, port=port,
                               name=parts.scheme)
+            if probe.live:
+                svc.gone_job = None
             if probe.live and (not svc.url or svc.url != url):
                 svc.url, svc.tls = url, parts.scheme == "https"
             if svc.url:
@@ -759,6 +912,16 @@ class JobRunner:
 
 
 runner = JobRunner()
+
+
+def free_space(folder: Path) -> int | None:
+    """Free bytes on the disk that holds a folder, which may not exist yet. None if it can't be told."""
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    try:
+        return shutil.disk_usage(folder).free
+    except OSError:
+        return None
 
 
 def fill_placeholders(part: str, values: dict[str, str]) -> str:

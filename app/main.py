@@ -38,13 +38,14 @@ from app.registry import all_modules, get_module, load_errors, load_modules
 from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
 from app import auth, backup, export, toolcheck
 from app.sites import left_out
-from app.sections import infra_services_found, infra_sections, plain_section, sidebar, web_sections
+from app.sections import infra_services_found, infra_sections, job_result, plain_section, sidebar, web_sections
 from app.views import (SEVERITIES, engagement_rows, findings_view, map_view, run_again_link, screenshots_view,
                        services_view, tab_counts)
 
 APP_DIR = Path(__file__).resolve().parent
 TRIAGE = {"new": "New", "confirmed": "Confirmed", "false_positive": "False positive",
           "needs_manual": "Needs manual check"}
+RETEST = export.RETEST
 SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "unrated": 4, "info": 5}
 
 
@@ -92,7 +93,7 @@ def filesize(size: int | float) -> str:
 
 
 templates.env.filters["filesize"] = filesize
-templates.env.globals.update(TRIAGE=TRIAGE, SEVERITIES=SEVERITIES, engagement_status=engagement_status, ENGAGEMENT_TYPES=ENGAGEMENT_TYPES,
+templates.env.globals.update(TRIAGE=TRIAGE, RETEST=RETEST, job_result=job_result, SEVERITIES=SEVERITIES, engagement_status=engagement_status, ENGAGEMENT_TYPES=ENGAGEMENT_TYPES,
                              engagement_type=engagement_type, asset=asset)
 
 
@@ -108,6 +109,7 @@ def _backup_overdue() -> bool:
 
 def page(request: Request, name: str, **context):
     context.setdefault("backup_stale", _backup_overdue())
+    context.setdefault("held_jobs", len(runner.held_jobs()))
     return templates.TemplateResponse(request, name, context)
 
 
@@ -586,6 +588,14 @@ def findings_page(engagement_id: int, request: Request, session: Session = Depen
                 **findings_view(session, engagement, dict(request.query_params)))
 
 
+@app.get("/engagements/{engagement_id}/findings/counts")
+def findings_counts(engagement_id: int, request: Request, session: Session = Depends(get_session)):
+    """The Findings page's counts with the same filters, fetched after a change so the page doesn't have to be."""
+    view = findings_view(session, get_engagement(session, engagement_id), dict(request.query_params))
+    return {"chips": {c["severity"]: c["count"] for c in view["chips"]},
+            "groups": {g["name"]: g["counts"] for g in view["groups"]}}
+
+
 @app.get("/engagements/{engagement_id}/screenshots")
 def screenshots_page(engagement_id: int, request: Request, session: Session = Depends(get_session)):
     engagement = get_engagement(session, engagement_id)
@@ -939,7 +949,7 @@ async def run_module(engagement_id: int, module_id: str, request: Request):
 @app.post("/engagements/{engagement_id}/modules/{module_id}/run-all")
 async def run_module_on_all(engagement_id: int, module_id: str, request: Request):
     """Queue one job per discovered service the module is offered. Every target is checked first, and
-    nothing is queued unless all of them pass. Jobs still run one at a time."""
+    nothing is queued unless all of them pass."""
     if runner.paused:
         return JSONResponse({"error": "A backup is being restored. Try again when it has finished."}, status_code=409)
     form = await request.form()
@@ -1026,7 +1036,8 @@ def _job_summary(job: Job) -> dict:
             # Worked out here, because the browser's clock or time zone can differ from this machine's.
             "elapsed": int((datetime.now() - job.started_at).total_seconds()) if job.started_at else None,
             "status": job.status, "started_at": job.started_at.isoformat() if job.started_at else None,
-            "summary": job.summary, "parse_status": job.parse_status}
+            "summary": job.summary, "parse_status": job.parse_status,
+            "result": job_result(job)}
 
 
 def _option_labels(module, chosen: dict) -> list[tuple[str, str]]:
@@ -1130,6 +1141,22 @@ def remove_job(job_id: int):
     return {"removed": True}
 
 
+@app.post("/queue/resume")
+def resume_queue(session: Session = Depends(get_session)):
+    """Start the jobs that were still queued when RunBook last stopped."""
+    count = runner.release_held()
+    log_activity(session, None, "queue resumed", f"{count} job(s) left from before RunBook restarted")
+    return {"resumed": count}
+
+
+@app.post("/queue/clear")
+def clear_queue(session: Session = Depends(get_session)):
+    """Remove the jobs that were still queued when RunBook last stopped."""
+    count = runner.clear_held()
+    log_activity(session, None, "queue cleared", f"{count} job(s) left from before RunBook restarted")
+    return {"cleared": count}
+
+
 @app.post("/stop-all")
 def stop_all():
     return {"stopped": runner.stop_all()}
@@ -1219,7 +1246,8 @@ def export_findings_json(engagement_id: int, session: Session = Depends(get_sess
 @app.get("/engagements/{engagement_id}/findings.md")
 def export_findings_markdown(engagement_id: int, request: Request, session: Session = Depends(get_session)):
     """Issues as Markdown: ?ids=1,2 for the issue(s) containing those findings (Copy as Markdown),
-    otherwise all of them except false positives and info (?info=1 keeps info)."""
+    otherwise all of them except false positives and info (?info=1 keeps info). ?by=issue lists each kind of
+    issue once with every place it affects."""
     engagement = get_engagement(session, engagement_id)
     raw = request.query_params.get("ids")
     ids = {int(i) for i in raw.split(",") if i.strip().isdigit()} if raw is not None else None
@@ -1228,7 +1256,8 @@ def export_findings_markdown(engagement_id: int, request: Request, session: Sess
                                                           col(Finding.id).in_(ids)))) if ids else set()
         if not ids or owned != ids:
             raise HTTPException(404, "Finding not found in this engagement")
-    text = export.findings_markdown(session, engagement, ids, include_info=request.query_params.get("info") == "1")
+    text = export.findings_markdown(session, engagement, ids, include_info=request.query_params.get("info") == "1",
+                                    by_issue=request.query_params.get("by") == "issue")
     return PlainTextResponse(text, media_type="text/markdown; charset=utf-8")
 
 
@@ -1347,23 +1376,31 @@ def _rating(severity: str) -> str:
     return severity
 
 
+def _retest(value: str) -> str:
+    """A retest state to store: fixed, present, or "none" for not retested."""
+    if value not in ("none", "fixed", "present"):
+        raise HTTPException(400, "Unknown retest state")
+    return "" if value == "none" else value
+
+
 @app.post("/engagements/{engagement_id}/findings/bulk")
 def bulk_update(engagement_id: int, ids: str = Form(""), triage: str = Form(""), notes: str | None = Form(None),
-                severity: str = Form(""), session: Session = Depends(get_session)):
-    """Set the triage state, your severity rating or the notes of several findings of one engagement at once:
+                severity: str = Form(""), retest: str = Form(""), session: Session = Depends(get_session)):
+    """Set the triage state, your severity rating, the retest state or the notes of several findings of one engagement at once:
     the findings ticked on the Findings tab, or every source of a merged issue."""
     get_engagement(session, engagement_id)
     if triage and triage not in TRIAGE:
         raise HTTPException(400, "Unknown triage state")
     rating = _rating(severity) if severity else None
-    if not triage and notes is None and rating is None:
+    retested = _retest(retest) if retest else None
+    if not triage and notes is None and rating is None and retested is None:
         raise HTTPException(400, "Nothing to change")
     wanted = {int(i) for i in ids.split(",") if i.strip().isdigit()}
     findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement_id,
                                                        col(Finding.id).in_(wanted)))) if wanted else []
     if len(findings) != len(wanted):
         raise HTTPException(400, "Some of those findings don't belong to this engagement")
-    changed, rated, noted = [], [], []
+    changed, rated, noted, checked = [], [], [], []
     for finding in findings:
         if triage and finding.triage != triage:
             changed.append(f"#{finding.id} {finding.triage} -> {triage}")
@@ -1371,6 +1408,9 @@ def bulk_update(engagement_id: int, ids: str = Form(""), triage: str = Form(""),
         if rating is not None and finding.rating != rating:
             before, finding.rating = finding.rated_severity, rating
             rated.append(f"#{finding.id} {before} -> {finding.rated_severity}")
+        if retested is not None and finding.retest != retested:
+            checked.append(f"#{finding.id}")
+            finding.retest = retested
         if notes is not None and finding.notes != notes:
             noted.append(f"#{finding.id}")
             finding.notes = notes
@@ -1382,6 +1422,9 @@ def bulk_update(engagement_id: int, ids: str = Form(""), triage: str = Form(""),
     if rated:
         log_activity(session, engagement_id, "findings updated",
                      f"Severity of {len(rated)} finding(s) set to {rating or 'the tool rating'}: {', '.join(rated)}")
+    if checked:
+        log_activity(session, engagement_id, "findings updated",
+                     f"Retest of {len(checked)} finding(s) set to {RETEST[retested]}: {', '.join(checked)}")
     if noted:
         log_activity(session, engagement_id, "findings updated",
                      f"Notes set on {len(noted)} finding(s): {', '.join(noted)}")
@@ -1390,7 +1433,7 @@ def bulk_update(engagement_id: int, ids: str = Form(""), triage: str = Form(""),
 
 @app.post("/findings/{finding_id}")
 def update_finding(finding_id: int, triage: str | None = Form(None), notes: str | None = Form(None),
-                   severity: str = Form(""), session: Session = Depends(get_session)):
+                   severity: str = Form(""), retest: str = Form(""), session: Session = Depends(get_session)):
     finding = session.get(Finding, finding_id)
     if not finding:
         raise HTTPException(404, "Finding not found")
@@ -1404,6 +1447,9 @@ def update_finding(finding_id: int, triage: str | None = Form(None), notes: str 
     if severity and (rating := _rating(severity)) != finding.rating:
         before, finding.rating = finding.rated_severity, rating
         changes.append(f"severity {before} -> {finding.rated_severity}" + ("" if rating else " (the tool's rating)"))
+    if retest and (retested := _retest(retest)) != finding.retest:
+        finding.retest = retested
+        changes.append(f"retest: {RETEST[retested]}")
     if notes is not None and notes != finding.notes:
         finding.notes = notes
         changes.append("notes updated")

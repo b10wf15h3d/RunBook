@@ -17,7 +17,7 @@
       {% if not p.error %}
       <select name="target" class="target" aria-label="{{ m.name }} target">
         {% for value in p.available %}
-        <option value="{{ value }}">{{ '✓ ' if value in p.done }}{{ p.labels.get(value, value) }}{{ ' · ' + target_notes[value] if value in target_notes else '' }}{{ ' · ' + p.cms_notes[value] if p.cms_notes.get(value) else '' }}</option>
+        <option value="{{ value }}">{{ '✓ ' if value in p.done else '! ' if value in p.unsure }}{{ p.labels.get(value, value) }}{{ ' · ' + target_notes[value] if value in target_notes else '' }}{{ ' · ' + p.cms_notes[value] if p.cms_notes.get(value) else '' }}</option>
         {% endfor %}
         {% if p.left_out %}<optgroup label="Not in Run on all">
         {% for value, why in p.left_out.items() %}<option value="{{ value }}">{{ value }} · {{ why }}</option>

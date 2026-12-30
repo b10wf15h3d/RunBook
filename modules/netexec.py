@@ -22,6 +22,7 @@ import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
+from modules import _netexec
 from modules._netexec import banner_fields, strip_prefix, version_command as nxc_version
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
@@ -67,7 +68,7 @@ class NetexecModule(Module):
     stdout_file = "nxc.out"
     ok_exit_codes = (0, 1)
     expected_flags = ("smb", "-u", "-p", "--shares", "--users",
-                      "--pass-pol", "-M", "--timeout")
+                      "--pass-pol", "-M", "--smb-timeout")
 
     def options(self) -> list[Option]:
         return [
@@ -83,8 +84,8 @@ class NetexecModule(Module):
             ], default="enum-all",
                help="Enumeration uses null-session auth.  Vulnerability checks "
                     "run as individual nxc modules — queue separate jobs for each."),
-            Option("timeout", "Timeout", [
-                Choice("10", "10 seconds (default)"),
+            Option("timeout", "Connection timeout", [
+                Choice("10", "10 seconds"),
                 Choice("30", "30 seconds"),
                 Choice("60", "60 seconds"),
             ], default="10"),
@@ -119,8 +120,14 @@ class NetexecModule(Module):
         elif checks == "coerce":
             cmd += ["-M", "coerce_plus"]
 
-        cmd += ["--timeout", opts["timeout"]]
+        cmd += ["--smb-timeout", opts["timeout"]]
         return cmd
+
+    def environment(self, folder: Path) -> dict[str, str]:
+        return _netexec.environment(folder)
+
+    def tidy(self, folder: Path) -> None:
+        _netexec.tidy(folder)
 
     def version_command(self) -> list[str]:
         return nxc_version()
@@ -154,9 +161,10 @@ class NetexecModule(Module):
             raise ParseError("nxc output file not found")
 
         raw = strip_ansi(out_path.read_text(errors="replace"))
-        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in raw.splitlines() if _netexec.about_host(ln.strip())]
         if not lines:
-            raise ParseError("nxc produced no output")
+            return ParseResult("empty", "NetExec reported nothing about this host: it may not have answered. "
+                               "Check the raw output.")
 
         findings: list[FindingData] = []
         checks = self._infer_checks(folder)
@@ -213,8 +221,9 @@ class NetexecModule(Module):
             "smbghost": "smbghost",
             "coerce": "coerce_plus",
         }.get(checks)
-        if vuln_key:
-            self._parse_vuln(lines, target, vuln_key, findings)
+        # Errors inside a check are logged without the usual protocol and host in front
+        crashed = re.search(r"(?:\bERROR\s+|Traceback )[^\n]*", raw)
+        untested = self._parse_vuln(lines, target, vuln_key, findings, crashed[0] if crashed else "") if vuln_key else ""
 
         # --- Banner info finding ---
         if banner_info:
@@ -254,6 +263,10 @@ class NetexecModule(Module):
                     raw_file=self.stdout_file,
                 ))
 
+        if untested:
+            return ParseResult("empty", f"{VULN_MODULES[vuln_key][0]}: not tested. {untested}", findings)
+        if not findings:
+            return ParseResult("empty", "NetExec's output has nothing RunBook recognises. Check the raw output.")
         n_findings = len(findings)
         summary = f"NetExec produced {n_findings} finding{'s' if n_findings != 1 else ''}"
         return ParseResult(status="ok", summary=summary, findings=findings)
@@ -433,10 +446,13 @@ class NetexecModule(Module):
                 ))
 
     def _parse_vuln(self, lines: list[str], target: str, vuln_key: str,
-                    findings: list[FindingData]) -> None:
-        """Parse vulnerability module results."""
+                    findings: list[FindingData], crashed: str = "") -> str:
+        """Parse vulnerability module results. Returns why there's no verdict, or "" if there is one: a host is
+        only called not vulnerable when NetExec tested it and that's what it found."""
         vuln_name, default_severity = VULN_MODULES.get(vuln_key, (vuln_key, "high"))
         messages = [strip_prefix(line) for line in lines]
+        errors = [m for m in messages if m.startswith("[-]")] + ([f"[-] {re.sub(r'  +', ' ', crashed)}"] if crashed else [])
+        logged_in = any(m.startswith("[+]") for m in messages)
 
         # coerce_plus prints the verb first, then the method: "VULNERABLE, PetitPotam".
         # The old regex expected method-first, never matched, and reported exploitable hosts as safe.
@@ -455,15 +471,19 @@ class NetexecModule(Module):
                         detail=f"nxc coerce_plus reported {method} as VULNERABLE.",
                         raw_file=self.stdout_file,
                     ))
+            elif errors:
+                return f"NetExec said: {errors[-1][3:].strip()}"
+            elif not logged_in:
+                return "NetExec only runs this check after logging in, and it didn't."
             else:
                 findings.append(FindingData(
-                    title=f"{vuln_name}: not vulnerable",
+                    title=f"{vuln_name}: none reported",
                     severity="info",
                     target=target,
-                    detail="No coerce attack vectors were reported.",
+                    detail="NetExec logged in with a null session and reported no coerce attack vectors.",
                     raw_file=self.stdout_file,
                 ))
-            return
+            return ""
 
         # Single-CVE modules: ZeroLogon, PrintNightmare, SMBGhost.  As well as VULNERABLE / NOT
         # VULNERABLE, these report "probably patched" and, for a non-DC, a DCERPCException — neither
@@ -473,19 +493,25 @@ class NetexecModule(Module):
             if "NOT VULNERABLE" in upper:
                 findings.append(FindingData(f"{vuln_name}: not vulnerable", "info",
                                             target, msg, self.stdout_file))
-                return
+                return ""
             if "PATCHED" in upper:
                 findings.append(FindingData(f"{vuln_name}: not vulnerable (target appears patched)",
                                             "info", target, msg, self.stdout_file))
-                return
+                return ""
             if "PROBABLY NOT A DC" in upper or "DCERPCEXCEPTION" in upper:
                 findings.append(FindingData(f"{vuln_name}: could not be tested", "info",
                                             target, msg, self.stdout_file))
-                return
+                return f"NetExec said: {msg.removeprefix('[-]').strip()}"
             if "VULNERABLE" in upper:   # also matches "Potentially vulnerable" (SMBGhost)
                 findings.append(FindingData(f"{vuln_name}: VULNERABLE", default_severity,
                                             target, msg, self.stdout_file))
-                return
+                return ""
+        if errors:
+            return f"NetExec said: {errors[-1][3:].strip()}"
+        if not logged_in:
+            return "NetExec only runs this check after logging in, and it didn't."
+        return ("NetExec logged in but gave no verdict. It says nothing both when a host isn't vulnerable and when the "
+                "check is cut short, so run the command in a terminal with --debug added to see which.")
 
 
 module = NetexecModule()

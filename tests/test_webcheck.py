@@ -345,3 +345,45 @@ def test_redirect_url_out_of_scope_is_left_out_and_refused_at_start(client, bad)
         assert "--http-url" in command
         reason = queued_job_check(session, engagement, webcheck, target, command)
     assert reason.startswith("http://127.0.0.1: Not in scope")
+
+
+@pytest.fixture
+def awkward():
+    """A site that redirects /away to another host and drops every other connection without an answer."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.server.seen.append((self.headers["Host"], self.path))
+            if self.path.startswith("/away"):
+                self.send_response(302)
+                self.send_header("Location", f"http://localhost:{self.server.server_port}/elsewhere")
+                self.end_headers()
+            else:
+                self.connection.close()
+        do_OPTIONS = do_TRACE = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.seen = []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+
+
+def test_a_site_that_drops_connections_is_never_clean(tmp_path, awkward):
+    run_tool(tmp_path, "--url", f"http://127.0.0.1:{awkward.server_port}", "--checks", ALL)
+    try:
+        result = webcheck.parse(tmp_path, f"http://127.0.0.1:{awkward.server_port}")
+    except ParseError:
+        return
+    assert result.status != "ok" and awkward.seen, result.summary
+
+
+def test_a_redirect_to_another_host_is_not_followed(tmp_path, awkward):
+    run_tool(tmp_path, "--url", f"http://127.0.0.1:{awkward.server_port}/away", "--checks", ALL)
+    # The site sees any request that follows the redirect, because localhost is this machine too
+    assert awkward.seen and all(path.startswith("/away") for _, path in awkward.seen), awkward.seen

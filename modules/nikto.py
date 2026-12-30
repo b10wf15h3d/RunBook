@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
@@ -62,10 +63,11 @@ class NiktoModule(Module):
         return ["nikto", "-Version"]
 
     def partial_reason(self, folder: Path) -> str:
-        log = folder / "stdout.log"
-        if log.exists() and "maximum execution time" in log.read_text(
-                encoding="utf-8", errors="replace").lower():
+        console = self.console(folder).lower()
+        if "maximum execution time" in console:
             return "Nikto reached its time limit before finishing its checks"
+        if re.search(r"error limit \(\d+\) reached", console):
+            return "Nikto gave up on the host after too many errors"
         return ""
 
     def parse(self, folder: Path, target: str) -> ParseResult:

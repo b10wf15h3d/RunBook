@@ -121,6 +121,9 @@
     const mixed = sel.querySelector("option[disabled]");
     if (mixed) mixed.remove();
     sel.value = value;
+    // Retest states are for issues you've confirmed
+    const retest = sel.parentElement.querySelector("select.retest");
+    if (retest) retest.hidden = value !== "confirmed" && retest.value === "none";
   }
   // value: a severity, or "tool" for the tool's own.
   function showSeverity(sel, value) {
@@ -146,6 +149,14 @@
       sel.addEventListener("change", () => save(sel, { triage: sel.value }).then(() => {
         before = sel.value;
         showTriage(sel, sel.value);
+        clearError(sel);
+        saved("✓ Saved");
+      }).catch((e) => { sel.value = before; showError(sel, "Not saved. " + e.message); }));
+    });
+    root.querySelectorAll("select.retest").forEach((sel) => {
+      let before = sel.value;
+      sel.addEventListener("change", () => save(sel, { retest: sel.value }).then(() => {
+        before = sel.value;
         clearError(sel);
         saved("✓ Saved");
       }).catch((e) => { sel.value = before; showError(sel, "Not saved. " + e.message); }));
@@ -332,7 +343,7 @@
   const stopAll = document.getElementById("stop-all");
   if (stopAll) {
     stopAll.addEventListener("click", async () => {
-      if (!confirm("Stop the running job and clear the queue?")) return;
+      if (!confirm("Stop every running job and clear the queue, in every engagement?")) return;
       try { const r = await post("/stop-all"); stopAll.textContent = "Stopped (" + r.stopped + ")"; setTimeout(() => { stopAll.textContent = "Stop everything"; }, 2500); clearError(stopAll); }
       catch (e) { showError(stopAll, e.message); }
     });
@@ -350,8 +361,8 @@
     field("title").textContent = btn.title.replace(/^Run/, "Run " + panel.dataset.name) + "?";
     const boxes = () => [...field("targets").querySelectorAll("input:checked")].map((b) => b.value);
     field("targets").classList.toggle("choose", choose);
-    field("summary").textContent = (choose ? "One job per target, run one at a time. Untick any you don't want." : targets.length + " jobs, run one at a time.") +
-      (done ? " " + (done === targets.length ? "It has already finished on all of them (✓)" : "It has already finished on " + done + " of them (✓)") + " and will run there again." : "") +
+    field("summary").textContent = (choose ? "One job per target, a few at a time. Untick any you don't want." : targets.length + " jobs, a few at a time.") +
+      (done ? " " + (done === targets.length ? "It has already run on all of them (✓)" : "It has already run on " + done + " of them (✓)") + " and will run there again." : "") +
       (others ? " Not listed: " + others + " in the menu that " + (others === 1 ? "leads" : "lead") + " elsewhere, didn't respond or " + (others === 1 ? "wasn't" : "weren't") + " checked." : "");
     field("targets").replaceChildren(...targets.map((o) => {
       const li = document.createElement("li");
@@ -675,8 +686,8 @@
       }
       title.textContent = "Job #" + job.id + " · " + job.module + " · " + job.target;
       status.hidden = false;
-      status.textContent = job.status;
-      status.className = "pill status-" + job.status;
+      status.textContent = job.result[0];
+      status.className = "pill status-" + job.result[1];
       stopBtn.hidden = !(running || job.status === "queued");
       const parts = [];
       if (running && job.elapsed !== null) parts.push(duration(Math.max(0, job.elapsed)));
@@ -779,7 +790,7 @@
         document.getElementById("tab-live").hidden = !runningList.length;
         if (lastEnded !== undefined && data.ended !== lastEnded && document.hidden && data.last_ended) {
           const job = data.last_ended;
-          endedWhileAway = (job.status === "finished" ? "✓ " : "✗ ") + job.module + " " + job.status;
+          endedWhileAway = ({ finished: "✓ ", check: "! " }[job.result[1]] || "✗ ") + job.module + " " + job.result[0];
         }
         showTitle(runningList.length === 1 ? runningList[0].module + " running"
           : runningList.length ? runningList.length + " jobs running" : "");
@@ -820,6 +831,7 @@
       const open = new Set([...current.querySelectorAll("details[open] > summary")].map((s) => s.textContent));
       current.innerHTML = fresh.innerHTML;
       current.querySelectorAll("details > summary").forEach((s) => { if (open.has(s.textContent)) s.parentElement.open = true; });
+      stackTables(current);
       bindTriage(current);
       autoSubmit(current.querySelector("form.filters"));
       bindBulk(current);
@@ -868,6 +880,7 @@
     };
     apply("#bulk-severity", "severity", showSeverity);
     apply("#bulk-triage", "triage", showTriage);
+    apply("#bulk-retest", "retest", (sel, value) => { sel.value = value; sel.hidden = false; });
     update();
   }
 
@@ -888,17 +901,90 @@
       const mine = ++seq;
       tab.poll();
       try {
-        const res = await fetch(location.pathname + location.search);
-        const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        const res = await fetch(location.pathname + "/counts" + location.search);
+        const counts = await res.json();
         if (mine !== seq) return;
-        document.querySelectorAll("#refreshable [data-live]").forEach((el) => {
-          const fresh = doc.querySelector('[data-live="' + CSS.escape(el.dataset.live) + '"]');
-          if (fresh) el.innerHTML = fresh.innerHTML;
+        document.querySelectorAll("[data-chip]").forEach((el) => {
+          const label = el.dataset.chip;
+          el.textContent = label[0].toUpperCase() + label.slice(1) + " " + counts.chips[label];
+        });
+        document.querySelectorAll("#refreshable [data-group]").forEach((el) => {
+          // Its row stays until you reload, even if nothing in it matches the filters any more
+          el.replaceChildren(...(counts.groups[el.dataset.group] || []).flatMap(([severity, n]) => {
+            const pill = document.createElement("span");
+            pill.className = "pill sev-" + severity;
+            pill.textContent = n + " " + severity;
+            return [pill, " "];
+          }));
         });
       } catch (e) { /* the counts catch up on the next change */ }
     };
     document.addEventListener("click", (ev) => { if (ev.target.id === "findings-reload") location.reload(); });
+    bindShortcuts();
   }
+
+  // Triage from the keyboard. Keys do nothing while you're typing, in a menu or with Ctrl, Alt or Cmd held.
+  function bindShortcuts() {
+    const help = document.getElementById("shortcuts");
+    document.addEventListener("click", (ev) => { if (ev.target.id === "shortcuts-button") help.showModal(); });
+    const rows = () => [...document.querySelectorAll("tr.issue")];
+    let current = null;
+    const go = (row) => {
+      if (!row) return;
+      if (current) current.classList.remove("current");
+      current = row;
+      row.classList.add("current");
+      row.focus({ preventScroll: true });
+      const bar = document.getElementById("findings-card").getBoundingClientRect().bottom, at = row.getBoundingClientRect();
+      const dock = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--dock"), 10) || 0;
+      if (at.top < bar) window.scrollBy(0, at.top - bar - 8);
+      else if (at.bottom > window.innerHeight - dock) window.scrollBy(0, Math.min(at.bottom - window.innerHeight + dock + 8, at.top - bar - 8));
+    };
+    const set = (selector, value) => {
+      const sel = current.querySelector(selector);
+      if (sel.value === value) return;
+      sel.dispatchEvent(new Event("focus"));
+      sel.value = value;
+      sel.dispatchEvent(new Event("change"));
+    };
+    const SEVERITY = { 1: "critical", 2: "high", 3: "medium", 4: "low", 5: "unrated", 6: "info" };
+    const TRIAGE = { c: "confirmed", f: "false_positive", m: "needs_manual", n: "new" };
+    document.addEventListener("keydown", (ev) => {
+      const on = document.activeElement;
+      if (ev.ctrlKey || ev.altKey || ev.metaKey || document.querySelector("dialog[open]")) return;
+      if (on && (/^(INPUT|SELECT|TEXTAREA|BUTTON|A|SUMMARY)$/.test(on.tagName) || on.id === "live-output" || on.id === "dock-grip")) return;
+      const key = ev.key.toLowerCase(), all = rows();
+      if (current && !current.isConnected) current = document.getElementById(current.id);
+      const at = all.indexOf(current);
+      if (key === "?") help.showModal();
+      else if (key === "/") document.querySelector("#finding-filters input[type=search]").focus();
+      else if (key === "j") go(all[Math.min(at + 1, all.length - 1)]);
+      else if (key === "k") go(all[Math.max(at - 1, 0)]);
+      else if (!current) return;
+      else if (key === "enter") { const d = current.querySelector("details"); d.open = !d.open; }
+      else if (key === "x") current.querySelector("input.pick").click();
+      else if (SEVERITY[key]) set("select.severity", SEVERITY[key]);
+      else if (TRIAGE[key]) set("select.triage", TRIAGE[key]);
+      else return;
+      ev.preventDefault();
+    });
+  }
+
+  // On a narrow screen each row of a table becomes a card (style.css). Its cells are named after their columns.
+  function stackTables(root) {
+    root.querySelectorAll("table.table:not(.engagements)").forEach((table) => {
+      const names = [...table.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+      if (!names.length) return;
+      table.classList.add("stack");
+      table.querySelectorAll("tbody tr").forEach((tr) => [...tr.cells].forEach((td, i) => { if (names[i]) td.dataset.label = names[i]; }));
+    });
+  }
+  stackTables(document);
+
+  // Jobs left in the queue when RunBook last stopped (the banner at the top of every page)
+  document.querySelectorAll("[data-queue]").forEach((btn) => btn.addEventListener("click", async () => {
+    try { await post("/queue/" + btn.dataset.queue); location.reload(); } catch (e) { showError(btn, e.message); }
+  }));
 
   // --- Run tab: sections, tools, the sidebar and its filter ---------------------------------
   function setTool(panel, open) {

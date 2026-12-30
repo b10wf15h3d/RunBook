@@ -50,7 +50,7 @@ def menu(page: str, key: str) -> tuple[list[str], dict[str, str]]:
 
 def finished(eid: int, module: str, target: str) -> None:
     with session_scope() as session:
-        session.add(Job(engagement_id=eid, module=module, target=target, status="finished"))
+        session.add(Job(engagement_id=eid, module=module, target=target, status="finished", parse_status="ok"))
         session.commit()
 
 

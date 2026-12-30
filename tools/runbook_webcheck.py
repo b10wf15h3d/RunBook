@@ -34,7 +34,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 VERSION = "1.0"
 CHECKS = ("cookies", "cors", "methods", "redirect", "hostheader", "securitytxt")
@@ -214,9 +214,19 @@ def origin_of(url: str) -> tuple[str, str, int]:
     return p.scheme, (p.hostname or "").lower(), p.port or (443 if p.scheme == "https" else 80)
 
 
+def unsafe_path(path: str) -> bool:
+    """Does the path climb out of its folder with ../, in any encoding? The same rule as app/scope.py."""
+    for _ in range(5):
+        decoded = unquote(path)
+        if decoded == path:
+            break
+        path = decoded
+    return any(part.split(";", 1)[0] in (".", "..") for part in path.replace("\\", "/").split("/"))
+
+
 def beneath(url: str, target: str) -> bool:
     """Is url on the target's scheme, host and port, at or beneath the target's path?"""
-    if origin_of(url) != origin_of(target):
+    if origin_of(url) != origin_of(target) or unsafe_path(urlsplit(url).path):
         return False
     base = urlsplit(target).path.rstrip("/")
     path = urlsplit(url).path or "/"

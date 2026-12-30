@@ -131,7 +131,7 @@ class TestsslModule(Module):
             level = str(item["severity"]).upper()
             message = str(item.get("finding", "")).strip()
             if ident == "scanTime":
-                finished = True
+                finished = "interrupted" not in message.lower()
                 continue
             if level == "FATAL":
                 fatal.append(message or ident)
@@ -163,8 +163,9 @@ class TestsslModule(Module):
         summary = (", ".join(parts) or "No issues rated LOW or above") + f"; {ok_checks} check(s) OK"
         if fatal:
             summary += f"; scan problem: {fatal[0]}"
-        if not finished:
-            summary += " (scan may not have completed)"
+        if fatal or not finished:
+            why = "testssl.sh couldn't scan every address" if fatal else "testssl.sh didn't finish"
+            return ParseResult("partial", f"Partial: {why}, results may be incomplete. {summary}", findings)
         return ParseResult("ok", summary, findings)
 
 

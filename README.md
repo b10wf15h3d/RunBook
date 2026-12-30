@@ -259,11 +259,11 @@ Several jobs run at once across different hosts (three by default; change it wit
 
 ![The Jobs tab, with a running job and two in the queue](docs/screenshots/jobs.png)
 
-**Stop** ends the running job. **Stop everything**, on every page, also clears the queue. The bell in the top bar turns on browser notifications, so you don't have to watch.
+**Stop** ends the running job. **Stop everything**, on every page, stops every running job and clears the queue. The bell in the top bar turns on browser notifications, so you don't have to watch.
 
 ### 6. See what was found
 
-**Services** lists every open port. *Run a tool on it* opens the Run tab with that tool and service chosen.
+**Services** lists every open port. *Run a tool on it* opens the Run tab with that tool and service chosen. A `!` or *check result* means a tool ran but tested nothing, or only part: read its output.
 
 ![The Services tab, with tools to run on each web service](docs/screenshots/services.png)
 
@@ -427,7 +427,7 @@ Some of the checks in the last column are off until you choose a fuller option, 
 | `database` | `runbook.db` | Engagements, jobs, findings and the activity log |
 | `backup_dir` | `backups` | Where backups are saved |
 | `backup_keep` | `10` | How many backups to keep |
-| `max_concurrent_jobs` | `3` | How many jobs run at once, across different hosts. The boot default; change it live with the **Run up to N jobs at once** control on the Jobs tab or in **Settings** (that choice is saved and takes precedence). One host is never scanned by two jobs at once, and a Nuclei (network) sweep always runs on its own |
+| `max_concurrent_jobs` | `3` | How many jobs run at once, across different hosts. The boot default; change it live with the **Run up to N jobs at once** control on the Jobs tab or in **Settings** (that choice is saved and takes precedence). Jobs on the same target name or address take turns, and a Nuclei (network) sweep always runs on its own |
 | `wordlist_dirs` | SecLists' Web-Content, `dirb` and `dirbuster` | Folders searched for `.txt` wordlists. Folders inside them aren't searched |
 
 To use a different file, start RunBook with `RUNBOOK_CONFIG=/path/to/file.toml ./run.sh`.
@@ -494,11 +494,12 @@ sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip /usr/bin/nmap
 ### How jobs run
 
 - **One panel per tool.** Each panel has dropdowns for its options and shows the exact command that will run. The preview and the real command come from the same function, so they always match. Only values from the dropdowns are accepted, and commands never pass through a shell.
-- **Jobs run in parallel across hosts.** Up to three at once by default; set it live with the **Run up to N jobs at once** control on the Jobs tab (saved across restarts). One host is never scanned by two jobs at once whatever the limit, and a Nuclei (network) sweep always runs on its own, so no single target is hit harder — raising the limit only runs more *different* hosts at the same time. Further jobs wait in the queue. Jobs keep running if you close the browser or lose the tunnel. **Stop** ends a running job, and **Stop everything** stops them all and clears the queue.
-- **Clean shutdown.** Stopping RunBook stops the running scan too, so a tool doesn't carry on hitting the client after the portal is gone. A single Ctrl+C exits even with a browser watching live output. If RunBook is restarted while a scan was running — say after a crash — and that scan's process is still alive, it's stopped on the next start and the job is marked interrupted, so there's no orphaned scan you can't reach from the UI.
+- **Jobs run in parallel across hosts.** Up to three at once by default; set it live with the **Run up to N jobs at once** control on the Jobs tab (saved across restarts). Two jobs never run at once on the same target name or address, whatever the limit. RunBook compares what you typed and doesn't look names up, so two names for one machine, or a network and an address inside it, count as different hosts. A Nuclei (network) sweep always runs on its own, and nothing queued after it starts first. Further jobs wait in the queue. Jobs keep running if you close the browser or lose the tunnel. **Stop** ends a running job, and **Stop everything** stops them all and clears the queue.
+- **Clean shutdown.** Stopping RunBook stops the running scan too, so a tool doesn't carry on hitting the client after the portal is gone. A single Ctrl+C exits even with a browser watching live output. If RunBook is restarted while a scan was running — say after a crash — and that scan's process is still alive, it's stopped on the next start and the job is marked interrupted, so there's no orphaned scan you can't reach from the UI. Jobs that were still queued don't start by themselves: every page asks whether to run or remove them, because the time agreed with the client may have passed.
+- **Faults stop the scan.** If RunBook can't save a job's output (a full disk, for example), it stops the tool and marks the job failed. A job isn't started with less than 200 MB free.
 - **Live output** with terminal colours, streamed as the tool prints it.
 - **Missing tools are flagged.** If a module's tool isn't installed, its panel says so in red, with a link to install it from Tool check, and Run is disabled until it's installed. The options and command preview still show, so you can see what would run.
-- **No false "clean".** If a parser can't read a tool's output, the job says *Parse failed: check raw output*. RunBook never shows a clean result it couldn't confirm. A tool that stops at its own time limit (ffuf or Nikto hitting its time budget) is marked *Partial: … results may be incomplete* rather than clean, the same way a job you stop early is.
+- **No false "clean".** If a parser can't read a tool's output, the job says *Parse failed: check raw output*. A tool that stops before it has finished (at its own time limit, after too many errors, or cut off part way) is marked *Partial: … results may be incomplete*, the same way a job you stop early is. If it tested nothing, such as Nmap with a name that doesn't resolve or a NetExec check that couldn't log in, the job says so. Only a job whose results were read in full counts as finished: the others say *check result* and don't get a tick. This depends on what each tool reports, so read the raw output before you call something clean.
 - **Burp support.** Set an upstream proxy on the engagement and httpx, Katana, wafw00f, WhatWeb, shcheck, Web checks, testssl.sh, Nikto, Nuclei, Feroxbuster, ffuf, WPScan, droopescan and JoomScan send their traffic through it. Nmap can't use a proxy, and its panel says so.
 
 ### Engagement types
@@ -547,10 +548,10 @@ Each engagement has six tabs, which stay in view on its job, activity log and ed
   - On an infrastructure engagement, the Infrastructure group is split by kind of service (see [Infrastructure sections](#infrastructure-sections)). The Web group has five stages (see [Web sections](#web-sections)).
 - **Jobs**: the running job's command and full output, the queue (*Remove* takes a waiting job off it, and never stops one that has started), and the history. Click a job's number for its own page: its findings, which you can rate and triage there, its output, the command, how long it took, its options and its raw files. *Run again…*, there and in the history, opens the tool with the same target and options for you to check; nothing runs until you press Run, and an authentication profile is never chosen for you. History shows the latest 10 (with *Show all*) and can be filtered by status.
 - **The terminal** is docked at the bottom of every other tab. It opens when you press Run. *Minimise* shrinks it to one line showing the job, its running time and the queue, and it then stays that way for later jobs until you press *Show output*. When a job has finished, **✕** dismisses it until there's another one. Drag its top edge to resize it, or use the up and down arrow keys on it.
-- **Services**: what Nmap and httpx found, grouped by host, with filters (TCP or UDP, in scope only, web only, identified only, and a search). *Run a tool on it* lists the tools that haven't run on that service yet first, and says how many have (*3 of 10 run*). Those that have are under *more…*, with a tick. Each opens the Run tab with that tool and service selected; nothing runs until you press Run. Web services show their httpx screenshot.
-- **Map**: in-scope hosts and their open ports as a spider diagram: the scope in the middle, hosts around it, and each host's ports around those. Ports are coloured by kind (web service, a service a RunBook tool handles, another identified service, or a dashed `?` guess), UDP links are dashed, and a red badge counts the findings on a port (leaving out *info* and false positives). Click a port for its details, tools and links to Services and Findings; click a host to focus on it (it fans its ports out and the rest fades). Hosts with more than 8 ports start collapsed on maps of four or more hosts: click one to open it. Filters: TCP, UDP, hide `?` guesses, only hosts with issues; *grouped by subnet* clusters hosts by /24 (or by domain for hostnames). Drag to pan, scroll to zoom, and download the map as SVG or PNG for a report. It's drawn in the browser with no external libraries, so it works offline.
+- **Services**: what Nmap and httpx found, grouped by host, with filters (TCP or UDP, in scope only, web only, identified only, and a search). *Run a tool on it* lists the tools that haven't run on that service yet first, and says how many have (*3 of 10 run*). Those that have are under *more…*, with a tick, or a `!` if the run tested nothing or only part. When a later, complete Nmap scan covers a port and doesn't find it open, the service is hidden and no longer offered to tools. *Show … no longer open* lists these, with the scan. Each opens the Run tab with that tool and service selected; nothing runs until you press Run. Web services show their httpx screenshot.
+- **Map**: in-scope hosts and their open ports as a spider diagram: the scope in the middle, hosts around it, and each host's ports around those. Ports are coloured by kind (web service, a service a RunBook tool handles, another identified service, or a dashed `?` guess), UDP links are dashed, and a red badge counts the findings on a port (leaving out *info* and false positives). Click a port for its details, tools and links to Services and Findings; click a host to focus on it (it fans its ports out and the rest fades). Hosts with more than 8 ports start collapsed on maps of four or more hosts: click one to open it. Filters: TCP, UDP, hide `?` guesses, only hosts with issues; *grouped by subnet* clusters hosts by /24 (or by domain for hostnames). Maps with more than 25 hosts start that way, as a grid of hosts; click one to see its ports. Drag to pan, scroll to zoom, and download the map as SVG or PNG for a report. It's drawn in the browser with no external libraries, so it works offline.
 - **Screenshots**: the latest httpx screenshot of each web service, with filters by address, title and status.
-- **Findings**: grouped by target, with the target that has the worst issue first, and the worst issues first within it. Set each issue's severity and triage state, and add notes. *Filter* by severity (*info* is hidden until you ask for it), triage state, tool and target, or search. *Merge duplicates* (on by default) shows the same issue from several tools or runs as one row. The filters and exports stay in view as you scroll, and so does the bar for setting the severity or triage state of everything you've ticked. Changes are saved straight away and recorded in the activity log. Rows stay where they are while you work, and are sorted again when you change a filter or reload the page. Filters are kept in the page address, so a filtered view survives a reload and can be bookmarked. The number on the tab counts merged issues, and *unrated* counts the ones left to rate, leaving out false positives.
+- **Findings**: grouped by target, with the target that has the worst issue first, and the worst issues first within it. *Group by issue* lists each kind of issue once, with every place it affects. There are 100 issues to a page. Press `?` for the keyboard shortcuts, which move between issues and set their severity and triage state. Set each issue's severity and triage state, and add notes. *Filter* by severity (*info* is hidden until you ask for it), triage state, retest state, tool and target, or search. *Merge duplicates* (on by default) shows the same issue from several tools or runs as one row. The filters and exports stay in view as you scroll, and so does the bar for setting the severity or triage state of everything you've ticked. Changes are saved straight away and recorded in the activity log. Rows stay where they are while you work, and are sorted again when you change a filter or reload the page. Filters are kept in the page address, so a filtered view survives a reload and can be bookmarked. The number on the tab counts merged issues, and *unrated* counts the ones left to rate, leaving out false positives.
 
 ### Infrastructure sections
 
@@ -621,10 +622,12 @@ Several tools often report the same issue. With **Merge duplicates** on (the def
 
 Findings are merged when they're about the same host and port, and either:
 
-- a rule recognises them as the same issue. The rules cover missing security headers (shcheck, Nuclei's `http-missing-security-headers`, Nikto, testssl.sh's HSTS check), headers that disclose software (shcheck, Nikto), TLS 1.0/1.1 and SSLv2/v3, expired and self-signed certificates (testssl.sh, Nuclei, Nmap), an exposed `.git` (Nmap, Nuclei, and `/.git` paths found by Feroxbuster, ffuf or Katana), the same sensitive path found by Feroxbuster, ffuf and Katana, directory listing (Nikto, Nuclei, JoomScan, WPScan), anonymous FTP (Nmap, Nuclei), a cookie without its security flags (Web checks, Nikto, by cookie name), TRACE enabled (Web checks, Nikto) and a reflected Host header (Web checks, Nuclei's `host-header-injection`). The rules are in `app/merge.py`.
-- or they're an exact repeat: the same tool, title and detail, as when you run a tool again. Different findings that only share a title stay separate.
+- a rule recognises them as the same issue. The rules cover missing security headers (shcheck, Nuclei's `http-missing-security-headers`, Nikto, testssl.sh's HSTS check), headers that disclose software (shcheck, Nikto), TLS 1.0/1.1 and SSLv2/v3, expired and self-signed certificates (testssl.sh, Nuclei, Nmap), an exposed `.git` (Nmap, Nuclei, and `/.git` paths found by Feroxbuster, ffuf or Katana), the same sensitive path found by Feroxbuster, ffuf and Katana, directory listing of the same path (Nikto, Nuclei, WPScan), anonymous FTP (Nmap, FTP, NetExec FTP, Nuclei), SMB signing, SMBv1, null and guest sessions, and password policy (Nmap, NetExec, SMB, Nuclei), a cookie without its security flags (Web checks, Nikto, by cookie name), TRACE enabled (Web checks, Nikto) and a reflected Host header (Web checks, Nuclei's `host-header-injection`). The rules are in `app/merge.py`.
+- or they're a repeat: the same tool, title and detail apart from times, as when you run a tool again. Different findings that only share a title stay separate.
 
-Merging never changes or deletes findings. Each source keeps its own severity, triage state, notes and evidence link, and turning *Merge duplicates* off shows them all again. A merged issue takes the highest severity its sources gave it, leaving out any marked false positive, unless you've rated it (see below). Setting its triage state or notes sets them on every source, and the activity log records each change. If its sources have different triage states, it shows *Mixed* until you set one. A triage filter shows a merged issue if any of its sources has that state.
+For FTP and SMB, a hostname and its address count as one host when Nmap reported them together. Web and TLS issues stay separate, because one address can serve several sites.
+
+Merging never deletes findings. Each source keeps its own severity, triage state, notes and evidence link, and turning *Merge duplicates* off shows them all again. A merged issue takes the highest severity its sources gave it, leaving out any marked false positive, unless you've rated it (see below). Setting its triage state or notes sets them on every source, and the activity log records each change. If its sources have different triage states, it shows *Mixed* until you set one. A triage filter shows a merged issue if any of its sources has that state.
 
 ### Severity ratings
 
@@ -632,7 +635,14 @@ Each tool's rating is the starting point. Many findings start as *unrated*, beca
 
 - Your rating is used everywhere: counts, sorting, filters, the map and exports. The finding shows what the tool said, with *Undo* to go back to it.
 - The tool's rating is never changed. The CSV and JSON exports have it as `tool_severity`, next to yours in `severity`, and raw evidence stays as the tool wrote it.
-- Rating a merged issue rates every source. If a later run of a tool reports the same issue again, your rating still applies to it.
+- Rating a merged issue rates every source.
+
+### Issue numbers and retesting
+
+Each issue has a number, such as `RB-007`, shown on the Findings tab and in every export. It's given when the issue is first found, stays the same, and is never used again in that engagement.
+
+- **Found again.** When a later run reports the same issue, the new finding takes your triage state, rating and notes, including *False positive*. The activity log lists the issues this happened to.
+- **Retest.** A confirmed issue has a retest state: *Not retested*, *Fixed* or *Still present*. You set it: RunBook never marks an issue fixed because a tool stopped reporting it. If a tool finds an issue you've marked fixed, it changes to *Still present*.
 - Each change is recorded in the activity log with the old and new severity.
 
 ### The browser tab's title
@@ -667,8 +677,9 @@ The **Export** menu at the top of the **Findings** tab exports the whole engagem
 
   The activity log records each export with the SHA-256 of `SHA256SUMS` itself, so you can show later that an export hasn't changed. Only files inside RunBook's job folders are exported, and links are never followed. A link is listed in `evidence/SKIPPED.txt` instead. If a job is still running, `README.txt` says its evidence may be incomplete.
 - **Zip without raw evidence**: the same zip without `evidence/`. Use it when the raw files are too large to send.
-- **Issues CSV**, **Findings CSV** and **Findings JSON**: the same files as in the zip. In the CSVs, a cell that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a spreadsheet doesn't run tool output as a formula.
-- **Markdown**: every issue except false positives and *info* (add `?info=1` to the address to include *info*). Each issue has its severity, triage state, affected targets, sources, references (CVE, CWE, CVSS) and notes, then each source's output in a code block. Issues are numbered `RB-001`, `RB-002` and so on, most severe first.
+- **Issues CSV**, **Findings CSV** and **Findings JSON**: the same files as in the zip. In the CSVs, a cell that starts with `=`, `+`, `-` or `@` (also after spaces), or with a tab or line break, gets a leading `'`, so a spreadsheet doesn't run tool output as a formula.
+- **Markdown**: every issue except false positives and *info* (add `?info=1` to the address to include *info*). Each issue has its severity, triage state, affected targets, sources, references (CVE, CWE, CVSS) and notes, then each source's output in a code block. The most severe come first, each with its [number](#issue-numbers-and-retesting).
+- **Markdown, grouped by issue**: the same, with each kind of issue once and a table of every place it affects.
 - **Copy as Markdown**: in an issue's details, this copies just that issue in the same format, ready to paste into a report.
 
 ### Evidence folders
@@ -715,6 +726,8 @@ Everything RunBook knows is in two places: its database (`runbook.db`) and the e
 
 ### Notes on the tools
 
+- **NetExec** (SMB, WinRM, RDP, FTP and NFS) runs with its own folder (`NXC_PATH`) inside the job's evidence folder, so nothing about the client goes in `~/.nxc`. That also means it doesn't use the settings in your `~/.nxc/nxc.conf`. RDP screenshots are kept in the job folder and shown on the job page.
+  - ZeroLogon, PrintNightmare and SMBGhost print nothing when a host isn't vulnerable, and nothing when they're cut short. Without a clear answer, the job says *not tested*.
 - **Nmap** defaults to a TCP connect scan (`-sT`), so it doesn't need root. SYN scans (`-sS`) need raw socket access: see [UDP and SYN scans](#udp-and-syn-scans).
   - The default timing is Nmap's own (`-T3`). *Polite* (`-T2`) waits 0.4 seconds between probes to a host. On a host that drops packets, the top 1000 ports take about 35 minutes with Polite and about 3 with Normal. The panel warns you when Polite will take hours. Choose it for fragile hosts, or where the rules of engagement ask for it.
   - Nmap and Nmap UDP run with `-v`, so the live output shows how far a long scan has got, when it should finish, and each open port as it's found.
@@ -845,6 +858,12 @@ Each tool is one file in `modules/`. See [modules/README.md](modules/README.md) 
 ```
 
 The tests cover scope matching, every parser (including malformed and empty output, with samples captured from the real tools where possible), option validation, and full runs through the web app. The full runs use stand-in tools from `tests/fakebin`, which print sample output and copy files from `tests/fixtures`. Real tools aren't needed. Web checks is tested for real, against local test sites (a badly and a well configured one, with a self-signed certificate made with `openssl`) and a local proxy, all on 127.0.0.1.
+
+`tests/test_browser.py` checks the pages in Chromium, on wide and narrow screens. It's skipped unless Playwright is installed:
+
+```bash
+.venv/bin/pip install playwright && .venv/bin/playwright install chromium
+```
 
 Before using a new or changed module on client work, try it against a practice target such as OWASP Juice Shop:
 

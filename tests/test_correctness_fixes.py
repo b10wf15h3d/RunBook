@@ -285,7 +285,7 @@ def test_host_sort_key_orders_ips_numerically():
 def test_process_matches_guards_against_pid_reuse():
     import os
     from app.jobs import _process_matches
-    assert _process_matches(os.getpid(), ["python3"]) is False   # our process isn't a "python3"
+    assert _process_matches(os.getpid(), ["not-this-program"]) is False
     assert _process_matches(None, ["nmap"]) is False
     assert _process_matches(2 ** 30, ["nmap"]) is False          # no such pid
 

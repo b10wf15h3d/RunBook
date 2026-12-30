@@ -13,6 +13,7 @@ or timing option.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from modules.base import Choice, Context, FindingData, Module, Option, ParseResult
@@ -27,7 +28,7 @@ class SubfinderModule(Module):
     target_type = "host"
     group = "discovery"
     order = 15
-    expected_flags = ("-d", "-o", "-silent", "-all", "-nc")
+    expected_flags = ("-d", "-o", "-all", "-nc")
 
     def options(self) -> list[Option]:
         return [
@@ -44,7 +45,7 @@ class SubfinderModule(Module):
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
-        cmd = ["subfinder", "-d", target, "-o", "subdomains.txt", "-silent", "-nc"]
+        cmd = ["subfinder", "-d", target, "-o", "subdomains.txt", "-nc"]
         if opts["sources"] == "all":
             cmd.append("-all")
         if opts["recursive"] == "on":
@@ -73,6 +74,11 @@ class SubfinderModule(Module):
                                "Check the raw output.")
 
         text = path.read_text(encoding="utf-8", errors="replace").strip()
+        # One source failing is normal. If nothing was found, though, that may be why.
+        failed = sorted(set(re.findall(r"error with source (\S+?):", self.console(folder))))
+        if not text and failed:
+            return ParseResult("empty", f"Nothing found, but {len(failed)} source(s) failed ({', '.join(failed[:8])}), "
+                               "so there may be subdomains subfinder couldn't look up. Check the raw output.")
         if not text:
             return ParseResult("ok", f"No subdomains found for {target}",
                                [FindingData(f"No subdomains found for {target}", "info",
@@ -101,7 +107,8 @@ class SubfinderModule(Module):
         # Flag wildcard DNS if many subdomains resolve to the same thing (heuristic)
         # Not checking here since subfinder doesn't resolve — just enumerate
 
-        return ParseResult("ok", f"{len(subdomains)} subdomain(s) found", findings)
+        return ParseResult("ok", f"{len(subdomains)} subdomain(s) found"
+                           + (f" ({len(failed)} source(s) failed)" if failed else ""), findings)
 
 
 module = SubfinderModule()

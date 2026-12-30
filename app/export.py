@@ -17,6 +17,7 @@ from pathlib import Path
 from sqlmodel import Session, col, select
 
 from app.core import ENGAGEMENT_TYPES, command_text, engagement_type, scope_entries, slugify
+from app.issues import findings_of
 from app.merge import Issue, merge_findings
 from app.models import Activity, Engagement, Finding, Job
 from app.registry import get_module
@@ -24,6 +25,7 @@ from app.registry import get_module
 SEVERITY_ORDER = {s: i for i, s in enumerate(("critical", "high", "medium", "low", "unrated", "info"))}
 TRIAGE = {"new": "New", "confirmed": "Confirmed", "false_positive": "False positive",
           "needs_manual": "Needs manual check", "mixed": "Mixed"}
+RETEST = {"": "Not retested", "fixed": "Fixed", "present": "Still present"}
 JOB_FOLDER = re.compile(r"\d{4}-\d{2}-\d{2}_\d{6}_job\d+")
 
 
@@ -41,16 +43,11 @@ def evidence_path(job: Job | None, raw_file: str = "") -> str:
 
 
 def engagement_issues(session: Session, engagement: Engagement) -> tuple[list[Issue], dict[int, Job]]:
-    findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement.id)
-                                 .order_by(col(Finding.id))))
+    findings = findings_of(session, engagement.id)
     jobs = {j.id: j for j in session.exec(select(Job).where(Job.engagement_id == engagement.id))}
     issues = merge_findings(findings)
     issues.sort(key=lambda i: (SEVERITY_ORDER.get(i.severity, 9), i.title.lower(), i.findings[0].id))
     return issues, jobs
-
-
-def issue_id(index: int) -> str:
-    return f"RB-{index:03d}"
 
 
 def _finding_dict(f: Finding, jobs: dict[int, Job]) -> dict:
@@ -67,20 +64,26 @@ def findings_json(session: Session, engagement: Engagement) -> dict:
         "engagement": engagement_info(session, engagement),
         "exported_at": datetime.now().isoformat(timespec="seconds"),
         "issues": [{
-            "issue_id": issue_id(n), "title": i.title, "severity": i.severity, "tool_severity": i.tool_severity,
-            "triage": i.triage,
+            "issue_id": i.label, "title": i.title, "severity": i.severity, "tool_severity": i.tool_severity,
+            "triage": i.triage, "retest": i.retest,
             "targets": i.targets, "tools": [tool_name(m) for m in i.modules], "notes": i.notes,
             "findings": [_finding_dict(f, jobs) for f in i.findings],
-        } for n, i in enumerate(issues, 1)],
+        } for i in issues],
     }
+
+
+def _plain(cell: str) -> str:
+    """A cell a spreadsheet shows as text. They run one starting with = + - or @ as a formula, some of them after
+    leading spaces, tabs or line breaks; tool output is untrusted."""
+    risky = cell.lstrip()[:1] in ("=", "+", "-", "@") or cell[:1] in ("\t", "\r", "\n")
+    return "'" + cell if risky and cell else cell
 
 
 def _csv(rows: list[list]) -> str:
     out = io.StringIO()
     writer = csv.writer(out)
     for row in rows:
-        # Spreadsheet apps run a cell starting with = + - @ as a formula; tool output is untrusted text.
-        writer.writerow(["'" + c if isinstance(c, str) and c[:1] in ("=", "+", "-", "@") else c for c in row])
+        writer.writerow([_plain(c) if isinstance(c, str) else c for c in row])
     return out.getvalue()
 
 
@@ -88,11 +91,12 @@ def issues_csv(session: Session, engagement: Engagement) -> str:
     """One row per issue (duplicates merged)."""
     issues, jobs = engagement_issues(session, engagement)
     rows = [["issue_id", "severity", "title", "triage", "targets", "tools", "finding_ids", "notes", "evidence",
-             "tool_severity"]]
-    for n, i in enumerate(issues, 1):
-        rows.append([issue_id(n), i.severity, i.title, TRIAGE.get(i.triage, i.triage), "\n".join(i.targets),
+             "tool_severity", "retest"]]
+    for i in issues:
+        rows.append([i.label, i.severity, i.title, TRIAGE.get(i.triage, i.triage), "\n".join(i.targets),
                      ", ".join(tool_name(m) for m in i.modules), ", ".join(str(x) for x in i.ids), i.notes,
-                     "\n".join(evidence_path(jobs.get(j), raw) for j, raw in i.sources), i.tool_severity])
+                     "\n".join(evidence_path(jobs.get(j), raw) for j, raw in i.sources), i.tool_severity,
+                     RETEST[i.retest]])
     return _csv(rows)
 
 
@@ -100,13 +104,13 @@ def findings_csv(session: Session, engagement: Engagement) -> str:
     """One row per finding, with the issue it's merged into."""
     issues, jobs = engagement_issues(session, engagement)
     rows = [["issue_id", "issue_title", "issue_severity", "finding_id", "severity", "title", "target", "tool", "job_id",
-             "triage", "notes", "raw_file", "evidence_path", "created_at", "detail", "tool_severity"]]
-    for n, i in enumerate(issues, 1):
+             "triage", "notes", "raw_file", "evidence_path", "created_at", "detail", "tool_severity", "retest"]]
+    for i in issues:
         for f in i.findings:
             d = _finding_dict(f, jobs)
-            rows.append([issue_id(n), i.title, i.severity, f.id, f.rated_severity, f.title, f.target, d["tool"], f.job_id,
+            rows.append([i.label, i.title, i.severity, f.id, f.rated_severity, f.title, f.target, d["tool"], f.job_id,
                          TRIAGE.get(f.triage, f.triage), f.notes, f.raw_file, d["evidence_path"], d["created_at"],
-                         f.detail, f.severity])
+                         f.detail, f.severity, RETEST.get(f.retest, f.retest)])
     return _csv(rows)
 
 
@@ -121,6 +125,8 @@ def issue_markdown(issue: Issue, jobs: dict[int, Job], label: str = "") -> str:
     lines = [f"### {label + ': ' if label else ''}{issue.title}", ""]
     lines.append(f"- **Severity:** {issue.severity.capitalize()}")
     lines.append(f"- **Triage:** {TRIAGE.get(issue.triage, issue.triage)}")
+    if issue.retest:
+        lines.append(f"- **Retest:** {RETEST[issue.retest]}")
     lines.append("- **Affected:** " + ", ".join(f"`{t}`" for t in issue.targets))
     lines.append("- **Found by:** " + ", ".join(f"{tool_name(f.module)} (job #{f.job_id})" for f in issue.findings))
     refs = []
@@ -143,21 +149,46 @@ def issue_markdown(issue: Issue, jobs: dict[int, Job], label: str = "") -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _group_markdown(issues: list[Issue], jobs: dict[int, Job]) -> str:
+    """One kind of issue wherever it was found."""
+    if len(issues) == 1:
+        return issue_markdown(issues[0], jobs, issues[0].label)
+    def cell(text: str) -> str:
+        return " ".join(text.split()).replace("|", "\\|")
+    lines = [f"### {issues[0].group[1]}", "", f"Affects {len(issues)} places.", "",
+             "| ID | Affected | Severity | Triage | Retest | Found by | Notes |", "|---|---|---|---|---|---|---|"]
+    for i in issues:
+        found = ", ".join(dict.fromkeys(f"{tool_name(f.module)} (job #{f.job_id})" for f in i.findings))
+        lines.append("| " + " | ".join([i.label, cell(", ".join(f"`{t}`" for t in i.targets)), i.severity.capitalize(),
+                                         TRIAGE.get(i.triage, i.triage), RETEST[i.retest], found, cell(i.notes)]) + " |")
+    first = issues[0].findings[0]
+    body = f"{first.target}\n{first.detail}".strip()
+    fence = _fence(body)
+    lines += ["", f"**Evidence** ({issues[0].label}; the zip has the rest)", "", fence, body, fence, ""]
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def findings_markdown(session: Session, engagement: Engagement, ids: set[int] | None = None,
-                      include_info: bool = False) -> str:
+                      include_info: bool = False, by_issue: bool = False) -> str:
     """The engagement's issues as Markdown. With ids: just the issues containing those findings.
-    Without: every issue except false positives (and info, unless include_info)."""
+    Without: every issue except false positives (and info, unless include_info). by_issue: one section for each
+    kind of issue, with a table of the places it affects, instead of one for each place."""
     issues, jobs = engagement_issues(session, engagement)
     if ids is not None:
-        chosen = [(n, i) for n, i in enumerate(issues, 1) if ids & set(i.ids)]
-        return "\n".join(issue_markdown(i, jobs, issue_id(n)) for n, i in chosen)
-    chosen = [(n, i) for n, i in enumerate(issues, 1)
+        chosen = [i for i in issues if ids & set(i.ids)]
+        return "\n".join(issue_markdown(i, jobs, i.label) for i in chosen)
+    chosen = [i for i in issues
               if i.triage != "false_positive" and (include_info or i.severity != "info")]
     head = [f"# Findings: {engagement.name}" + (f" ({engagement.client})" if engagement.client else ""), "",
             f"Exported from RunBook on {datetime.now():%Y-%m-%d %H:%M}. {len(chosen)} issue(s); false positives "
             + ("" if include_info else "and info ") + "left out. Duplicates reported by several tools are merged, "
             "with each source listed.", ""]
-    return "\n".join(head) + "\n" + "\n".join(issue_markdown(i, jobs, issue_id(n)) for n, i in chosen)
+    if by_issue:
+        groups: dict[str, list[Issue]] = {}
+        for i in chosen:
+            groups.setdefault(i.group[0], []).append(i)
+        return "\n".join(head) + "\n" + "\n".join(_group_markdown(g, jobs) for g in groups.values())
+    return "\n".join(head) + "\n" + "\n".join(issue_markdown(i, jobs, i.label) for i in chosen)
 
 
 def engagement_info(session: Session, engagement: Engagement) -> dict:

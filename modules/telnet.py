@@ -23,7 +23,6 @@ NTLM_INFO = "telnet-ntlm-info"
 ENCRYPTION = "telnet-encryption"
 
 CHECK_SCRIPTS = {
-    "all":     [NTLM_INFO, ENCRYPTION],
     "safe":    [NTLM_INFO, ENCRYPTION],
     "minimal": [NTLM_INFO],
 }
@@ -46,9 +45,8 @@ class TelnetModule(Module):
     def options(self) -> list[Option]:
         return [
             Option("checks", "Checks", [
-                Choice("all", "Full: NTLM info and encryption check"),
-                Choice("safe", "Safe: NTLM info and encryption check"),
-                Choice("minimal", "Minimal: NTLM info only"),
+                Choice("safe", "NTLM info and encryption check"),
+                Choice("minimal", "NTLM info only"),
             ], default="safe"),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),

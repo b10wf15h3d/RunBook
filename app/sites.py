@@ -48,7 +48,7 @@ def left_out(session: Session, engagement: Engagement) -> dict[str, str]:
     urls = list(dict.fromkeys(t for m in modules if not m.cms
                               for t in in_subset(target_choices(session, engagement, m), "web")))
     keep = set(session.exec(select(Job.target).where(Job.engagement_id == engagement.id, Job.status == "finished",
-                                                     col(Job.module).in_([m.id for m in modules]))))
+                                                     Job.parse_status == "ok", col(Job.module).in_([m.id for m in modules]))))
     for entry in scope_entries(session, engagement.id):
         try:
             keep.add(str(normalise(entry.value)))

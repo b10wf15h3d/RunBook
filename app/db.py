@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import logging
-import shutil
+import os
+import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Callable, Iterator
@@ -126,6 +127,21 @@ def add_missing_columns(connection: Connection) -> list[str]:
     return added
 
 
+def copy_database(dest) -> None:
+    """A complete copy of the live database, made with SQLite's backup API. Copying the file alone would miss
+    whatever is still in the write-ahead log (runbook.db-wal)."""
+    os.close(os.open(dest, os.O_WRONLY | os.O_CREAT, 0o600))    # it holds client data: only this user may read it
+    source = sqlite3.connect(settings.database, timeout=30)
+    try:
+        target = sqlite3.connect(dest)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+    finally:
+        source.close()
+
+
 def run_migrations() -> list[str]:
     """Bring the database up to date. Safe to run on every start."""
     applied = []
@@ -140,7 +156,7 @@ def run_migrations() -> list[str]:
         return applied
     if settings.database.exists():
         backup = settings.database.with_name(f"{settings.database.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
-        shutil.copy2(settings.database, backup)
+        copy_database(backup)
         applied.append(f"backed up the database to {backup}")
     for number, description, migrate in pending:
         with engine.begin() as connection:

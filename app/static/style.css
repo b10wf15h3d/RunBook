@@ -51,7 +51,7 @@ h1 { font-size: 18px; font-weight: 600; margin: 0; }
 
 .pill { display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: var(--radius); white-space: nowrap; background: var(--neutral-bg); color: var(--text-2); }
 .pill-ok, .status-finished { background: var(--success-bg); color: var(--success); }
-.pill-pending, .status-queued { background: var(--warning-bg); color: var(--warning); }
+.pill-pending, .status-queued, .status-check { background: var(--warning-bg); color: var(--warning); }
 .pill-ended, .pill-danger, .status-failed { background: var(--danger-bg); color: var(--danger); }
 .pill-accent, .status-running { background: var(--accent-bg); color: var(--accent); }
 .status-stopped, .pill-neutral { background: var(--neutral-bg); color: var(--text-2); }
@@ -114,7 +114,7 @@ pre { font-family: var(--mono); font-size: 12px; line-height: 1.55; margin: 0; w
 summary { cursor: pointer; }
 
 .form-card form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-.form-card label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-2); }
+.form-card label, .form-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-2); }
 .form-card small { color: var(--text-2); font-size: 12px; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 .alert { border-radius: var(--radius); padding: 10px 12px; }
@@ -542,6 +542,7 @@ tr.merged > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 #environment { scroll-margin-top: calc(var(--top, 60px) + 12px); }
 
 /* Services: tools that have already run on a service */
+.act-unsure { border-color: var(--warning); color: var(--warning); }
 .act-done { border-color: var(--border-strong); color: var(--text-2); }
 .all-run { color: var(--success); }
 
@@ -576,3 +577,43 @@ a.panel-status[href]:hover { text-decoration: underline; }
 .svc-run { white-space: nowrap; }
 .svc-run .tool { color: var(--text-2); }
 .svc-none { color: var(--text-2); }
+
+/* Findings tab: numbers, retest state, pages and keyboard shortcuts */
+.issue-number { color: var(--text); font-weight: 600; }
+.findings td select.retest { margin-top: 6px; }
+.pages { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 4px 0 12px; }
+tr.issue:focus { outline: none; }
+tr.issue.current > td { background: var(--accent-bg); }
+tr.issue.current > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.shortcuts { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 8px 0 16px; font-size: 13px; }
+.shortcuts dd { margin: 0; }
+kbd { font-family: var(--mono); font-size: 12px; padding: 1px 6px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface-alt); }
+
+/* Jobs left in the queue from before a restart */
+.held-jobs { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 16px;
+             background: var(--warning-bg); color: var(--warning); font-size: 13px; }
+
+.hosthead a { display: inline-block; padding: 3px 2px; }
+.narrow-only { display: none; }
+
+/* Narrow screens: the less used top bar buttons go in a menu, and each table row becomes a card */
+@media (max-width: 700px) {
+  .wide-only { display: none; }
+  .narrow-only { display: inline-block; }
+  .engagement-switch { max-width: 100%; }
+  .page-top { position: static; }
+  .findings-bar { position: static; }
+  .findings-tools { flex-direction: column; padding: 10px 16px; }
+  .bulk { padding: 8px 16px; }
+  .conc-label { white-space: normal; }
+  .table.stack, .table.findings.stack { display: block; min-width: 0; }
+  .stack thead { display: none; }
+  .stack tbody { display: block; }
+  .stack tbody tr { display: block; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  .stack tbody tr:last-child { border-bottom: none; }
+  .stack tbody td, .stack tbody td.actions { display: block; width: auto; padding: 3px 0; border: none; text-align: left; overflow-wrap: anywhere; }
+  .stack tbody td:empty { display: none; }
+  .stack tbody td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; font-weight: 600; color: var(--text-2); }
+  .stack tbody td[data-label="Actions"]::before { display: none; }
+}
+.files a { display: inline-block; padding: 3px 0; }

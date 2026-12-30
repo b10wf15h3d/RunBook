@@ -44,7 +44,7 @@ def wait_for(client, job_id, timeout=20):
     end = time.time() + timeout
     while time.time() < end:
         page = client.get(f"/jobs/{job_id}").text
-        status = page.split('id="job-status">', 1)[1].split("<", 1)[0]
+        status = page.split('id="job-status" data-status="', 1)[1].split('"', 1)[0]
         if status not in ("queued", "running"):
             return status
         time.sleep(0.2)

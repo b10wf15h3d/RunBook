@@ -47,7 +47,8 @@ def tab_counts(session: Session, engagement_id: int) -> dict:
     findings = list(session.exec(select(Finding.id, Finding.triage, Finding.rating, Finding.created_at)
                                  .where(Finding.engagement_id == engagement_id)))
     issues, by_severity = issue_counts(session, engagement_id, findings)
-    services = list(session.exec(select(Service.id).where(Service.engagement_id == engagement_id)))
+    services = list(session.exec(select(Service.id).where(Service.engagement_id == engagement_id,
+                                                          col(Service.gone_job).is_(None))))
     return {
         "findings": issues,
         "unrated": by_severity["unrated"],
@@ -140,7 +141,8 @@ class ServiceRow:
     service: Service
     in_scope: bool
     actions: list[tuple[str, str]] = field(default_factory=list)   # (tool name, link to the Run tab): not run yet
-    done: list[tuple[str, str]] = field(default_factory=list)      # the same, for tools with a finished job on it
+    done: list[tuple[str, str]] = field(default_factory=list)      # the same, for tools with full results on it
+    unsure: list[tuple[str, str]] = field(default_factory=list)    # the same, where a run tested nothing or part
     outputs: list[tuple[str, str]] = field(default_factory=list)   # (tool name, link to its latest run's stdout.log)
 
 
@@ -207,6 +209,10 @@ def services_view(session: Session, engagement: Engagement, args: dict) -> dict:
                                  .order_by(Service.host, Service.protocol, Service.port)))
     tools = tool_targets(session, engagement)
     finished = finished_runs(session, engagement)
+    gone = sum(s.gone_job is not None for s in services)
+    show_gone = args.get("gone") == "1"
+    if not show_gone:
+        services = [s for s in services if s.gone_job is None]
     counts = {"all": len(services), "tcp": sum(s.protocol == "tcp" for s in services),
               "udp": sum(s.protocol == "udp" for s in services)}
     blocks: dict[str, HostBlock] = {}
@@ -225,12 +231,13 @@ def services_view(session: Session, engagement: Engagement, args: dict) -> dict:
         if query and query not in text:
             continue
         row = ServiceRow(svc, scoped)
-        if scoped:
+        if scoped and svc.gone_job is None:
             target = svc.url or service_target(svc.host, svc.port)
             for key, name, targets, protocols in tools:
                 if target in targets and svc.protocol in protocols:
-                    job_id = finished.get((key.split(":")[0], target))
-                    (row.done if job_id else row.actions).append((name, f"/engagements/{engagement.id}?"
+                    run = key.split(":")[0], target
+                    job_id = finished.done.get(run) or finished.unsure.get(run)
+                    (row.done if run in finished.done else row.unsure if job_id else row.actions).append((name, f"/engagements/{engagement.id}?"
                                               + urlencode({"tool": key, "target": target}) + f"#panel-{key}"))
                     if job_id:
                         row.outputs.append((name, f"/jobs/{job_id}/files/stdout.log"))
@@ -239,25 +246,30 @@ def services_view(session: Session, engagement: Engagement, args: dict) -> dict:
         if svc.job_id and svc.job_id not in block.jobs:
             block.jobs.append(svc.job_id)
     ordered_blocks = sorted(blocks.values(), key=lambda b: host_sort_key(b.host))
-    return {"blocks": ordered_blocks, "proto_counts": counts, "shown": sum(len(b.rows) for b in blocks.values()),
+    return {"blocks": ordered_blocks, "gone": gone, "proto_counts": counts, "shown": sum(len(b.rows) for b in blocks.values()),
             "filters": {"proto": proto, "scope": scope_only, "web": web_only, "identified": identified_only,
-                        "q": args.get("q", "")}}
+                        "gone": show_gone, "q": args.get("q", "")}}
 
 
 # --- Findings tab --------------------------------------------------------------------
 
+PER_PAGE = 100       # issues
+
+
 def findings_view(session: Session, engagement: Engagement, args: dict) -> dict:
     """The Findings tab. Each row is an issue: one finding, or, with "Merge duplicates" on (the default),
     the same issue reported by several tools or runs on one host and port (see app/merge.py)."""
-    findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement.id)
-                                 .order_by(col(Finding.id))))
+    from app.issues import findings_of     # app.issues needs app.merge, which needs this module
+    findings = findings_of(session, engagement.id)
     raw_sev = args.get("sev")
     selected = [s for s in (raw_sev.split(",") if raw_sev is not None else DEFAULT_SEVERITIES) if s in SEVERITIES]
     triage = args.get("triage", "")
     module = args.get("module", "")
     target_host = args.get("host", "")
     query = (args.get("q") or "").strip().lower()
-    group = args.get("group", "1") == "1"
+    retest = args.get("retest", "")
+    group = args.get("group", "1")
+    group = group if group in ("1", "issue") else "0"      # by target, by issue or not at all
     merge = args.get("merge", "1") == "1"
 
     issues = merge_findings(findings) if merge else single_issues(findings)
@@ -265,24 +277,36 @@ def findings_view(session: Session, engagement: Engagement, args: dict) -> dict:
     shown = [i for i in issues
              if i.severity in selected
              and (not triage or any(f.triage == triage for f in i.findings))
+             and (not retest or i.retest == ("" if retest == "none" else retest))
              and (not module or module in i.modules)
              and (not target_host or any(host_of(f.target) == target_host for f in i.findings))
              and (not query or query in i.text.lower())]
     rank = lambda i: SEVERITY_ORDER.get(i.severity, 9)
     shown.sort(key=lambda i: (rank(i), i.findings[0].module, i.findings[0].target, i.findings[0].id))
-    by_host: dict[str, list] = {}
+    grouped: dict[str, list] = {}
+    names: dict[str, str] = {}
     for issue in shown:
-        by_host.setdefault(host_of(issue.findings[0].target) if group else "", []).append(issue)
-    # The target with the worst issue first, then the one with more issues that bad
-    order = sorted(by_host.items(), key=lambda g: (rank(g[1][0]), -sum(rank(i) == rank(g[1][0]) for i in g[1]), g[0]))
-    groups = [{"host": host, "issues": items,
-               "counts": [(s, n) for s in SEVERITIES if (n := sum(1 for i in items if i.severity == s))]}
-              for host, items in order]
+        key, name = issue.group if group == "issue" else (host_of(issue.findings[0].target),) * 2 if group == "1" else ("", "")
+        grouped.setdefault(key, []).append(issue)
+        names.setdefault(key, name)
+    # The group with the worst issue first, then the one with more issues that bad
+    order = sorted(grouped.items(), key=lambda g: (rank(g[1][0]), -sum(rank(i) == rank(g[1][0]) for i in g[1]), g[0]))
+    # A page of issues at a time. A group can carry on over the page.
+    pages = max(1, -(-len(shown) // PER_PAGE))
+    number = min(max(1, int(args["page"])), pages) if args.get("page", "").isdigit() else 1
+    first, last, at = (number - 1) * PER_PAGE, number * PER_PAGE, 0
+    groups = []
+    for n, (key, items) in enumerate(order):
+        here = items[max(0, first - at):max(0, last - at)]
+        at += len(items)
+        if here:
+            groups.append({"id": f"g{n}", "name": names[key], "issues": here, "total": len(items),
+                           "counts": [(s, c) for s in SEVERITIES if (c := sum(1 for i in items if i.severity == s))]})
 
     def link(**changes) -> str:
         """This page's address with some filters changed."""
-        params = {"sev": ",".join(selected), "triage": triage, "module": module, "host": target_host,
-                  "q": args.get("q", ""), "group": "1" if group else "0", "merge": "1" if merge else "0"}
+        params = {"sev": ",".join(selected), "triage": triage, "retest": retest, "module": module,
+                  "host": target_host, "q": args.get("q", ""), "group": group, "merge": "1" if merge else "0"}
         params.update(changes)
         return f"/engagements/{engagement.id}/findings?" + urlencode({k: v for k, v in params.items() if v != ""})
 
@@ -298,7 +322,9 @@ def findings_view(session: Session, engagement: Engagement, args: dict) -> dict:
             "merged_away": merged_away, "merging": merge, "chips": chips, "hosts": hosts,
             "module_ids": modules, "info_hidden": "info" not in selected and counts["info"] > 0,
             "show_info": link(sev=",".join(selected + ["info"])), "grouped": group,
-            "filters": {"sev": ",".join(selected), "triage": triage, "module": module, "host": target_host,
+            "page": number, "pages": pages, "page_link": lambda n: link(page=str(n)),
+            "first": first + 1 if shown else 0, "last": min(last, len(shown)),
+            "filters": {"sev": ",".join(selected), "triage": triage, "retest": retest, "module": module, "host": target_host,
                         "q": args.get("q", "")}}
 
 
@@ -391,7 +417,8 @@ def map_view(session: Session, engagement: Engagement) -> dict:
     """Hosts in scope and their open ports, with what the map draws for each. Out-of-scope services (only
     possible if the scope was edited after scanning) are left out."""
     entries = scope_entries(session, engagement.id)
-    services = list(session.exec(select(Service).where(Service.engagement_id == engagement.id)
+    services = list(session.exec(select(Service).where(Service.engagement_id == engagement.id,
+                                                       col(Service.gone_job).is_(None))
                                  .order_by(Service.host, Service.protocol, Service.port)))
     findings = list(session.exec(select(Finding).where(Finding.engagement_id == engagement.id)))
     tools = tool_targets(session, engagement)
