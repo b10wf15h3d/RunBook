@@ -4,7 +4,12 @@ unauthenticated access check.
 Offered the services Nmap identified as redis (usually TCP 6379). The scripts are prefixed
 with "+" so they run on the identified port whatever its number.
 
+redis-info prints nothing both when the server asks for a password and when it never answers, so
+RunBook's own small script (tools/nse/runbook-redis-auth.nse) sends INFO too and prints the reply.
+
 Findings:
+- A server that asks for a password, or refuses remote clients, is recorded as info. No usable answer
+  means nothing was checked, and the job is not shown as a result.
 - redis-info retrieves the Redis server version, OS, memory usage, connected clients,
   and configuration details. Unauthenticated access to redis-info is flagged as unrated
   (the server accepts commands without a password).
@@ -19,6 +24,8 @@ from modules.base import Choice, Context, FindingData, Module, Option, ParseErro
 from modules.nmap import ipv6_args
 
 REDIS_INFO = "redis-info"
+AUTH_SCRIPT = "runbook-redis-auth"
+AUTH_SCRIPT_PATH = Path(__file__).resolve().parent.parent / "tools" / "nse" / f"{AUTH_SCRIPT}.nse"
 
 
 class RedisModule(Module):
@@ -50,7 +57,8 @@ class RedisModule(Module):
             raise ValueError(str(exc)) from exc
         if t.kind != "service":
             raise ValueError("The Redis module needs a host:port service target")
-        return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script", "+" + REDIS_INFO,
+        return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port),
+                "--script", f"+{REDIS_INFO},+{AUTH_SCRIPT_PATH}",
                 "-oX", "redis.xml", "-oN", "redis.txt", t.host]
 
     def version_command(self) -> list[str]:
@@ -90,6 +98,7 @@ class RedisModule(Module):
 
         # redis-info
         out = outputs.get(REDIS_INFO)
+        reply = outputs.get(AUTH_SCRIPT, "")      # "reply: <first line>" or "no reply: <why>"
         if out is not None:
             # Extract key info
             info = {}
@@ -134,16 +143,21 @@ class RedisModule(Module):
 
             if detail_lines:
                 add(": ".join(title_parts), "info", "\n".join(detail_lines))
-        elif not outputs and not self.crashed_scripts(folder):
-            # No script output at all — might be auth-required
-            add("Redis: authentication required or no response", "info",
-                "The redis-info script returned no output. The server likely requires "
-                "authentication (AUTH) or is not responding to Nmap's probe.")
-            parts.append("auth required")
-
-        if not findings:
-            return ParseResult("empty", "No Redis results: the scripts didn't run or gave no answer. "
-                               "Check the raw output.", findings)
+        elif reply.startswith(("reply: $", "reply: +")):
+            add("Redis: unauthenticated access", "high",
+                f"{reply}\n\nThe server answered INFO without a password, though redis-info returned no details.")
+            parts.append("NO AUTH")
+        elif reply.startswith(("reply: -NOAUTH", "reply: -ERR operation not permitted")):
+            add("Redis: password required", "info", f"{reply}\n\nThe server asked for a password before answering.")
+            parts.append("password required")
+        elif reply.startswith("reply: -DENIED"):
+            add("Redis: remote clients refused", "info",
+                f"{reply}\n\nThe server is in protected mode: it has no password, and refuses clients on other "
+                "machines.")
+            parts.append("refused by protected mode")
+        else:
+            why = reply or "the scripts printed nothing"
+            return ParseResult("empty", f"Not checked: Redis gave no usable answer ({why}). Check it by hand.")
 
         summary = "; ".join(parts) if parts else f"{len(findings)} finding(s)"
         return ParseResult("ok", summary, findings)

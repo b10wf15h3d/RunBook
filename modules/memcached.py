@@ -7,7 +7,12 @@ because Nmap often names 11211 from the port table ("memcache") without confirmi
 Only the TCP info check is run. Memcached also listens on 11211/udp by default, which is a well-known
 reflection/amplification vector, but the data check itself is TCP.
 
+memcached-info prints nothing both when the server asks for a login and when it never answers, so
+RunBook's own small script (tools/nse/runbook-memcached-auth.nse) asks too and prints the reply.
+
 Findings:
+- A server that asks for a login is recorded as info. No usable answer means nothing was checked, and
+  the job is not shown as a result.
 - memcached-info returns server version, uptime, connection and item statistics. Memcached has no
   authentication by default (SASL is rarely enabled), so a server that answers this unauthenticated
   request exposes everything cached in it (sessions, tokens, query results); that is flagged high.
@@ -23,6 +28,8 @@ from modules.base import Choice, Context, FindingData, Module, Option, ParseErro
 from modules.nmap import ipv6_args
 
 MEMCACHED_INFO = "memcached-info"
+AUTH_SCRIPT = "runbook-memcached-auth"
+AUTH_SCRIPT_PATH = Path(__file__).resolve().parent.parent / "tools" / "nse" / f"{AUTH_SCRIPT}.nse"
 
 
 class MemcachedModule(Module):
@@ -56,7 +63,8 @@ class MemcachedModule(Module):
         if t.kind != "service":
             raise ValueError("The Memcached module needs a host:port service target")
         return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port),
-                "--script", "+" + MEMCACHED_INFO, "-oX", "memcached.xml", "-oN", "memcached.txt", t.host]
+                "--script", f"+{MEMCACHED_INFO},+{AUTH_SCRIPT_PATH}",
+                "-oX", "memcached.xml", "-oN", "memcached.txt", t.host]
 
     def version_command(self) -> list[str]:
         return ["nmap", "--version"]
@@ -94,6 +102,7 @@ class MemcachedModule(Module):
             findings.append(FindingData(title, severity, target, detail, "memcached.txt"))
 
         out = outputs.get(MEMCACHED_INFO)
+        reply = outputs.get(AUTH_SCRIPT, "")      # "reply: <first line>" or "no reply: <why>"
         if out:
             # nmap's memcached-info prints "Server version" with a colon or aligned with spaces, depending
             # on version, so pull the version out with a tolerant regex rather than brittle key parsing.
@@ -109,14 +118,20 @@ class MemcachedModule(Module):
             if version:
                 add(f"Memcached server info: v{version[:30]}", "info", f"memcached-info:\n{out}")
                 parts.append(f"v{version[:30]}")
-        elif not self.crashed_scripts(folder):
-            add("Memcached: no response to memcached-info", "info",
-                "The memcached-info script returned no output. The port is open but didn't answer the "
-                "probe; it may require SASL authentication, or not be Memcached.")
-            parts.append("no script output")
+        elif reply.startswith("reply: STAT ") or reply == "reply: binary status 0":
+            add("Memcached: unauthenticated access", "high",
+                f"{reply}\n\nThe server returned statistics without a login, though memcached-info returned "
+                "no details.")
+            parts.append("NO AUTH")
+        elif (reply.startswith("reply: CLIENT_ERROR unauthenticated")
+              or reply in ("reply: binary status 32", "reply: binary status 33")):    # SASL: refused / continue
+            add("Memcached: authentication required", "info",
+                f"{reply}\n\nThe server asked for a login before answering.")
+            parts.append("authentication required")
+        else:
+            why = reply or "the scripts printed nothing"
+            return ParseResult("empty", f"Not checked: Memcached gave no usable answer ({why}). Check it by hand.")
 
-        if not findings:
-            return ParseResult("empty", "No Memcached results. Check the raw output.")
         summary = "; ".join(parts) if parts else f"{len(findings)} finding(s)"
         return ParseResult("ok", summary, findings)
 

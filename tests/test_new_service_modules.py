@@ -9,7 +9,7 @@ import pytest
 from modules.base import Context
 from modules.couchdb import module as couchdb
 from modules.elasticsearch import module as elasticsearch
-from modules.memcached import module as memcached
+from modules.memcached import AUTH_SCRIPT_PATH, module as memcached
 from modules.printer import module as printer
 from modules.sip import module as sip
 from tests.test_app import client, make_engagement, wait_for  # noqa: F401
@@ -42,7 +42,7 @@ def titles(result):
 
 def test_commands_are_scoped_to_the_service_port():
     assert memcached.build_command("127.0.0.1:11211", memcached.resolve_options({}), Context()) == [
-        "nmap", "-sT", "-Pn", "-T2", "-p", "11211", "--script", "+memcached-info",
+        "nmap", "-sT", "-Pn", "-T2", "-p", "11211", "--script", f"+memcached-info,+{AUTH_SCRIPT_PATH}",
         "-oX", "memcached.xml", "-oN", "memcached.txt", "127.0.0.1"]
     # CouchDB "Full" runs both scripts; "Safe" drops the database listing.
     full = couchdb.build_command("10.0.0.5:5984", couchdb.resolve_options({"checks": "all"}), Context())

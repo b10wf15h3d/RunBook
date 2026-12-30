@@ -4,8 +4,10 @@ import json
 import os
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +33,7 @@ from modules.dns import module as dns
 from modules.feroxbuster import module as ferox
 from modules.ikescan import module as ikescan
 from modules.katana import module as katana
+from modules.memcached import module as memcached
 from modules.netexec import module as nxc_smb
 from modules.netexec_ftp import module as nxc_ftp
 from modules.netexec_rdp import module as nxc_rdp
@@ -38,6 +41,7 @@ from modules.netexec_winrm import module as nxc_winrm
 from modules.nikto import module as nikto
 from modules.nmap import module as nmap
 from modules.nuclei import module as nuclei
+from modules.redis import module as redis
 from modules.smb import module as smb
 from modules.subfinder import module as subfinder
 from modules.testssl import module as testssl
@@ -662,3 +666,101 @@ def test_real_nmap_against_this_machine(tmp_path):
     (tmp_path / "stdout.log").write_text(out.stdout + out.stderr)
     result = nmap.parse(tmp_path, "no-such-host.invalid")
     assert result.status == "empty" and "Failed to resolve" in result.summary
+
+
+# --- Redis and Memcached: a password prompt is a result, silence isn't ---------------------------------------
+
+# (module, what RunBook's own script printed, the finding it makes: None means nothing was checked)
+REPLIES = [
+    (redis, "reply: -NOAUTH Authentication required.", ("info", "Redis: password required")),
+    (redis, "reply: -DENIED Redis is running in protected mode", ("info", "Redis: remote clients refused")),
+    (redis, "reply: $587", ("high", "Redis: unauthenticated access")),
+    (redis, "reply: HTTP/1.1 400 Bad Request", None),
+    (redis, "no reply: TIMEOUT", None),
+    (redis, "", None),
+    (memcached, "reply: CLIENT_ERROR unauthenticated", ("info", "Memcached: authentication required")),
+    (memcached, "reply: binary status 32", ("info", "Memcached: authentication required")),
+    (memcached, "reply: STAT pid 1", ("high", "Memcached: unauthenticated access")),
+    (memcached, "reply: binary status 0", ("high", "Memcached: unauthenticated access")),
+    (memcached, "reply: -ERR unknown command", None),
+    (memcached, "no reply: TIMEOUT", None),
+    (memcached, "", None),
+]
+
+
+@pytest.mark.parametrize("module, reply, expected", REPLIES)
+def test_silence_is_not_read_as_a_password_prompt(tmp_path, module, reply, expected):
+    script = f'<script id="runbook-{module.id}-auth" output="{reply}"/>' if reply else ""
+    port = f'<port protocol="tcp" portid="21"><state state="open"/>{script}</port>'
+    (tmp_path / f"{module.id}.xml").write_text(nmap_xml(f"<host><ports>{port}</ports></host>"))
+    result = module.parse(tmp_path, "192.0.2.120:21")
+    if expected:
+        assert result.status == "ok" and [(f.severity, f.title) for f in result.findings] == [expected]
+    else:
+        assert result.status == "empty" and result.findings == []
+        assert result.summary.startswith("Not checked:") and reply in result.summary
+
+
+class Answers:
+    """A server on this machine that answers each request with what `reply` returns for it, or not at all."""
+
+    def __init__(self, reply):
+        self.reply, self.held = reply, []
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                conn = self.server.accept()[0]
+            except OSError:
+                return
+            self.held.append(conn)
+            threading.Thread(target=self.answer, args=(conn,), daemon=True).start()
+
+    def answer(self, conn):
+        try:
+            while data := conn.recv(1024):
+                if reply := self.reply(data):
+                    conn.sendall(reply)
+        except OSError:
+            pass
+
+    def close(self):
+        for conn in [*self.held, self.server]:
+            conn.close()
+
+
+def sasl(request: bytes) -> bytes | None:
+    """Memcached with SASL on: nothing for the text protocol, "auth failure" for the binary one."""
+    return b"\x81\x10\0\0\0\0\0\x20" + b"\0" * 16 if request[:1] == b"\x80" else None
+
+
+@pytest.mark.skipif(not REAL_NMAP, reason="Nmap isn't installed")
+def test_real_nmap_tells_a_password_prompt_from_silence(tmp_path):
+    cases = [
+        (redis, lambda _: b"-NOAUTH Authentication required.\r\n", "password required"),
+        (redis, lambda _: None, "no reply"),
+        (memcached, lambda _: b"CLIENT_ERROR unauthenticated\r\n", "authentication required"),
+        (memcached, sasl, "authentication required"),
+        (memcached, lambda _: None, "no reply"),
+    ]
+    running = []
+    try:
+        for n, (module, reply, expected) in enumerate(cases):
+            server, folder = Answers(reply), tmp_path / str(n)
+            folder.mkdir()
+            target = f"127.0.0.1:{server.port}"
+            command = module.build_command(target, module.resolve_options({"timing": "T3"}), Context())
+            proc = subprocess.Popen([REAL_NMAP, *command[1:]], cwd=folder, stdout=subprocess.DEVNULL)
+            running.append((module, server, folder, target, proc, expected))
+        for module, server, folder, target, proc, expected in running:
+            assert proc.wait(timeout=120) == 0
+            result = module.parse(folder, target)
+            assert expected in result.summary, (module.id, expected, result.summary)
+            assert result.status == ("empty" if expected == "no reply" else "ok"), result.summary
+    finally:
+        for _, server, *_, proc, _ in running:
+            proc.kill()
+            server.close()
