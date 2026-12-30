@@ -8,6 +8,7 @@
   "use strict";
   const NS = "http://www.w3.org/2000/svg";
   const COLLAPSE_OVER = 8;          // hosts with more ports than this start collapsed (on maps of 4+ hosts)
+  const BIG_MAP = 25;               // maps with more hosts start grouped by subnet, with every host collapsed
   const LEAF_ARC = 30;              // minimum distance between neighbouring ports on the outer ring
 
   let engagementId, engagementName, data;
@@ -56,6 +57,10 @@
     return widths.get(key);
   }
 
+  // Too many hosts for a circle to stay readable: the subnet layout becomes a grid of host boxes, and only the
+  // host you click shows its ports.
+  const useGrid = () => state.layout === "subnet" && data.hosts.length > BIG_MAP;
+
   // --- what to draw ---------------------------------------------------------------------
   function visibleHosts() {
     const hosts = [];
@@ -65,8 +70,8 @@
       const issues = h.issues;
       if (state.issuesOnly && !issues) continue;
       // Busy hosts start collapsed, but only on a map with more than a few hosts.
-      if (!state.expanded.has(h.host)) state.expanded.set(h.host, h.ports.length <= COLLAPSE_OVER || data.hosts.length <= 3);
-      hosts.push(Object.assign({}, h, { ports, open: state.expanded.get(h.host) }));
+      if (!state.expanded.has(h.host)) state.expanded.set(h.host, data.hosts.length <= BIG_MAP && (h.ports.length <= COLLAPSE_OVER || data.hosts.length <= 3));
+      hosts.push(Object.assign({}, h, { ports, open: useGrid() ? state.focus === h.host : state.expanded.get(h.host) }));
     }
     return hosts;
   }
@@ -103,7 +108,41 @@
     return Math.max(110, measure(h.host, 12, c.mono) + 22, measure(sub, 10, c.font) + 22);
   }
 
+  // Each subnet is a block: its name, then its hosts in rows.
+  function gridLayout(tree, c) {
+    const width = [...walk(tree)].reduce((m, n) => (n.type === "host" ? Math.max(m, hostBoxWidth(n.host, c)) : m), 110) + 16;
+    const most = Math.max(...tree.children.map((g) => g.children.length));
+    const columns = Math.min(most, Math.max(4, Math.min(8, Math.ceil(Math.sqrt(data.hosts.length * 0.5)))));
+    let y = 0;
+    for (const group of tree.children) {
+      group.x = measure(group.name, 11, c.mono) / 2 + 9;
+      group.y = y;
+      group.children.forEach((node, i) => {
+        node.x = width / 2 + (i % columns) * width;
+        node.y = y + 48 + Math.floor(i / columns) * 56;
+      });
+      y += 48 + Math.ceil(group.children.length / columns) * 56 + 12;
+    }
+    fanOut(tree);
+    tree.grid = true;
+    return tree;
+  }
+
+  // The focused host fans its ports out in a full circle around itself (others are faded out).
+  function fanOut(tree) {
+    const focused = [...walk(tree)].find((n) => n.type === "host" && n.host.host === state.focus);
+    if (!focused || !focused.children.length) return;
+    const n = focused.children.length;
+    const r = Math.max(150, (n * 46) / (2 * Math.PI));
+    focused.children.forEach((child, i) => {
+      child.angle = -Math.PI / 2 + ((i + 0.5) * 2 * Math.PI) / n;
+      child.x = focused.x + r * 1.25 * Math.cos(child.angle);
+      child.y = focused.y + r * Math.sin(child.angle);
+    });
+  }
+
   function layout(tree, c) {
+    if (useGrid()) return gridLayout(tree, c);
     const total = leaves(tree);
     const grouped = state.layout === "subnet";
     const hostNodes = [...walk(tree)].filter((n) => n.type === "host");
@@ -171,17 +210,7 @@
       node.x += node.stagger * Math.cos(node.angle);
       node.y += node.stagger * Math.sin(node.angle);
     }
-    // The focused host fans its ports out in a full circle around itself (others are faded out).
-    const focused = [...walk(tree)].find((n) => n.type === "host" && n.host.host === state.focus);
-    if (focused && focused.children.length) {
-      const n = focused.children.length;
-      const r = Math.max(150, (n * 46) / (2 * Math.PI));
-      focused.children.forEach((child, i) => {
-        child.angle = -Math.PI / 2 + ((i + 0.5) * 2 * Math.PI) / n;
-        child.x = focused.x + r * 1.25 * Math.cos(child.angle);
-        child.y = focused.y + r * Math.sin(child.angle);
-      });
-    }
+    fanOut(tree);
     return tree;
   }
 
@@ -217,10 +246,11 @@
     for (const node of walk(tree)) {
       for (const child of node.children || []) {
         if (tree.single && node.type === "root") continue;
+        if (tree.grid && node.type !== "host") continue;
         edge(node, child, child.type === "port" && child.port.proto === "udp");
       }
     }
-    if (!tree.single) {
+    if (!tree.single && !tree.grid) {
       const g = el("g", {}, nodes);
       el("circle", { cx: 0, cy: 0, r: 46, fill: c.accent }, g);
       text(g, 0, -4, "Scope", { "text-anchor": "middle", "font-size": 13, "font-weight": 600, fill: c.surface });
@@ -311,6 +341,7 @@
     if (!root) return;
     root.querySelectorAll("[data-host]").forEach((n) => {
       n.style.opacity = state.focus && n.dataset.host !== state.focus ? "0.18" : "";
+      if (n.dataset.host === state.focus && n.tagName === "g") n.parentNode.appendChild(n);     // on top of the others
     });
   }
 
@@ -495,6 +526,7 @@
     svg = document.getElementById("map-svg-el");
     details = document.getElementById("map-details");
     empty = document.getElementById("map-empty");
+    if (data.hosts.length > BIG_MAP) document.getElementById("map-layout").value = state.layout = "subnet";
     bindPanZoom();
     bindFilters();
     bindDownloads();

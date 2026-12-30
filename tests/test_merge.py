@@ -52,7 +52,7 @@ def test_rules_recognise_the_same_issue_from_each_tool():
         ("ffuf", "Potentially sensitive path: /.git/HEAD"): "exposed-git",
         ("feroxbuster", "Potentially sensitive path: /backup.zip"): "sensitive-path:/backup.zip",
         ("katana", "Potentially sensitive path: /backup.zip"): "sensitive-path:/backup.zip",
-        ("nikto", "/icons/: Directory indexing found."): "directory-listing",
+        ("nikto", "/icons/: Directory indexing found."): "directory-listing:/icons/",
         ("joomscan", "Directory listing enabled"): "directory-listing",
         ("nmap", "Anonymous FTP login allowed (21/tcp)"): "ftp-anonymous",
     }
@@ -113,7 +113,7 @@ def ids_of(eid):
 def test_findings_tab_merges_by_default(client, merged):
     page = client.get(f"/engagements/{merged}/findings", params={"sev": "critical,high,medium,low,unrated,info"}).text
     assert "Showing 2 of 2 issues (5 findings, 3 merged as duplicates)" in page
-    assert ">4 sources</span>" in page and 'class="merged"' in page
+    assert ">4 sources</span>" in page and 'class="issue merged"' in page
     ids = ",".join(map(str, ids_of(merged)[:4]))
     assert f'class="pick" value="{ids}"' in page and f'data-ids="{ids}"' in page
     for tool in ("shcheck", "Nuclei", "Nikto", "testssl.sh"):

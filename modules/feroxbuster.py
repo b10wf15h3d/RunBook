@@ -155,8 +155,11 @@ class FeroxbusterModule(Module):
             title=f"{len(responses)} path(s) discovered", severity="info", target=target,
             detail="\n".join(listing[:500]) + ("\n…" if len(listing) > 500 else ""), raw_file="ferox.json",
         ))
-        note = "" if saw_statistics else " (scan may not have completed)"
-        return ParseResult("ok", f"{len(responses)} path(s) found, {sensitive} potentially sensitive{note}", findings)
+        summary = f"{len(responses)} path(s) found, {sensitive} potentially sensitive"
+        if not saw_statistics:       # Feroxbuster writes its statistics last
+            return ParseResult("partial", f"Partial: Feroxbuster didn't finish, results may be incomplete. {summary}",
+                               findings)
+        return ParseResult("ok", summary, findings)
 
 
 module = FeroxbusterModule()

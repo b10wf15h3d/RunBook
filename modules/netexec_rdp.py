@@ -19,6 +19,7 @@ import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
+from modules import _netexec
 from modules._netexec import banner_fields, strip_prefix, version_command as nxc_version
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
@@ -37,12 +38,12 @@ class NetexecRdpModule(Module):
     order = 43
     stdout_file = "nxc-rdp.out"
     ok_exit_codes = (0, 1)
-    expected_flags = ("rdp", "--port", "--nla-screenshot", "--timeout")
+    expected_flags = ("rdp", "--port", "--nla-screenshot", "--rdp-timeout")
 
     def options(self) -> list[Option]:
         return [
-            Option("timeout", "Timeout", [
-                Choice("10", "10 seconds (default)"),
+            Option("timeout", "Connection timeout", [
+                Choice("10", "10 seconds"),
                 Choice("30", "30 seconds"),
                 Choice("60", "60 seconds"),
             ], default="10"),
@@ -59,8 +60,14 @@ class NetexecRdpModule(Module):
         # nxc rdp has no -p flag: the port is --port.  The old "-p <port>" errored on any
         # non-standard port, so those jobs never ran.
         cmd = ["nxc", "rdp", t.host, "--port", str(t.port),
-               "--nla-screenshot", "--timeout", opts["timeout"]]
+               "--nla-screenshot", "--rdp-timeout", opts["timeout"]]
         return cmd
+
+    def environment(self, folder: Path) -> dict[str, str]:
+        return _netexec.environment(folder)
+
+    def tidy(self, folder: Path) -> None:
+        _netexec.tidy(folder)
 
     def version_command(self) -> list[str]:
         return nxc_version()
@@ -74,7 +81,7 @@ class NetexecRdpModule(Module):
             raise ParseError("nxc RDP output file not found")
 
         raw = strip_ansi(out_path.read_text(errors="replace"))
-        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in raw.splitlines() if _netexec.about_host(ln.strip())]
         if not lines:
             # nxc can write nothing (host down, port filtered). That's "no result", not a parse error.
             return ParseResult("empty", "nxc RDP produced no output: the host may be down or the "
@@ -94,7 +101,7 @@ class NetexecRdpModule(Module):
             if msg.startswith("[*]"):
                 banner = msg[3:].strip()
             # nxc logs the saved file with a highlight (no [+]): "NLA Screenshot saved <path>".
-            if re.search(r"screenshot saved|\.png\b", msg, re.I):
+            if re.search(r"screenshot saved|\.png\b", msg, re.I) or list((folder / _netexec.SHOTS).glob("*.png")):
                 screenshot_taken = True
             # Reached the service but couldn't grab the image (NLA on, or no desktop data in time).
             if re.search(r"no login screen data|could not connect without nla", msg, re.I):

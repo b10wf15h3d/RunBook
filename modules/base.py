@@ -12,6 +12,7 @@ written with relative names (e.g. "nmap.xml") and the preview matches the real c
 """
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from dataclasses import dataclass, field
@@ -138,12 +139,25 @@ class ProbeData:
 
 
 @dataclass
+class Coverage:
+    """What a complete port scan looked at, so ports it no longer finds can be marked. See JobRunner._mark_gone."""
+    ports: dict[str, list[tuple[int, int]]]            # protocol: (first, last) port ranges scanned
+    unreachable: set[str] = field(default_factory=set)  # hosts the scan says were down
+
+    def covers(self, protocol: str, port: int) -> bool:
+        return any(first <= port <= last for first, last in self.ports.get(protocol, []))
+
+
+@dataclass
 class ParseResult:
-    status: str              # "ok" = output read and understood; "empty" = no results, check raw output
+    # "ok" = output read and understood; "empty" = nothing was tested or no results, check the raw output;
+    # "partial" = real results, but the tool didn't finish
+    status: str
     summary: str
     findings: list[FindingData] = field(default_factory=list)
     services: list[ServiceData] = field(default_factory=list)
     probes: list[ProbeData] = field(default_factory=list)
+    coverage: Coverage | None = None     # port scans only
 
 
 class Module:
@@ -303,9 +317,16 @@ class Module:
         return []
 
     def partial_reason(self, folder: Path) -> str:
-        """A short note when the tool stopped at its own limit (e.g. a time budget) rather than
-        finishing, so a partial scan isn't shown as a clean result. Empty means it ran to completion."""
+        """A short note when the tool didn't finish the work (it hit its own time limit, gave up on the target or
+        lost the connection), so a partial scan isn't shown as a clean result. Empty means it ran to completion."""
         return ""
+
+    def environment(self, folder: Path) -> dict[str, str]:
+        """Extra environment variables for the tool, e.g. to keep files it writes elsewhere in the job's folder."""
+        return {}
+
+    def tidy(self, folder: Path) -> None:
+        """Called when the tool has ended, before parse(): remove working files that aren't evidence."""
 
     # --- shared helpers -------------------------------------------------------
     def installed(self) -> bool:
@@ -345,6 +366,32 @@ class Module:
         parts = urlsplit(target)
         alternatives = "|".join(re.escape(p.strip("/")) for p in paths if p.strip("/"))
         return f"^{re.escape(parts.scheme + '://' + parts.netloc)}/({alternatives})(/|\\?|#|$)"
+
+    @staticmethod
+    def console(folder: Path) -> str:
+        """The tool's terminal output (stdout.log), or "" if there isn't any."""
+        path = folder / "stdout.log"
+        return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+    @staticmethod
+    def run_seconds(folder: Path) -> int | None:
+        """How long the tool ran, from versions.txt. None if it isn't recorded."""
+        path = folder / "versions.txt"
+        found = re.search(r"^ran for: (\d+) seconds", path.read_text(errors="replace"), re.M) if path.exists() else None
+        return int(found[1]) if found else None
+
+    @staticmethod
+    def cut_off(folder: Path, name: str) -> bool:
+        """Does a JSON Lines file end part way through a line, as when the tool was killed while writing?"""
+        path = folder / name
+        lines = path.read_text(encoding="utf-8", errors="replace").strip().splitlines() if path.exists() else []
+        if not lines:
+            return False
+        try:
+            json.loads(lines[-1])
+        except json.JSONDecodeError:
+            return True
+        return False
 
     @staticmethod
     def read_text(folder: Path, name: str) -> str:

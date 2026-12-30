@@ -22,6 +22,7 @@ import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
+from modules import _netexec
 from modules._netexec import strip_prefix, version_command as nxc_version
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
@@ -40,17 +41,16 @@ class NetexecNfsModule(Module):
     order = 58
     stdout_file = "nxc-nfs.out"
     ok_exit_codes = (0, 1)
-    expected_flags = ("nfs", "--shares", "--timeout")
+    expected_flags = ("nfs", "--shares", "--nfs-timeout")
 
     def options(self) -> list[Option]:
         return [
             Option("checks", "Checks", [
-                Choice("enum-all", "Enumerate all (versions + shares)"),
-                Choice("shares", "List shares only"),
+                Choice("enum-all", "Versions and shares"),
                 Choice("enum-shares", "Recursive file listing (depth 3)"),
             ], default="enum-all"),
-            Option("timeout", "Timeout", [
-                Choice("10", "10 seconds (default)"),
+            Option("timeout", "Connection timeout", [
+                Choice("10", "10 seconds"),
                 Choice("30", "30 seconds"),
                 Choice("60", "60 seconds"),
             ], default="10"),
@@ -78,8 +78,14 @@ class NetexecNfsModule(Module):
         elif checks == "enum-shares":
             cmd.append("--enum-shares")
 
-        cmd += ["--timeout", opts["timeout"]]
+        cmd += ["--nfs-timeout", opts["timeout"]]
         return cmd
+
+    def environment(self, folder: Path) -> dict[str, str]:
+        return _netexec.environment(folder)
+
+    def tidy(self, folder: Path) -> None:
+        _netexec.tidy(folder)
 
     def version_command(self) -> list[str]:
         return nxc_version()
@@ -93,9 +99,10 @@ class NetexecNfsModule(Module):
             raise ParseError("nxc NFS output file not found")
 
         raw = strip_ansi(out_path.read_text(errors="replace"))
-        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in raw.splitlines() if _netexec.about_host(ln.strip())]
         if not lines:
-            raise ParseError("nxc NFS produced no output")
+            return ParseResult("empty", "NetExec reported nothing about this service: it may not have answered. "
+                               "Check the raw output.")
 
         findings: list[FindingData] = []
         versions: str | None = None

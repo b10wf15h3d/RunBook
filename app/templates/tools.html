@@ -37,7 +37,7 @@
   {% else %}<strong>All {{ programs|length }} programs are ready.</strong>{% endif %}
   {% if env_attention %}{{ env_attention }} thing{{ '' if env_attention == 1 else 's' }} to check under <a href="#environment">Environment</a>.{% endif %}</div>
 
-<section class="card table-card">
+<section class="card table-card" tabindex="0" role="region" aria-label="Programs">
   <table class="table programs">
     <thead><tr><th class="col-program">Program</th><th class="col-used">Used by</th><th>Installed</th><th class="col-flags">Options RunBook uses</th></tr></thead>
     <tbody>
@@ -53,6 +53,7 @@
         {% if not p.path %}
         {% elif p.missing_flags %}{% for flags, users in p.missing_by %}<div class="missing-flags"><span class="pill verdict-fail">Not found: {{ flags|join(' ') }}</span>
           <br><span class="small muted">{% if p.tools|length > 1 %}Used by {{ users|map(attribute='module.name')|join(', ') }}. {% endif %}This version may not support these options. Check <span class="mono">{{ users[0].module.help_command()|join(' ') }}</span>.</span></div>{% endfor %}
+        {% elif p.deprecated_flags %}<span class="pill verdict-warn">Deprecated: {{ p.deprecated_flags|join(' ') }}</span><br><span class="small muted">The tool still accepts it, but may ignore it.</span>
         {% elif p.help_error %}<span class="pill verdict-warn">Couldn't check</span><br><span class="small muted">{{ p.help_error }}</span>
         {% elif p.flags %}<span class="pill verdict-ok">All {{ p.flags }} found</span>
         {% else %}<span class="pill verdict-ok">Ready</span>{% endif %}

@@ -50,13 +50,28 @@
     {% if backup_stale %}<span class="cog-dot" title="A backup is overdue — open Settings"></span>{% endif %}
   </span>
   {% if engagement %}
-  <a class="button" {% if tab == 'activity' %}aria-current="page"{% endif %} href="/engagements/{{ engagement.id }}/activity">Activity log</a>
-  <a class="button" {% if tab == 'edit' %}aria-current="page"{% endif %} href="/engagements/{{ engagement.id }}/edit">Edit engagement</a>
+  <a class="button wide-only" {% if tab == 'activity' %}aria-current="page"{% endif %} href="/engagements/{{ engagement.id }}/activity">Activity log</a>
+  <a class="button wide-only" {% if tab == 'edit' %}aria-current="page"{% endif %} href="/engagements/{{ engagement.id }}/edit">Edit engagement</a>
+  <details class="menu narrow-only">
+    <summary class="button">Menu ▾</summary>
+    <div class="menu-panel menu-small">
+      <a class="menu-item" href="/engagements/{{ engagement.id }}/activity">Activity log</a>
+      <a class="menu-item" href="/engagements/{{ engagement.id }}/edit">Edit engagement</a>
+      <a class="menu-item" href="/settings">Settings</a>
+    </div>
+  </details>
   {% endif %}
-  <button class="button danger" id="stop-all" type="button" title="Stop the running job and clear the queue">Stop everything</button>
+  <button class="button danger" id="stop-all" type="button" title="Stop every running job and clear the queue, in every engagement">Stop everything</button>
 </header>
 {% block tabs %}{% endblock %}
 </div>
+{% if held_jobs %}
+<div class="held-jobs" role="status">
+  <span><strong>{{ held_jobs }} job{{ ' was' if held_jobs == 1 else 's were' }} still waiting when RunBook last stopped.</strong> {{ "It hasn't" if held_jobs == 1 else "They haven't" }} started. Check that the time agreed with the client hasn't passed.</span>
+  <span class="row"><button class="button small-button" type="button" data-queue="resume">Run {{ 'it' if held_jobs == 1 else 'them' }}</button>
+  <button class="button small-button danger" type="button" data-queue="clear">Remove {{ 'it' if held_jobs == 1 else 'them' }} from the queue</button></span>
+</div>
+{% endif %}
 <main class="wrap{% block wrap_class %}{% endblock %}">
 {% block content %}{% endblock %}
 </main>

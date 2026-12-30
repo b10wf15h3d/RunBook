@@ -27,7 +27,6 @@ COUCHDB_DATABASES = "couchdb-databases"
 CHECK_SCRIPTS = {
     "all":     [COUCHDB_STATS, COUCHDB_DATABASES],
     "safe":    [COUCHDB_STATS],
-    "minimal": [COUCHDB_STATS],
 }
 
 
@@ -52,7 +51,6 @@ class CouchdbModule(Module):
             Option("checks", "Checks", [
                 Choice("all", "Full: stats and database listing"),
                 Choice("safe", "Safe: stats only (no database listing)"),
-                Choice("minimal", "Minimal: stats only"),
             ], default="safe",
                help="The database listing enumerates every database without authentication. 'Safe' skips it."),
             Option("timing", "Timing", [

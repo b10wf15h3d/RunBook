@@ -21,6 +21,7 @@ class Engagement(SQLModel, table=True):
     # "web" (Web application) or "infra" (External infrastructure). Decides which module groups are
     # offered. Existing databases get "web" for old engagements (see add_missing_columns in app/db.py).
     kind: str = "web"
+    last_issue: int = 0      # the highest issue number (RB-001) given out so far. Numbers are never reused.
     created_at: NaiveDatetime = Field(default_factory=datetime.now)
 
 
@@ -57,6 +58,9 @@ class Service(SQLModel, table=True):
     probe_tech: str = ""
     probe_screenshot: str = ""   # link to the latest screenshot of the page (/jobs/<id>/files/<path>)
     probed_at: NaiveDatetime | None = None
+    # The Nmap job that scanned this port on this host and didn't find it open any more. None = still there, as
+    # far as RunBook knows. These services are kept for the record, but not offered to tools or drawn on the map.
+    gone_job: int | None = None
 
 
 class Job(SQLModel, table=True):
@@ -126,6 +130,8 @@ class Finding(SQLModel, table=True):
     created_at: NaiveDatetime = Field(default_factory=datetime.now)
     found_at: NaiveDatetime | None = None   # when the tool reported it, for tools that say
     after_session_expired: bool = False     # reported after the job's session was found expired
+    issue_number: int | None = Field(default=None, index=True)   # its issue's number (RB-001): app/issues.py
+    retest: str = ""         # after the client's fix: "" (not retested), fixed or present
 
     @property
     def rated_severity(self) -> str:

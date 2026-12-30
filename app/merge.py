@@ -8,12 +8,17 @@ setting the triage state of a merged issue sets it on every finding in it.
 Two findings are merged when they're about the same host and port and either
 - a rule below recognises both as the same issue (e.g. "missing HSTS" from shcheck, Nuclei, Nikto
   and testssl.sh, or a cookie without its security flags from Web checks and Nikto), or
-- they come from the same tool with the same title and detail (the same finding from a re-run).
+- they come from the same tool with the same title and detail, apart from times (the same finding from a re-run).
+
+FTP and SMB issues are about the machine rather than a site, so for those a name and its address count as one
+host when Nmap reported them together ("files.example.com (203.0.113.5)"). Web and TLS issues stay separate,
+because one address can serve several sites.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from app.models import Finding
 
@@ -36,6 +41,28 @@ _NIKTO_MISSING = re.compile(r"\b(x-frame-options|x-content-type-options|strict-t
                             r"\b(not present|not set|not defined|is missing|missing)\b", re.I)
 _NIKTO_DISCLOSURE = re.compile(r"retrieved (x-powered-by|x-aspnet-version|x-aspnetmvc-version) header", re.I)
 _NUCLEI_TEMPLATE = re.compile(r"^Template: (\S+)(?: \(([^)]*)\))?", re.M)
+# Templates about a readable .git folder. Others called git-… are different issues, such as leaked credentials.
+GIT_TEMPLATES = {"git-config", "git-config-nginxoffbyslash", "git-logs-exposure", "git-exposure", "exposed-git"}
+_GIT_FOLDER = re.compile(r"/\.git(/|$)")
+_TIMES = re.compile(r"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?|\b\d\d:\d\d:\d\d\b")
+_NAMED = re.compile(r"^(\S+) \(([0-9a-fA-F:.]+)\)$")     # Nmap's "name (address)"
+_SMB_TITLES = (                                         # (start of the title, lower case; key; merged title)
+    ("smb signing", "smb-signing", "SMB signing not required"),
+    ("smbv1 enabled", "smb-v1", "SMBv1 enabled"),
+    ("null session authentication accepted", "smb-null-session", "SMB null session allowed"),
+    ("smb null session allowed", "smb-null-session", "SMB null session allowed"),
+    ("guest session authentication accepted", "smb-guest-session", "SMB guest session allowed"),
+    ("smb guest session allowed", "smb-guest-session", "SMB guest session allowed"),
+    ("no account lockout threshold", "smb-no-lockout", "No account lockout threshold"),
+    ("smb: no account lockout threshold", "smb-no-lockout", "No account lockout threshold"),
+    ("no minimum password length", "smb-password-length", "No minimum password length"),
+    ("smb: no minimum password length", "smb-password-length", "No minimum password length"),
+    ("weak minimum password length", "smb-password-length", "Weak minimum password length"),
+    ("smb: weak minimum password length", "smb-password-length", "Weak minimum password length"),
+)
+_SMB_TEMPLATES = {"smb-signing-not-required": ("smb-signing", "SMB signing not required"),
+                  "smb-v1-enabled": ("smb-v1", "SMBv1 enabled"), "smb-v1-supported": ("smb-v1", "SMBv1 enabled")}
+_PORT_LABEL = re.compile(r" \(\d+/(?:tcp|udp)\)$")
 _SENSITIVE = re.compile(r"^Potentially sensitive path: (\S+)")
 _WEBCHECK_COOKIE = re.compile(r"^(?:Session cookie|Cookie) without [A-Za-z, ]+: (\S+)$")
 _NIKTO_COOKIE = re.compile(r"\bcookie (\S+) created without the (?:httponly|secure) flag", re.I)
@@ -47,6 +74,21 @@ def _header(name: str) -> str:
 
 def _missing(header: str) -> tuple[str, str]:
     return f"missing-header:{header.lower()}", f"Missing security header: {_header(header)}"
+
+
+def _listing(finding: Finding) -> tuple[str, str]:
+    """A directory listing, by its path: one on /backup/ and one on /icons/ are different issues."""
+    path = ""
+    if finding.module == "nikto":
+        path = finding.title.split(":", 1)[0]
+    elif finding.module == "wpscan":
+        path = "/wp-content/uploads/"
+    elif finding.module == "nuclei":
+        matched = re.search(r"^Matched at: (\S+)", finding.detail or "", re.M)
+        path = urlsplit(matched[1] if matched else finding.target).path
+    path = path if path.startswith("/") else ""
+    path = path.rstrip("/") + "/" if path else ""
+    return "directory-listing" + (f":{path}" if path else ""), "Directory listing enabled" + (f": {path}" if path else "")
 
 
 def issue_key(finding: Finding) -> tuple[str, str] | None:
@@ -103,8 +145,7 @@ def issue_key(finding: Finding) -> tuple[str, str] | None:
     # Exposed files and listings
     sensitive = _SENSITIVE.match(title) if module in ("feroxbuster", "ffuf", "katana") else None
     if ((module == "nmap" and title.startswith("Git repository exposed"))
-            or (template.startswith("git-") or template in ("exposed-git", "git-config"))
-            or (sensitive and "/.git" in sensitive[1])):
+            or template in GIT_TEMPLATES or (sensitive and _GIT_FOLDER.search(sensitive[1]))):
         return "exposed-git", "Git repository exposed"
     if sensitive:
         return f"sensitive-path:{sensitive[1]}", f"Potentially sensitive path: {sensitive[1]}"
@@ -112,7 +153,7 @@ def issue_key(finding: Finding) -> tuple[str, str] | None:
             or "directory-listing" in template or "dir-listing" in template
             or (module == "joomscan" and title == "Directory listing enabled")
             or (module == "wpscan" and low.startswith("upload directory has listing enabled"))):
-        return "directory-listing", "Directory listing enabled"
+        return _listing(finding)
 
     # Cookies, methods and Host header (Web checks, Nikto, Nuclei)
     cookie = (_WEBCHECK_COOKIE.match(title) if module == "webcheck" else
@@ -126,8 +167,15 @@ def issue_key(finding: Finding) -> tuple[str, str] | None:
         return "host-header-reflected", "Host header is reflected"
 
     # Services
-    if (module == "nmap" and title.startswith("Anonymous FTP login allowed")) or template == "ftp-anonymous-login":
+    if ((module in ("nmap", "ftp", "netexec-ftp") and title.startswith("Anonymous FTP login allowed"))
+            or template in ("ftp-anonymous-login", "ftp-anonymous-check")):
         return "ftp-anonymous", "Anonymous FTP login allowed"
+    if module in ("nmap", "netexec", "smb"):
+        for start, key, name in _SMB_TITLES:
+            if low.startswith(start):
+                return key, name
+    if template in _SMB_TEMPLATES:
+        return _SMB_TEMPLATES[template]
     return None
 
 
@@ -136,6 +184,13 @@ def location(finding: Finding) -> tuple[str, int | None]:
     from app.views import finding_port   # app.views imports this module
     host, port, _ = finding_port(finding)
     return host.lower(), port
+
+
+def _place(key: str, place: tuple[str, int | None], addresses: dict[str, str]) -> tuple[str, int | None]:
+    """Where an issue is, for merging. An SMB issue is about the host, whichever port or script reported it."""
+    if key.startswith(("smb-", "ftp-")):
+        return addresses.get(place[0], place[0]), None if key.startswith("smb-") else place[1]
+    return place
 
 
 @dataclass
@@ -148,6 +203,30 @@ class Issue:
     @property
     def ids(self) -> list[int]:
         return [f.id for f in self.findings]
+
+    @property
+    def number(self) -> int | None:
+        """Its permanent number in the engagement (app/issues.py)."""
+        return min((f.issue_number for f in self.findings if f.issue_number), default=None)
+
+    @property
+    def label(self) -> str:
+        return f"RB-{self.number:03d}" if self.number else ""
+
+    @property
+    def group(self) -> tuple[str, str]:
+        """(key, title) shared by the same issue on other hosts, for "Group by issue"."""
+        recognised = issue_key(self.findings[0])
+        if recognised:
+            return recognised
+        title = _PORT_LABEL.sub("", self.findings[0].title)
+        return f"{self.findings[0].module}:{title}", title
+
+    @property
+    def retest(self) -> str:
+        """Its state after a retest: "" (not retested), fixed or present. Still there if any source says so."""
+        states = {f.retest for f in self.findings}
+        return "present" if "present" in states else "fixed" if states == {"fixed"} else ""
 
     @property
     def merged(self) -> bool:
@@ -195,18 +274,19 @@ class Issue:
     @property
     def text(self) -> str:
         """Everything searchable in the issue."""
-        return "\n".join(f"{f.title}\n{f.detail}\n{f.target}\n{f.notes}" for f in self.findings) + "\n" + self.title
+        return "\n".join(f"{f.title}\n{f.detail}\n{f.target}\n{f.notes}" for f in self.findings) + f"\n{self.title}\n{self.label}"
 
 
 def merge_findings(findings: list[Finding]) -> list[Issue]:
     """Group findings into issues, keeping the order of each issue's first finding."""
+    addresses = {m[1].lower(): m[2].lower() for f in findings if (m := _NAMED.match(f.target))}
     issues: dict[tuple, Issue] = {}
     for f in findings:
         recognised = issue_key(f)
         # Otherwise only an exact repeat merges: same tool, title and detail (e.g. a re-run). Different
         # findings can share a title (JoomScan lists two CVEs as "Core Security Bypass Vulnerability").
-        key, title = recognised if recognised else (f"{f.module}:{f.title}\n{f.detail}", f.title)
-        place = location(f)
+        key, title = recognised if recognised else (f"{f.module}:{f.title}\n{_TIMES.sub('', f.detail)}", f.title)
+        place = _place(key, location(f), addresses)
         issue = issues.get((key, place))
         if issue is None:
             issue = issues[(key, place)] = Issue(key=key, title=title)

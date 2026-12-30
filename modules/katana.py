@@ -90,6 +90,15 @@ class KatanaModule(Module):
     def version_command(self) -> list[str]:
         return ["katana", "-version"]
 
+    def partial_reason(self, folder: Path) -> str:
+        """Katana doesn't say when it stops at its time limit (-ct), so go by how long it ran."""
+        command = folder / "command.txt"
+        limit = re.search(r" -ct (\d+)([smh])", command.read_text(errors="replace")) if command.exists() else None
+        ran = self.run_seconds(folder)
+        if limit and ran is not None and ran >= int(limit[1]) * {"s": 1, "m": 60, "h": 3600}[limit[2]]:
+            return "Katana reached its time limit before finishing the crawl"
+        return "the results file ends part way through a line" if self.cut_off(folder, "katana.jsonl") else ""
+
     def parse(self, folder: Path, target: str) -> ParseResult:
         path = folder / "katana.jsonl"
         text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""

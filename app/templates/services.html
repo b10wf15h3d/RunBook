@@ -13,6 +13,7 @@
     <label class="toggle"><input type="checkbox" name="scope" value="1" {% if filters.scope %}checked{% endif %}> In scope only</label>
     <label class="toggle"><input type="checkbox" name="web" value="1" {% if filters.web %}checked{% endif %}> Web only</label>
     <label class="toggle" title="Hide services Nmap only named from the port number"><input type="checkbox" name="identified" value="1" {% if filters.identified %}checked{% endif %}> Identified only (hide ? guesses)</label>
+    {% if gone %}<label class="toggle" title="Ports that were open, but that a later Nmap scan covered and didn't find open"><input type="checkbox" name="gone" value="1" {% if filters.gone %}checked{% endif %}> Show {{ gone }} no longer open</label>{% endif %}
     <span class="spacer"></span>
     <input type="search" name="q" value="{{ filters.q }}" placeholder="Filter by host, port or product" aria-label="Filter services">
   </form>
@@ -29,15 +30,16 @@
       <tr id="svc-{{ s.id }}">
         <td class="nowrap">{{ s.port }}/{{ s.protocol }}</td>
         <td>{{ s.name }}{% if s.method == 'table' %}<span class="muted" title="Named from the port number only; service detection didn't identify it">?</span>{% endif %}{{ ' (TLS)' if s.tls else '' }}
-          {% if not r.in_scope %}<br><span class="pill pill-neutral">out of scope</span>{% endif %}</td>
+          {% if not r.in_scope %}<br><span class="pill pill-neutral">out of scope</span>{% endif %}
+          {% if s.gone_job %}<br><span class="pill pill-pending" title="That scan covered this port and didn't find it open. Tools aren't offered it. Scan again if you think it's still there.">not open in <a href="/jobs/{{ s.gone_job }}">job #{{ s.gone_job }}</a></span>{% endif %}</td>
         <td>{{ s.product }} {{ s.version }}{% if s.url %}<br><span class="mono small">{{ s.url }}</span>{% endif %}</td>
         <td>{% if s.probe_live %}<span class="pill status-finished">{{ s.probe_status }}</span> {{ s.probe_title }}{% if s.probe_tech %}<br><span class="muted small">{{ s.probe_tech }}</span>{% endif %}
             {% elif s.probe_live == false %}<span class="pill status-stopped">No response</span>{% endif %}</td>
         {# What's left to run on this service comes first; tools that have run are under "more…" #}
         <td>{% for name, link in r.actions[:3] %}<a class="act" href="{{ link }}">{{ name }}</a>{% endfor %}
-          {% if r.actions|length > 3 or r.done %}<details class="more-tools"><summary class="act">{{ 'more…' if r.actions else 'run again…' }}</summary>
-            <div class="more-list">{% for name, link in r.actions[3:] %}<a class="act" href="{{ link }}">{{ name }}</a>{% endfor %}{% for name, link in r.done %}<a class="act act-done" href="{{ link }}" title="Has run on this service. Opens it to run again.">✓ {{ name }}</a>{% endfor %}</div></details>{% endif %}
-          {% if r.done %}<div class="small {{ 'muted' if r.actions else 'all-run' }}">{{ '✓ All' if not r.actions else r.done|length|string + ' of' }} {{ r.done|length + r.actions|length }} run</div>{% endif %}</td>
+          {% if r.actions|length > 3 or r.done or r.unsure %}<details class="more-tools"><summary class="act">{{ 'more…' if r.actions else 'run again…' }}</summary>
+            <div class="more-list">{% for name, link in r.actions[3:] %}<a class="act" href="{{ link }}">{{ name }}</a>{% endfor %}{% for name, link in r.unsure %}<a class="act act-unsure" href="{{ link }}" title="Ran, but tested nothing or only part. Check its output, or run it again.">! {{ name }}</a>{% endfor %}{% for name, link in r.done %}<a class="act act-done" href="{{ link }}" title="Has run on this service. Opens it to run again.">✓ {{ name }}</a>{% endfor %}</div></details>{% endif %}
+          {% if r.done or r.unsure %}{% set all = r.done|length + r.unsure|length + r.actions|length %}<div class="small {{ 'all-run' if r.done|length == all else 'muted' }}">{{ '✓ All' if r.done|length == all else r.done|length|string + ' of' }} {{ all }} run{% if r.unsure %}, <span class="warn">check {{ r.unsure|length }}</span>{% endif %}</div>{% endif %}</td>
         <td>{% if r.outputs %}<div class="svc-out">{% for name, link in r.outputs %}<span class="svc-run"><span class="tool">{{ name }}</span> <a href="{{ link }}" target="_blank" rel="noopener">stdout.log</a></span>{% endfor %}</div>{% elif r.in_scope %}<span class="svc-none small">— not run yet</span>{% endif %}</td>
         <td>{% if s.probe_screenshot %}<a href="{{ s.probe_screenshot }}" target="_blank" title="Open the full screenshot"><img class="thumb-img" src="{{ s.probe_screenshot }}" alt="Screenshot of {{ s.url }}" loading="lazy"></a>{% endif %}</td>
       </tr>

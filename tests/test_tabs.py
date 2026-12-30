@@ -231,7 +231,7 @@ def test_rating_a_finding(client, rated):
     assert (first["findings"][0]["severity"], first["findings"][0]["tool_severity"]) == ("medium", "unrated")
     for name in ("issues.csv", "findings.csv"):
         text = client.get(f"/engagements/{eid}/{name}").text
-        assert text.splitlines()[0].endswith(",tool_severity") and "medium" in text
+        assert text.splitlines()[0].endswith(",tool_severity,retest") and "medium" in text
     # Back to the tool's
     assert client.post(f"/findings/{ids['First']}", data={"severity": "tool"}).json()["severity"] == "unrated"
     assert counts()["unrated"] == 2
@@ -275,7 +275,8 @@ def test_services_offer_what_has_not_run_first(client):
         session.add(Service(engagement_id=eid, job_id=0, host="left.example.test", port=443, name="https", tls=True,
                             url="https://left.example.test", method="probed", in_scope=True))
         for module, status in (("katana", "finished"), ("wafw00f", "finished"), ("whatweb", "failed")):
-            session.add(Job(engagement_id=eid, module=module, target="https://left.example.test", status=status))
+            session.add(Job(engagement_id=eid, module=module, target="https://left.example.test", status=status,
+                            parse_status="ok" if status == "finished" else ""))
         session.commit()
     row = client.get(f"/engagements/{eid}/services").text.split('<td class="nowrap">443/tcp</td>', 1)[1].split("</tr>", 1)[0]
     names = re.findall(r'<a class="act(?: act-done)?"[^>]*>([^<]+)</a>', row)
@@ -284,7 +285,7 @@ def test_services_offer_what_has_not_run_first(client):
     assert f"2 of {len(names)} run" in row
     with session_scope() as session:
         for name in ("shcheck", "whatweb", "webcheck", "testssl", "nikto", "nuclei", "feroxbuster", "ffuf"):
-            session.add(Job(engagement_id=eid, module=name, target="https://left.example.test", status="finished"))
+            session.add(Job(engagement_id=eid, module=name, target="https://left.example.test", status="finished", parse_status="ok"))
         session.commit()
     row = client.get(f"/engagements/{eid}/services").text.split('<td class="nowrap">443/tcp</td>', 1)[1].split("</tr>", 1)[0]
     assert f"✓ All {len(names)} run" in row and "run again…" in row

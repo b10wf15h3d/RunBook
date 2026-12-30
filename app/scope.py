@@ -1,7 +1,8 @@
 """Target normalisation and scope checking.
 
 Scope rules:
-- A URL entry allows that URL and paths beneath it (same scheme, host and port).
+- A URL entry allows that URL and paths beneath it (same scheme, host and port). A path that climbs out of
+  its folder (../, however it's encoded) is refused as a target, because many servers would resolve it.
 - A hostname entry allows the host itself (e.g. an Nmap scan) and any URL on that host, on any port.
 - An IP entry allows that IP and any URL on it.
 - A network entry (CIDR) allows IPs and sub-networks inside it, and URLs whose host is such an IP.
@@ -20,7 +21,7 @@ from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
 from typing import Iterable
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 _HOSTNAME_RE = re.compile(
     r"^(?=.{1,253}$)(?!-)[a-z0-9_-]{1,63}(?<!-)(\.(?!-)[a-z0-9_-]{1,63}(?<!-))*$"
@@ -70,6 +71,18 @@ def _host_kind(host: str) -> tuple[str, str]:
     raise ScopeError(f"'{host}' is not a valid hostname or IP address")
 
 
+def unsafe_path(path: str) -> bool:
+    """Does a URL path climb out of its folder: ../ in any encoding (%2e%2e, %252e, ..%2f, ..;/ or ..\\)?
+    Compared as text, /shop/%2e%2e/admin looks like it's beneath /shop, but a server may serve /admin.
+    tools/runbook_webcheck.py has its own copy, because it runs without RunBook's packages."""
+    for _ in range(5):
+        decoded = unquote(path)
+        if decoded == path:
+            break
+        path = decoded
+    return any(part.split(";", 1)[0] in (".", "..") for part in path.replace("\\", "/").split("/"))
+
+
 @lru_cache(maxsize=16384)
 def normalise(value: str) -> Target:
     """Turn a URL, hostname, IP address or CIDR network into a canonical Target.
@@ -101,6 +114,8 @@ def normalise(value: str) -> Target:
         _, host = _host_kind(parts.hostname)
         if port == _DEFAULT_PORTS[scheme]:
             port = None
+        if unsafe_path(parts.path):
+            raise ScopeError("the path must not contain ./ or ../, in any encoding")
         path = re.sub(r"/{2,}", "/", parts.path).rstrip("/")
         return Target("url", host, scheme, port, path)
 

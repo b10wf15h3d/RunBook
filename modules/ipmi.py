@@ -25,7 +25,6 @@ IPMI_VERSION = "ipmi-version"
 IPMI_CIPHER_ZERO = "ipmi-cipher-zero"
 
 CHECK_SCRIPTS = {
-    "all":     [IPMI_VERSION, IPMI_CIPHER_ZERO],
     "safe":    [IPMI_VERSION, IPMI_CIPHER_ZERO],
     "minimal": [IPMI_VERSION],
 }
@@ -49,12 +48,10 @@ class IpmiModule(Module):
     def options(self) -> list[Option]:
         return [
             Option("checks", "Checks", [
-                Choice("all", "Full: version and cipher-zero bypass"),
-                Choice("safe", "Safe: version and cipher-zero (both are read-only)"),
-                Choice("minimal", "Minimal: version only"),
+                Choice("safe", "Version and cipher-zero bypass (both are read-only)"),
+                Choice("minimal", "version only"),
             ], default="safe",
-               help="Both checks are read-only and safe for live systems. "
-                    "'Minimal' skips the cipher-zero check if you only want version info."),
+               help="Both checks are read-only and safe for live systems."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),

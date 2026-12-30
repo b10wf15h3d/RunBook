@@ -24,9 +24,11 @@ A module file defines a subclass of `Module` (from `base.py`) and ends with `mod
 | `target_type` | `"url"` for web tools, `"host"` for host or network tools such as Nmap, `"service"` for tools that test one discovered service (`host:port`) |
 | `supports_proxy` | Whether it can send traffic through the engagement's proxy |
 | `ok_exit_codes` | Exit codes that count as success |
-| `options()` | The dropdowns. Only these values are ever accepted. `default` is what's selected first, so make it a gentle value that's safe on a live system |
+| `partial_reason()` | Called after `parse()`: why the tool didn't finish its work (its own time limit, too many errors), so the job is marked *Partial*. `self.console(folder)`, `self.run_seconds(folder)` and `self.cut_off(folder, name)` help. Empty means it finished |
+| `environment()`, `tidy()` | Extra environment variables for the tool, and a step after it ends that removes working files that aren't evidence. NetExec uses both to keep its own folder inside the job's |
+| `options()` | The dropdowns. Only these values are ever accepted. `default` is what's selected first, so make it a gentle value that's safe on a live system. Every choice must build a different command (there's a test) |
 | `build_command()` | Returns the command as a list of arguments. Used for both the preview and the real run. Write output files with relative names: jobs run inside their evidence folder |
-| `parse()` | Reads the tool's output and returns a `ParseResult`. Raise `ParseError` if the output can't be read, so the job shows "parse failed" instead of a clean result |
+| `parse()` | Reads the tool's output and returns a `ParseResult`. Raise `ParseError` if the output can't be read, so the job shows "parse failed" instead of a clean result. Use the status `ok` only when the tool tested the target and you understood its output: `empty` if it tested nothing or gave no answer, `partial` if it stopped part way. Only `ok` gets a tick. Never infer "not vulnerable" from silence |
 | `version_command()` | Records the tool version in `versions.txt` |
 | `input_files()` | Files the job reads, such as wordlists. Their SHA-256 hash goes in `versions.txt` |
 | `auth_header_flag`, `auth_headers_joined` | The option that adds a request header (e.g. `"-H"`), so the panel offers authentication profiles. RunBook puts the headers after the program name, with placeholders, and fills in the real values only when the tool starts. Set `auth_headers_joined` for tools that take every header in one argument, separated by `; ` (WPScan) |

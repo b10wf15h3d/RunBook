@@ -6,12 +6,12 @@ import sys
 
 HELP = """netexec (nxc) stand-in help
 protocols: smb winrm rdp ftp nfs ldap mssql ssh vnc
-  -u USERNAME  -p PASSWORD  -M MODULE  --timeout SECONDS  --port PORT
-  smb:   --shares --users --pass-pol --groups -M
-  winrm: --check-proto http https --port
-  rdp:   --nla-screenshot --screenshot --port
+  -u USERNAME  -p PASSWORD  -M MODULE  --port PORT
+  smb:   --shares --users --pass-pol --groups -M --smb-timeout
+  winrm: --check-proto http https --port --http-timeout
+  rdp:   --nla-screenshot --screenshot --port --rdp-timeout
   ftp:   --port
-  nfs:   --shares --enum-shares --port
+  nfs:   --shares --enum-shares --port --nfs-timeout
 """
 
 if "--version" in sys.argv:

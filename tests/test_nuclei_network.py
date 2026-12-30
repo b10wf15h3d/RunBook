@@ -102,7 +102,7 @@ def test_sweep_findings_shown_in_sections_without_a_tool(client, eid):
         session.commit()
         # the sweep that ran didn't include 6379, so cover it with one more finished sweep job
         cmd = ["nuclei", "-u", "127.0.0.1:6379", "-type", "tcp,javascript,ssl", "-duc", "-jle", "nuclei.jsonl"]
-        session.add(Job(engagement_id=eid, module="nuclei-network", target="127.0.0.1:6379", status="finished",
+        session.add(Job(engagement_id=eid, module="nuclei-network", target="127.0.0.1:6379", status="finished", parse_status="ok",
                         command=__import__("json").dumps(cmd), options="{}"))
         session.commit()
     page = client.get(f"/engagements/{eid}").text

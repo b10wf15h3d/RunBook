@@ -17,8 +17,9 @@ import re
 from pathlib import Path
 
 from app.scope import ScopeError, parse_target
+from modules import _netexec
 from modules._netexec import version_command as nxc_version
-from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
+from modules.base import Context, FindingData, Module, Option, ParseError, ParseResult, strip_ansi
 
 
 class NetexecFtpModule(Module):
@@ -35,16 +36,10 @@ class NetexecFtpModule(Module):
     order = 54
     stdout_file = "nxc-ftp.out"
     ok_exit_codes = (0, 1)
-    expected_flags = ("ftp", "-u", "-p", "--timeout")
+    expected_flags = ("ftp", "-u", "-p")
 
     def options(self) -> list[Option]:
-        return [
-            Option("timeout", "Timeout", [
-                Choice("10", "10 seconds (default)"),
-                Choice("30", "30 seconds"),
-                Choice("60", "60 seconds"),
-            ], default="10"),
-        ]
+        return []      # NetExec has no timeout option for FTP
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
         try:
@@ -60,8 +55,13 @@ class NetexecFtpModule(Module):
         if t.port != 21:
             cmd += ["--port", str(t.port)]
 
-        cmd += ["--timeout", opts["timeout"]]
         return cmd
+
+    def environment(self, folder: Path) -> dict[str, str]:
+        return _netexec.environment(folder)
+
+    def tidy(self, folder: Path) -> None:
+        _netexec.tidy(folder)
 
     def version_command(self) -> list[str]:
         return nxc_version()
@@ -75,9 +75,10 @@ class NetexecFtpModule(Module):
             raise ParseError("nxc FTP output file not found")
 
         raw = strip_ansi(out_path.read_text(errors="replace"))
-        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in raw.splitlines() if _netexec.about_host(ln.strip())]
         if not lines:
-            raise ParseError("nxc FTP produced no output")
+            return ParseResult("empty", "NetExec reported nothing about this service: it may not have answered. "
+                               "Check the raw output.")
 
         findings: list[FindingData] = []
         anon_found = False
@@ -103,7 +104,7 @@ class NetexecFtpModule(Module):
                 ))
 
             # Failed login: [-]
-            if "[-]" in line and "authentication failed" in line.lower():
+            if "[-]" in line and re.search(r"authentication failed|response:\s*53\d", line, re.I):
                 detail = re.sub(r"^.*?\]\s*", "", line).strip()
                 findings.append(FindingData(
                     title="Anonymous FTP login denied",
@@ -127,6 +128,10 @@ class NetexecFtpModule(Module):
             return ParseResult("empty", "nxc FTP produced no recognisable results. "
                                "Check the raw output.", findings)
 
+        denied = any(f.title == "Anonymous FTP login denied" for f in findings)
+        if not anon_found and not denied:
+            return ParseResult("empty", "NetExec reached the service but didn't say whether anonymous login works. "
+                               "Check the raw output.", findings)
         summary = "Anonymous FTP login allowed" if anon_found else "Anonymous FTP login denied"
         return ParseResult("ok", summary, findings)
 
