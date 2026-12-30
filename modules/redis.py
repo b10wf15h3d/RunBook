@@ -134,7 +134,7 @@ class RedisModule(Module):
 
             if detail_lines:
                 add(": ".join(title_parts), "info", "\n".join(detail_lines))
-        elif not outputs:
+        elif not outputs and not self.crashed_scripts(folder):
             # No script output at all — might be auth-required
             add("Redis: authentication required or no response", "info",
                 "The redis-info script returned no output. The server likely requires "

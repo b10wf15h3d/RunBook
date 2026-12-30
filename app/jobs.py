@@ -765,6 +765,15 @@ class JobRunner:
             if partial:
                 parse_status = "partial"
                 summary = f"Partial: {partial}, results may be incomplete. {summary}"
+        # A script that crashed tested nothing, so the job isn't a full check. Which ports a port scan covered
+        # isn't affected, so what it shows as gone still stands.
+        ports_complete = parse_status == "ok"
+        crashed = module.crashed_scripts(folder) if parse_status in ("ok", "empty", "partial") else []
+        if crashed:
+            parse_status = "partial"
+            what = (f"script {crashed[0]} crashed, so what it tests" if len(crashed) == 1 else
+                    f"scripts {', '.join(crashed)} crashed, so what they test")
+            summary = f"Not fully checked: Nmap's {what} is unknown. {summary}"
         # Session values a tool printed or echoed into its findings are replaced too.
         for f in findings:
             f.title, f.detail = auth.redact(f.title, pairs), auth.redact(f.detail, pairs)
@@ -813,7 +822,7 @@ class JobRunner:
                 issues.attach(session, job.engagement_id, saved)
             if services:
                 self._save_services(session, job, services)
-            if coverage and status == "finished" and parse_status == "ok":
+            if coverage and status == "finished" and ports_complete:
                 self._mark_gone(session, job, services, coverage)
             if probes:
                 self._save_probes(session, job, probes)
