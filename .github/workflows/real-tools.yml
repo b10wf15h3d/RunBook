@@ -1,0 +1,48 @@
+name: Real tools
+
+# The main suite uses stand-ins, which never follow a redirect, fail quietly or change between versions. This runs
+# the tools Kali ships now against small servers inside the container: do they stay in scope, and does RunBook read
+# a dead or blocking target truthfully? Weekly too, because the tools change when RunBook doesn't.
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  pull_request:
+    paths: ["modules/**", "tools/**", "tests_real/**", "setup.sh", ".github/workflows/real-tools.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-tools-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kali:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container:
+      image: kalilinux/kali-rolling
+      # NET_ADMIN: Kali's nmap needs it to start at all, and one check blocks a loopback address with iptables
+      options: --cap-add=NET_ADMIN --cap-add=NET_RAW
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      RUNBOOK_REAL_TOOLS: all
+    steps:
+      - name: Install Git and Python
+        run: apt-get update && apt-get install -y git python3 python3-venv pipx iptables util-linux
+      - uses: actions/checkout@v4
+      - name: Install the tools, from the list in setup.sh
+        run: |
+          packages=$(sed -n 's/^PACKAGES="\(.*\)"$/\1/p' setup.sh)
+          test -n "$packages"
+          apt-get install -y $packages
+          pipx install shcheck
+          pipx install droopescan && pipx inject droopescan zombie-imp setuptools
+          nuclei -update-templates -silent
+          wpscan --update || true
+      - name: Install RunBook
+        run: python3 -m venv .venv && .venv/bin/pip install -q -r requirements-dev.txt
+      - name: Run the checks
+        run: .venv/bin/python -m pytest -q tests_real -rxXsf
