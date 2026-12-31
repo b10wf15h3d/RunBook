@@ -78,7 +78,7 @@ class KatanaModule(Module):
         if opts["js"] == "on":
             cmd.append("-jc")
         if opts["known"] == "on":
-            cmd += ["-kf", "robotstxt,sitemapxml"]
+            cmd += ["-kf", "all"]         # robots.txt and sitemap.xml. Katana 1.8 refuses the two names as a list
         if opts["mode"] == "headless":
             cmd.append("-hl")
         cmd += ["-rl", opts["rate"], "-ct", opts["duration"]]
@@ -185,7 +185,7 @@ class KatanaModule(Module):
             summary += f", {len(failed)} request(s) failed"
         if bad_lines:
             summary += f" ({bad_lines} unreadable line(s): check raw output)"
-        return ParseResult("ok", summary, findings)
+        return ParseResult("partial" if bad_lines else "ok", summary, findings)
 
     def exclude_args(self, target: str, paths: list[str]) -> list[str]:
         """-cos: don't crawl URLs matching this regex (the profile's never-request paths on this site)."""

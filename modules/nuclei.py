@@ -4,6 +4,8 @@ Safe defaults for client work:
 - Out-of-band testing (interactsh) is off by default (-ni). When on, Nuclei sends data about the
   target to a third-party interactsh server, so only turn it on if the engagement allows that.
 - Templates tagged dos, intrusive or fuzz are excluded by default.
+- Templates tagged brute or default-login send real login attempts, so they're excluded too unless the tester
+  chooses them and confirms.
 - Update checks are disabled (-duc) so a scan never pauses to update. Update templates yourself
   between engagements with: nuclei -ut
 """
@@ -28,6 +30,19 @@ SEVERITY_FILTER = {
     "low": ["-s", "low,medium,high,critical,unknown"],
     "medium": ["-s", "medium,high,critical,unknown"],
 }
+
+
+INTRUSIVE_TAGS = "dos,intrusive,fuzz"
+CREDENTIAL_TAGS = "brute,default-login"
+
+
+def credentials_option() -> Option:
+    """The same choice for Nuclei and Nuclei (network)."""
+    return Option("credentials", "Credential checks", [
+        Choice("exclude", "Leave out (brute, default-login)"),
+        Choice("include", "Include (can lock accounts)"),
+    ], default="exclude",
+        help="Some templates try default or common credentials. They can lock accounts, so they're left out by default.")
 
 
 def _as_list(value) -> list[str]:
@@ -78,6 +93,7 @@ class NucleiModule(Module):
                 Choice("exclude", "Exclude dos, intrusive, fuzz"),
                 Choice("include", "Include"),
             ], default="exclude"),
+            credentials_option(),
             Option("oob", "Out-of-band (interactsh)", [
                 Choice("off", "Off (-ni)"),
                 Choice("on", "On: sends data to an interactsh server"),
@@ -88,8 +104,10 @@ class NucleiModule(Module):
         cmd = ["nuclei", "-u", target]
         cmd += TEMPLATES[opts["templates"]]
         cmd += SEVERITY_FILTER[opts["severity"]]
-        if opts["intrusive"] == "exclude":
-            cmd += ["-etags", "dos,intrusive,fuzz"]
+        # One list: -etags given twice isn't documented to add up.
+        excluded = [INTRUSIVE_TAGS] * (opts["intrusive"] == "exclude") + [CREDENTIAL_TAGS] * (opts["credentials"] != "include")
+        if excluded:
+            cmd += ["-etags", ",".join(excluded)]
         cmd += ["-rl", opts["rate"]]
         if opts["oob"] == "off":
             cmd.append("-ni")
@@ -97,6 +115,12 @@ class NucleiModule(Module):
             cmd += ["-proxy", ctx.proxy]
         cmd += ["-duc", "-jle", "nuclei.jsonl"]
         return cmd
+
+    def confirmation(self, opts: dict[str, str]) -> str:
+        if opts.get("credentials") != "include":
+            return ""
+        return ("Credential checks try default and common passwords on login pages. They can lock accounts. Only run them "
+                "if your rules of engagement allow login attempts. Run them?")
 
     def version_command(self) -> list[str]:
         return ["nuclei", "-version"]
@@ -169,7 +193,8 @@ class NucleiModule(Module):
         summary = ", ".join(f"{counts[s]} {s}" for s in order if counts.get(s))
         if bad_lines:
             summary += f" ({bad_lines} unreadable line(s): check raw output)"
-        return ParseResult("ok", summary, findings)
+        # A line that can't be read could have been the critical one, so this isn't a full result.
+        return ParseResult("partial" if bad_lines else "ok", summary, findings)
 
 
 module = NucleiModule()

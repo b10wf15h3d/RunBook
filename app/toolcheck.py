@@ -148,7 +148,12 @@ def flag_deprecated(flag: str, help_text: str) -> bool:
     """Does the option's own entry in the help text say it's deprecated? Many tools ignore such an option rather
     than refuse it, so the job would run without it."""
     entry = re.search(r"^[ \t]*(?:-\w[^\n]*?, )?" + re.escape(flag) + r"(?![\w-])[^\n]*(?:\n[ \t]+[^\s-][^\n]*)*", help_text, re.M)
-    return bool(entry and "deprecated" in entry[0].lower())
+    if not entry:
+        return False
+    # "[DEPRECATED]", "(deprecated)", "DEPRECATED:", "is deprecated" and "deprecated, use -x" are about the option.
+    # shcheck's -k "Display deprecated headers" isn't.
+    said = r"[\[(]\s*deprecated\b|\bdeprecated\s*(?:[:;,.)\]]|$|in favou?r|since|use\b|and\b|option|flag)|\b(?:is|are|now|been)\s+deprecated\b"
+    return re.search(said, entry[0], re.I | re.M) is not None
 
 
 def check_tool(module: Module) -> ToolStatus:
@@ -242,7 +247,7 @@ def environment_checks() -> list[EnvCheck]:
             checks.append(EnvCheck("Nmap SYN and UDP scans", "ok", "available (running as root)"))
         elif raw_sockets_available():
             checks.append(EnvCheck("Nmap SYN and UDP scans", "ok",
-                                   f"available: {nmap_path()} has raw socket capabilities"))
+                                   f"available: tested with {nmap_path()}"))
         elif sudo_nmap_available():
             checks.append(EnvCheck("Nmap SYN and UDP scans", "ok",
                                    f"available via sudo (capabilities not set on {nmap_path()}). "

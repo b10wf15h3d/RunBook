@@ -125,7 +125,7 @@ def test_covers_same_site_and_path():
 def test_modules_build_auth_and_exclude_arguments():
     headers = [("Cookie", "«P: Cookie»"), ("X-Api-Key", "«P: X-Api-Key»")]
     assert katana.auth_args(headers) == ["-H", "Cookie: «P: Cookie»", "-H", "X-Api-Key: «P: X-Api-Key»"]
-    assert wpscan.auth_args(headers) == ["--headers", "Cookie: «P: Cookie»; X-Api-Key: «P: X-Api-Key»"]
+    assert wpscan.auth_args(headers) == ["--cookie-string", "«P: Cookie»", "--headers", "X-Api-Key: «P: X-Api-Key»"]
     assert katana.exclude_args("https://a.test:8443/app", ["/logout"]) == [
         "-cos", r"^https://a\.test:8443/(logout)(/|\?|#|$)"]
     assert ferox.exclude_args("https://a.test", ["/logout", "/x/y"]) == [

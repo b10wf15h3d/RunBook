@@ -4,7 +4,8 @@
 #   bash setup.sh                 install everything, asking before installing tools
 #   bash setup.sh --yes           don't ask: install all missing tools
 #   bash setup.sh --no-tools      only set up RunBook itself, not the testing tools
-#   bash setup.sh --skip-tests    don't run the test suite at the end
+#   bash setup.sh --skip-tests    don't run the quick check at the end
+#   bash setup.sh --tests         run the whole test suite at the end (a few minutes)
 #   bash setup.sh --sudo-rule     add the Tool check install rule without asking (see below)
 #   bash setup.sh --sudo-nmap     also let nmap run as root without a password, which amounts to full root
 #   bash setup.sh --nmap-caps     give nmap raw socket capabilities without asking (for UDP and SYN scans)
@@ -16,20 +17,21 @@
 #   4. Installs any missing testing tools from apt, shcheck and droopescan with pipx, and Nuclei's templates.
 #   5. Optionally gives nmap raw socket capabilities, so UDP and SYN scans run without sudo.
 #   6. Optionally adds a sudo rule so the Tool check page can install tools later.
-#   7. Runs the test suite.
+#   7. Checks that RunBook starts and its tools load (or runs the whole test suite, with --tests).
 set -uo pipefail
 cd "$(dirname "$0")"
 
-ASSUME_YES=0; INSTALL_TOOLS=1; RUN_TESTS=1; SUDO_RULE=ask; SUDO_NMAP=ask; NMAP_CAPS=ask
+ASSUME_YES=0; INSTALL_TOOLS=1; RUN_TESTS=quick; SUDO_RULE=ask; SUDO_NMAP=ask; NMAP_CAPS=ask
 for arg in "$@"; do
   case $arg in
     -y|--yes) ASSUME_YES=1 ;;
     --no-tools) INSTALL_TOOLS=0 ;;
-    --skip-tests) RUN_TESTS=0 ;;
+    --skip-tests) RUN_TESTS=no ;;
+    --tests) RUN_TESTS=all ;;
     --sudo-rule) SUDO_RULE=yes ;;
     --sudo-nmap) SUDO_RULE=yes; SUDO_NMAP=yes ;;
     --nmap-caps) NMAP_CAPS=yes ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (see bash setup.sh --help)"; exit 2 ;;
   esac
 done
@@ -63,13 +65,16 @@ step "Checking the system"
 [[ $EUID -ne 0 ]] || fail "Run this as your normal user, not root (sudo is used where needed).
 RunBook and the tools it starts shouldn't run as root."
 command -v apt-get >/dev/null || fail "This script needs apt (Kali, Debian or Ubuntu)."
-command -v sudo >/dev/null || fail "sudo isn't installed. As root, run: apt-get install -y sudo, and add $(id -un) to the sudo group."
 if [[ -r /etc/os-release ]]; then
   . /etc/os-release
   [[ ${ID:-} == kali ]] && ok "${PRETTY_NAME:-Kali Linux}" || warn "Not Kali (${PRETTY_NAME:-unknown}). Some tools may not be available from apt."
 fi
-echo "  sudo may ask for your password to install packages."
-sudo -v || fail "sudo didn't work for $(id -un). Check that your user can use sudo."
+# With --no-tools, sudo is only used if Python's venv support is missing or another option asks for it.
+if (( INSTALL_TOOLS )); then
+  command -v sudo >/dev/null || fail "sudo isn't installed. As root, run: apt-get install -y sudo, and add $(id -un) to the sudo group."
+  echo "  sudo may ask for your password to install packages."
+  sudo -v || fail "sudo didn't work for $(id -un). Check that your user can use sudo."
+fi
 
 # --- 1. Python ------------------------------------------------------------------------
 step "Python"
@@ -102,10 +107,18 @@ if [[ ! -d .venv ]]; then
   python3 -m venv .venv || fail "Couldn't create the virtual environment in .venv."
   ok "created .venv"
 fi
-.venv/bin/python -m pip install --quiet --upgrade pip || warn "Couldn't upgrade pip; continuing with the installed version."
-.venv/bin/python -m pip install --quiet -r requirements-dev.txt \
-  || fail "Couldn't install RunBook's Python packages. Check your internet connection, then run bash setup.sh again."
-ok "installed from requirements-dev.txt"
+# What's installed is recorded in .venv, so running setup again doesn't fetch it all again. Another Python version
+# or a change to either file installs it afresh.
+wanted=$({ .venv/bin/python --version; cat requirements.txt requirements-dev.txt; } 2>&1 | sha256sum | cut -d' ' -f1)
+if [[ $(cat .venv/.runbook-packages 2>/dev/null) == "$wanted" ]] && .venv/bin/python -c 'import fastapi, pytest, sqlmodel, uvicorn' 2>/dev/null; then
+  ok "already installed"
+else
+  .venv/bin/python -m pip install --quiet --upgrade pip || warn "Couldn't upgrade pip; continuing with the installed version."
+  .venv/bin/python -m pip install --quiet -r requirements-dev.txt \
+    || fail "Couldn't install RunBook's Python packages. Check your internet connection, then run bash setup.sh again."
+  echo "$wanted" > .venv/.runbook-packages
+  ok "installed from requirements-dev.txt"
+fi
 
 # Git already stores these as executable; this repairs a copy that lost the bit. Files starting with _
 # are helpers, not tools: changing their mode would show as a local edit and block git pull.
@@ -127,7 +140,7 @@ TOOLS=(
   nmap:nmap httpx-toolkit:httpx-toolkit katana:katana whatweb:whatweb wafw00f:wafw00f
   testssl:testssl.sh nikto:nikto nuclei:nuclei feroxbuster:feroxbuster ffuf:ffuf
   ssh-audit:ssh-audit dig:bind9-dnsutils chromium:chromium wpscan:wpscan joomscan:joomscan
-  subfinder:subfinder snmp-check:snmp-check enum4linux-ng:enum4linux-ng nxc:netexec
+  subfinder:subfinder snmp-check:snmpcheck enum4linux-ng:enum4linux-ng nxc:netexec
   ike-scan:ike-scan dnsrecon:dnsrecon rsync:rsync
   dir:/usr/share/seclists:seclists pipx:pipx
 )
@@ -186,7 +199,8 @@ fi
 
 # Nuclei needs its templates before its first scan. RunBook runs Nuclei with update checks off.
 if command -v nuclei >/dev/null; then
-  if [[ -d "$HOME/nuclei-templates" || -d "$HOME/.local/nuclei-templates" ]]; then
+  # The checksum list is one of the last files in the download, so a folder without it was cut short.
+  if [[ -s "$HOME/nuclei-templates/templates-checksum.txt" || -s "$HOME/.local/nuclei-templates/templates-checksum.txt" ]]; then
     ok "nuclei templates"
   elif (( INSTALL_TOOLS )); then
     echo "  downloading nuclei templates"
@@ -201,11 +215,21 @@ fi
 # Updating nmap replaces the file and removes them: run this again, or use Set capabilities in Tool check.
 CAPS="cap_net_raw,cap_net_admin,cap_net_bind_service+eip"
 SETCAP=/usr/sbin/setcap; [[ -x $SETCAP ]] || SETCAP=$(command -v setcap || echo /usr/sbin/setcap)
-NMAP_BIN=$(command -v nmap >/dev/null && readlink -f "$(command -v nmap)" || true)
+NMAP_CMD=$(command -v nmap >/dev/null && readlink -f "$(command -v nmap)" || true)
+# Kali's /usr/bin/nmap is a script that starts /usr/lib/nmap/nmap. Capabilities go on the program itself.
+NMAP_BIN=$NMAP_CMD
+if [[ -n $NMAP_CMD && $(head -c 2 "$NMAP_CMD" | tr -d '\0') == '#!' ]]; then
+  while read -r program; do
+    program=$(readlink -f "$program")
+    [[ -x $program && $program != "$NMAP_CMD" ]] && { NMAP_BIN=$program; break; }
+  done < <(tail -n +2 "$NMAP_CMD" | grep -aoE '/[A-Za-z0-9_./+-]*/nmap\b')
+fi
+# Tried rather than looked up: where the capabilities are kept differs between systems. It scans one local port.
+raw_scans_work() { timeout 20 nmap --privileged -sU -Pn -n -p 9 127.0.0.1 >/dev/null 2>&1; }
 if [[ -n $NMAP_BIN ]] && (( EUID != 0 )); then
   step "Nmap UDP and SYN scans"
-  if getcap "$NMAP_BIN" 2>/dev/null | grep -q cap_net_raw; then
-    ok "nmap has raw socket capabilities ($NMAP_BIN)"
+  if raw_scans_work; then
+    ok "nmap can already run them"
   else
     set_caps=0
     if [[ $NMAP_CAPS == yes ]]; then
@@ -219,35 +243,40 @@ if [[ -n $NMAP_BIN ]] && (( EUID != 0 )); then
       [[ $answer =~ ^[Yy]$ ]] && set_caps=1
     fi
     if (( set_caps )); then
-      if sudo "$SETCAP" "$CAPS" "$NMAP_BIN"; then ok "nmap capabilities set ($NMAP_BIN)"
+      [[ -x $SETCAP ]] || apt_install libcap2-bin      # has setcap; a minimal system may not
+      if sudo "$SETCAP" "$CAPS" "$NMAP_BIN" && raw_scans_work; then ok "nmap capabilities set ($NMAP_BIN)"
       else warn "couldn't set nmap's capabilities. Try: sudo setcap $CAPS $NMAP_BIN"; fi
     else
-      warn "nmap has no raw socket capabilities: Nmap UDP and SYN scans won't run. Set them later from Tool check or with: bash setup.sh --nmap-caps"
+      warn "nmap can't open raw sockets: Nmap UDP and SYN scans won't run. Set them later from Tool check or with: bash setup.sh --nmap-caps"
     fi
   fi
 fi
 
 # --- 5. Optional sudo rule for the Tool check page ----------------------------------------------
 RULE=/etc/sudoers.d/runbook-installs
-PACKAGES="nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan subfinder snmp-check enum4linux-ng netexec ike-scan dnsrecon rsync"
+PACKAGES="nmap httpx-toolkit katana whatweb wafw00f testssl.sh nikto nuclei feroxbuster ffuf ssh-audit bind9-dnsutils chromium seclists pipx wpscan joomscan subfinder snmpcheck enum4linux-ng netexec ike-scan dnsrecon rsync"
 rule_state=missing
-if [[ -f $RULE ]]; then
+rule_text=""
+manage_rule=1
+# With --no-tools the rule is left alone unless an option asks for it: reading it needs sudo.
+(( INSTALL_TOOLS )) || [[ $SUDO_RULE == yes ]] || manage_rule=0
+if (( manage_rule )) && [[ -f $RULE ]]; then
   rule_state=current
+  rule_text=$(sudo cat "$RULE" 2>/dev/null)
   # A rule added by an older RunBook doesn't cover tools added since. The file is readable only by root.
   for p in $PACKAGES; do
-    sudo grep -qE -- "install -y $p(,|\$)" "$RULE" 2>/dev/null || rule_state=outdated
+    grep -qE -- "install -y $p(,|\$)" <<<"$rule_text" || rule_state=outdated
   done
   if [[ -n $NMAP_BIN ]]; then
-    sudo grep -qF -- "setcap cap_net_raw" "$RULE" 2>/dev/null || rule_state=outdated
-    sudo grep -qF -- "$NMAP_BIN" "$RULE" 2>/dev/null || rule_state=outdated
+    grep -qF -- "setcap ${CAPS//,/\\,} $NMAP_BIN" <<<"$rule_text" || rule_state=outdated
   fi
   [[ $rule_state == current ]] && ok "sudo rule for Tool check installs ($RULE)"
 fi
 # Does the rule already let nmap itself run as root (with any options)?
 has_nmap=0
-[[ -n $NMAP_BIN && -f $RULE ]] && sudo grep -qE -- "(NOPASSWD:|,) *$NMAP_BIN(,|\$)" "$RULE" 2>/dev/null && has_nmap=1
+[[ -n $NMAP_CMD ]] && grep -qE -- "(NOPASSWD:|,) *$NMAP_CMD(,|\$)" <<<"$rule_text" && has_nmap=1
 write_rule=0
-[[ $rule_state != current ]] && write_rule=1
+(( manage_rule )) && [[ $rule_state != current ]] && write_rule=1
 # An explicit option changes a rule that is otherwise up to date: --sudo-rule takes nmap out, --sudo-nmap adds it.
 if [[ $SUDO_RULE == yes && $rule_state == current ]]; then
   [[ $SUDO_NMAP == yes && $has_nmap == 0 ]] && write_rule=1
@@ -293,7 +322,7 @@ if (( write_rule )); then
     # Commas inside a command's arguments must be escaped in sudoers.
     [[ -n $NMAP_BIN ]] && cmds+=", $SETCAP ${CAPS//,/\\,} $NMAP_BIN"
     # sudo nmap, the fallback for UDP and SYN scans, only when asked for: it amounts to full root.
-    (( add_nmap )) && [[ -n $NMAP_BIN ]] && cmds+=", $NMAP_BIN"
+    (( add_nmap )) && [[ -n $NMAP_CMD ]] && cmds+=", $NMAP_CMD"
     tmp=$(mktemp)
     echo "$(id -un) ALL=(root) NOPASSWD: $cmds" > "$tmp"
     if sudo visudo -cf "$tmp" >/dev/null; then
@@ -312,7 +341,11 @@ if (( has_nmap && ! rule_written )) && [[ $SUDO_NMAP != yes ]]; then
 fi
 
 # --- 6. Tests --------------------------------------------------------------------------------
-if (( RUN_TESTS )); then
+if [[ $RUN_TESTS == quick ]]; then
+  step "Checking RunBook"
+  .venv/bin/python -m pytest -q tests/test_scope.py tests/test_smoke.py \
+    || fail "RunBook didn't pass its quick check. Please report the output above. For the whole suite: bash setup.sh --tests"
+elif [[ $RUN_TESTS == all ]]; then
   step "Running RunBook's tests"
   echo "  (these use stand-in tools, so they don't touch the network or any target)"
   .venv/bin/python -m pytest -q || fail "Some tests failed. RunBook may still start, but please report the output above."

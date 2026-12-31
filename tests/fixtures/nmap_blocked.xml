@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Thu Dec 31 00:07:40 2026 as: nmap -sT -Pn -T4 -p 80,443,8000 -v -oX nmap_blocked.xml -oN n.txt 127.0.0.3 -->
+<nmaprun scanner="nmap" args="nmap -sT -Pn -T4 -p 80,443,8000 -v -oX nmap_blocked.xml -oN n.txt 127.0.0.3" start="1798675660" startstr="Thu Dec 31 00:07:40 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="3" services="80,443,8000"/>
+<verbose level="1"/>
+<debugging level="0"/>
+<taskbegin task="Parallel DNS resolution of 1 host." time="1798675660"/>
+<taskend task="Parallel DNS resolution of 1 host." time="1798675660"/>
+<taskbegin task="Connect Scan" time="1798675660"/>
+<taskend task="Connect Scan" time="1798675662" extrainfo="3 total ports"/>
+<host starttime="1798675660" endtime="1798675662"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="127.0.0.3" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><port protocol="tcp" portid="80"><state state="filtered" reason="no-response" reason_ttl="0"/><service name="http" method="table" conf="3"/></port>
+<port protocol="tcp" portid="443"><state state="filtered" reason="no-response" reason_ttl="0"/><service name="https" method="table" conf="3"/></port>
+<port protocol="tcp" portid="8000"><state state="filtered" reason="no-response" reason_ttl="0"/><service name="http-alt" method="table" conf="3"/></port>
+</ports>
+</host>
+<runstats><finished time="1798675662" timestr="Thu Dec 31 00:07:42 2026" summary="Nmap done at Thu Dec 31 00:07:42 2026; 1 IP address (1 host up) scanned in 2.03 seconds" elapsed="2.03" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

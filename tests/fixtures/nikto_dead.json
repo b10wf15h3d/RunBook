@@ -1,0 +1,19 @@
+[
+   {
+      "end_time" : "2026-12-30 23:17:04 +0000",
+      "host" : "192.0.2.11",
+      "ip" : "127.0.0.1",
+      "port" : 8199,
+      "server_banner" : null,
+      "start_time" : "2026-12-30 23:17:04 +0000",
+      "vulnerabilities" : [
+         {
+            "id" : "FAIL",
+            "method" : "GET",
+            "msg" : "Unable to connect to 192.0.2.11:8199.",
+            "references" : "",
+            "url" : "/"
+         }
+      ]
+   }
+]

@@ -148,6 +148,9 @@ class WebcheckModule(Module):
         if data["status"] == "unreachable":
             return ParseResult("empty", f"Couldn't reach the target ({data.get('error') or 'no response'}). "
                                         "Nothing was checked.")
+        if data["status"] == "blocked":
+            return ParseResult("empty", f"The target answered {data.get('target_status')}, an error or a block rather than "
+                                        "the page, so nothing was checked.")
         if data["status"] != "completed":
             raise ParseError(f"webcheck.json says the run didn't complete (status {data['status']!r})")
         try:
@@ -175,7 +178,7 @@ class WebcheckModule(Module):
             label = CHECK_LABELS.get(check, check)
             lines = [f"{i.get('url', '')}: {i.get('reason', '')} (request #{(i.get('requests') or ['?'])[0]})" for i in items]
             findings.append(FindingData(f"{label[0].upper() + label[1:]} check inconclusive", "info", target,
-                                        "No usable response, so this check couldn't decide:\n" + "\n".join(lines),
+                                        "No usable response, so this wasn't checked:\n" + "\n".join(lines),
                                         "webcheck-requests.txt"))
 
         to_rate = [f for f in findings if f.severity == "unrated"]
@@ -183,6 +186,8 @@ class WebcheckModule(Module):
             summary = f"{len(to_rate)} issue{'' if len(to_rate) == 1 else 's'} to rate"
         else:
             summary = "No issues to rate"
+        if data.get("target_status"):
+            summary += f" · the target answered {data['target_status']}"
         summary += f" · {pages} page{'' if pages == 1 else 's'}, {requests} requests"
         if by_check:
             summary += " · inconclusive: " + ", ".join(CHECK_LABELS.get(c, c) for c in by_check)
@@ -190,7 +195,7 @@ class WebcheckModule(Module):
             summary += " · skipped: " + ", ".join(CHECK_LABELS.get(s.get("check"), s.get("check", "?")) for s in skipped)
         if not issues and not passed and not by_check:
             return ParseResult("empty", summary + ". No check reported a result: check the raw output.", findings)
-        return ParseResult("ok", summary, findings)
+        return ParseResult("partial" if by_check else "ok", summary, findings)
 
 
 module = WebcheckModule()

@@ -171,7 +171,7 @@ def test_droopescan_uses_detected_cms_and_proxy(client, cms_host):
 def test_joomscan_run(client, cms_host, monkeypatch):
     preview = client.get(f"/engagements/{cms_host}/modules/joomscan/preview",
                          params={"target": "https://cms.example.test", "reset": "1"}).json()
-    assert preview["command"] == "joomscan --url https://cms.example.test --no-report --proxy=http://127.0.0.1:8080"
+    assert preview["command"] == "joomscan --url https://cms.example.test --proxy=http://127.0.0.1:8080"
     job_id, status = run(client, cms_host, "joomscan", "https://cms.example.test")
     assert status == "finished"
     assert "Joomla 3.9.1, 0 known core vulnerability(ies)" in client.get(f"/jobs/{job_id}").text

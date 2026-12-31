@@ -66,9 +66,8 @@ class WpscanModule(Module):
     apt_package = "wpscan"
     expected_flags = ("--url", "--format", "--output", "--enumerate", "--detection-mode", "--plugins-detection",
                       "--themes-detection",
-                      "--throttle", "--disable-tls-checks", "--proxy", "--headers")
+                      "--throttle", "--disable-tls-checks", "--proxy", "--headers", "--cookie-string")
     auth_header_flag = "--headers"
-    auth_headers_joined = True
     version_pattern = r"\d+\.\d+"
     no_targets_text = ("Run WhatWeb or httpx on your web targets first. WPScan is offered the in-scope web targets "
                        "where either of them detected WordPress.")
@@ -144,6 +143,14 @@ class WpscanModule(Module):
         if ctx.proxy:
             cmd += ["--proxy", ctx.proxy]
         return cmd
+
+    def auth_args(self, headers: list[tuple[str, str]]) -> list[str]:
+        """--headers takes every header in one argument, separated by "; ", which is also what separates cookies:
+        a login with two cookies would be read as a cookie and a broken header. So cookies go in --cookie-string."""
+        cookies = [value for name, value in headers if name.lower() == "cookie"]
+        others = [f"{name}: {value}" for name, value in headers if name.lower() != "cookie"]
+        args = ["--cookie-string", "; ".join(cookies)] if cookies else []
+        return args + (["--headers", "; ".join(others)] if others else [])
 
     def parse(self, folder: Path, target: str) -> ParseResult:
         text = self.read_text(folder, "wpscan.json").strip()

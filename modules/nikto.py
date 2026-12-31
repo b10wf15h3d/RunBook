@@ -83,6 +83,7 @@ class NiktoModule(Module):
             return ParseResult("empty", "No results: Nikto reported no hosts. Check the raw output.")
 
         findings: list[FindingData] = []
+        failures: list[str] = []
         for host in hosts:
             if not isinstance(host, dict) or "vulnerabilities" not in host:
                 raise ParseError("unexpected structure in nikto.json")
@@ -90,6 +91,9 @@ class NiktoModule(Module):
             for item in host.get("vulnerabilities") or []:
                 msg = str(item.get("msg", "")).strip() or "(no message)"
                 ident = item.get("id", "")
+                if str(ident).upper() == "FAIL" or msg.startswith("Unable to connect to "):
+                    failures.append(msg)       # Nikto lists "couldn't connect" among the vulnerabilities
+                    continue
                 refs = item.get("references") or item.get("OSVDB") or ""
                 detail = f"Nikto ID {ident} · {item.get('method', '')} {item.get('url', '')}".strip()
                 if refs:
@@ -98,7 +102,12 @@ class NiktoModule(Module):
                     title=msg[:240], severity="unrated", target=where or target,
                     detail=detail, raw_file="nikto.json",
                 ))
-        return ParseResult("ok", f"{len(findings)} item(s) reported for review", findings)
+        summary = f"{len(findings)} item(s) reported for review"
+        if failures and not findings:
+            return ParseResult("empty", f"Nothing was tested. Nikto said: {failures[0][:240]}")
+        if failures:
+            return ParseResult("partial", f"Partial: Nikto lost its connection ({failures[0][:240]}). {summary}", findings)
+        return ParseResult("ok", summary, findings)
 
 
 module = NiktoModule()

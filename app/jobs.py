@@ -15,6 +15,7 @@ import json
 import os
 import pty
 import re
+import select as io_select
 import shlex
 import shutil
 import signal
@@ -25,7 +26,7 @@ import termios
 import threading
 import time
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -52,6 +53,7 @@ MIN_FREE_BYTES = 200 * 1024 * 1024    # a job isn't started with less free space
 # share the box with anything). It never collides with a real hostname.
 EXCLUSIVE_HOST = "\x00exclusive"
 TERM_GRACE = 5.0            # seconds a tool has to end after SIGTERM before everything it started is killed
+DRAIN_SECONDS = 3.0         # how long to go on reading a tool's output after it has exited
 SCOPE_CHECK_SECONDS = 60    # how often running jobs are checked against the scope and dates again
 LOOKUP_SECONDS = 300        # how long the addresses of a host name are remembered
 SAVE_ATTEMPTS = 3           # tries at saving a job's results while the database is busy
@@ -99,13 +101,28 @@ def strip_ansi(text: str) -> str:
     return ANSI_RE.sub("", text)
 
 
-def _process_matches(pid: int | None, command: list[str]) -> bool:
-    """Is `pid` a live process that looks like the tool this job launched? Jobs run in their own
-    process group (start_new_session=True), so the job's recorded pid is the group leader. Before
-    killing that group on restart we confirm the program name still matches, so a PID reused by an
-    unrelated process after a crash or reboot is never killed."""
+def process_started(pid: int) -> str:
+    """When a process started, as "<this boot>:<clock ticks since boot>", or "" if it's gone. With its PID, that
+    names one process and no other, whatever the program is called."""
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        stat = Path(f"/proc/{pid}/stat").read_text(errors="replace")
+    except OSError:
+        return ""
+    # The program's name is in brackets and can hold anything, so count the fields after the last one.
+    fields = stat.rpartition(")")[2].split()
+    return f"{boot}:{fields[19]}" if len(fields) > 19 and fields[0] not in ("Z", "X") else ""
+
+
+def _process_matches(pid: int | None, command: list[str], started: str = "") -> bool:
+    """Is `pid` still the tool this job launched? Jobs run in their own process group (start_new_session=True),
+    so the job's recorded pid is the group leader. Before killing that group on restart we confirm it's the same
+    process, by when it started, so a PID reused by an unrelated process after a crash or reboot is never killed.
+    A job recorded by an older RunBook has no start time, and is matched on the program's name instead."""
     if not pid or not command:
         return False
+    if started:
+        return process_started(pid) == started
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as fh:
             argv = [a.decode("utf-8", "replace") for a in fh.read().split(b"\0") if a]
@@ -212,7 +229,7 @@ class JobRunner:
             for job in session.exec(select(Job).where(Job.status == "running")):
                 command = json.loads(job.command) if job.command else []
                 pid = job.pid
-                if _process_matches(pid, command):
+                if _process_matches(pid, command, job.pid_started):
                     # The tool outlived the previous RunBook process and is still hitting the client
                     # with no way to stop it from the UI. Stop its process group now.
                     _kill_group(pid)
@@ -402,6 +419,30 @@ class JobRunner:
                 log_activity(session, owner, "job stopped", f"Job #{job_id} on {target} stopped by RunBook: {reason}")
         return stopped
 
+    def enforce_time_limit(self) -> list[int]:
+        """Stop jobs that have run for longer than the limit in Settings, if there is one."""
+        hours = settings.max_job_hours
+        running = self.running_jobs() if hours else []
+        if not running:
+            return []
+        stopped = []
+        with session_scope() as session:
+            late = datetime.now() - timedelta(hours=hours)
+            for job in session.exec(select(Job).where(col(Job.id).in_(running), Job.started_at < late)).all():
+                reason = f"It ran for longer than the {hours}-hour limit in Settings"
+                with self._lock:
+                    if job.id not in self._running or job.id in self._stop_requested:
+                        continue
+                    self._stop_reason[job.id] = reason
+                    self._stop_requested.add(job.id)
+                    proc = self._running[job.id]
+                    if proc:
+                        self._terminate(proc)
+                stopped.append(job.id)
+                log_activity(session, job.engagement_id, "job stopped",
+                             f"Job #{job.id} on {job.target} stopped by RunBook: {reason}")
+        return stopped
+
     # --- output ---------------------------------------------------------------
     def lines(self, job_id: int, start: int = 0) -> list[str]:
         """Output lines from absolute index `start`. Falls back to stdout.log for jobs from earlier
@@ -457,6 +498,7 @@ class JobRunner:
                 if time.monotonic() - self._scope_checked >= SCOPE_CHECK_SECONDS:
                     self._scope_checked = time.monotonic()
                     self.enforce_scope()
+                self.enforce_time_limit()
                 self._try_start_jobs()
             except Exception:
                 traceback.print_exc()
@@ -658,6 +700,9 @@ class JobRunner:
                 auth.clear_ended(session, engagement)
                 profile = session.get(AuthProfile, job.auth_profile_id)
                 reason = auth_start_reason(profile, engagement, job)
+                check_reason = "" if reason else auth.check_refused(session, engagement, profile)
+                if check_reason:
+                    reason = f"{profile.name}'s session check {profile.check_url}: {check_reason}"
                 if reason:
                     job.status = "failed"
                     job.finished_at = datetime.now()
@@ -788,6 +833,11 @@ class JobRunner:
                     if ok_at else f"{profile.name}'s session expired {window}: results may be unauthenticated"
                 note += (f" ({len(later)} finding{'' if len(later) == 1 else 's'} marked)." if later else ".")
             summary = f"{note} {summary}".strip()
+        elif monitor and monitor.no_answer and parse_status in ("ok", "empty", "partial"):
+            # The target went quiet during the scan, so a list of nothing found means little.
+            if parse_status == "ok":
+                parse_status = "partial"
+            summary = f"Not fully checked: {monitor.no_answer} {summary}"
         if stop_reason:
             summary = f"Stopped by RunBook. {stop_reason}. {summary}".strip()
         (folder / "findings.json").write_text(json.dumps({
@@ -800,7 +850,7 @@ class JobRunner:
             job.status = status
             job.exit_code = exit_code
             job.finished_at = datetime.now()
-            job.pid = None   # the tool has exited; no orphan to clean up
+            job.pid, job.pid_started = None, ""   # the tool has exited; no orphan to clean up
             job.parse_status = parse_status
             job.summary = summary
             if refused:
@@ -818,16 +868,29 @@ class JobRunner:
                                      after_session_expired=after))
             session.add_all(saved)
             session.commit()
+            notes = []
             if saved:
-                issues.attach(session, job.engagement_id, saved)
+                again = issues.attach(session, job.engagement_id, saved)
+                if again:
+                    notes.append(f"Needs triaging again: {', '.join(again)}, marked as false positive before, "
+                                 f"ha{'s' if len(again) == 1 else 've'} a different finding now.")
             if services:
                 self._save_services(session, job, services)
             if coverage and status == "finished" and ports_complete:
-                self._mark_gone(session, job, services, coverage)
+                quiet = self._mark_gone(session, job, services, coverage)
+                if quiet:
+                    job.parse_status = "partial"
+                    notes.append(f"Not checked: {len(quiet)} service(s) found before are on hosts that didn't answer "
+                                 f"this time ({', '.join(sorted({svc.host for svc in quiet})[:5])}). They may be "
+                                 "blocking this machine.")
+            if notes:
+                job.summary = " ".join([*notes, job.summary])
+                session.add(job)
+                session.commit()
             if probes:
                 self._save_probes(session, job, probes)
             log_activity(session, job.engagement_id, f"job {status}",
-                         f"Job #{job.id} {module.name} on {target}: exit {exit_code}. {summary}")
+                         f"Job #{job.id} {module.name} on {target}: exit {exit_code}. {job.summary}")
 
         self._save_or_fail(job_id, folder, save)
 
@@ -883,19 +946,33 @@ class JobRunner:
             with session_scope() as session:
                 job = session.get(Job, job_id)
                 if job:
-                    job.pid = proc.pid
+                    job.pid, job.pid_started = proc.pid, process_started(proc.pid)
                     session.add(job)
                     session.commit()
-            self._read_output(job_id, master, folder, raw_name, secret_pairs or [])
+            self._read_output(job_id, master, folder, raw_name, secret_pairs or [], proc)
             code = proc.wait()
             if job_id in self._stop_requested:
                 self._end(proc)      # not recorded as stopped until everything it started has gone
+            elif self._left_behind(proc):
+                # It exited, but something it started is still running, and may still be sending traffic.
+                self._emit(job_id, "[RunBook] The tool left something running. It has been stopped.")
+                self._end(proc)
             return code
         except BaseException:
             self._end(proc)
             raise
         finally:
             os.close(master)
+
+    @staticmethod
+    def _left_behind(proc: subprocess.Popen) -> bool:
+        """Has the tool exited and left something it started running? Helpers get a second to end by themselves."""
+        deadline = time.monotonic() + 1
+        while _group_alive(proc):
+            if time.monotonic() > deadline:
+                return True
+            time.sleep(0.05)
+        return False
 
     @staticmethod
     def _end(proc: subprocess.Popen) -> None:
@@ -909,8 +986,11 @@ class JobRunner:
             pass
 
     def _read_output(self, job_id: int, master: int, folder: Path, raw_name: str,
-                     secret_pairs: list[tuple[str, str]]) -> None:
-        """Copy the tool's output to the live view and stdout.log (and, untouched, to raw_name) until it ends."""
+                     secret_pairs: list[tuple[str, str]], proc: subprocess.Popen) -> None:
+        """Copy the tool's output to the live view and stdout.log (and, untouched, to raw_name) until it ends.
+        Something the tool started can keep the terminal open after it, so reading also stops DRAIN_SECONDS
+        after the tool itself has exited."""
+        deadline = None
         splitter = LineSplitter(secret_pairs)
         raw = (folder / raw_name).open("wb") if raw_name else None
         try:
@@ -929,6 +1009,12 @@ class JobRunner:
                         log.flush()
 
                 while True:
+                    if deadline is None and proc.poll() is not None:
+                        deadline = time.monotonic() + DRAIN_SECONDS
+                    if deadline is not None and time.monotonic() > deadline:
+                        break
+                    if not io_select.select([master], [], [], 0.5)[0]:
+                        continue
                     try:
                         data = os.read(master, 65536)
                     except OSError:
@@ -986,6 +1072,7 @@ class JobRunner:
             svc.job_id = job.id
             svc.name, svc.product, svc.version = data.name, data.product, data.version
             svc.tls, svc.url, svc.in_scope = data.tls, data.url, in_scope_flag
+            svc.addresses = ", ".join(data.addresses)
             svc.method = data.method
             svc.discovered_at = datetime.now()
             svc.gone_job = None
@@ -993,13 +1080,15 @@ class JobRunner:
         session.commit()
 
     @staticmethod
-    def _mark_gone(session, job: Job, found, coverage) -> None:
+    def _mark_gone(session, job: Job, found, coverage) -> list[Service]:
         """After a complete Nmap scan, mark the services it covered but didn't find open. coverage says which
-        ports it scanned and which hosts it couldn't reach (nothing is concluded about those)."""
+        ports it scanned and which hosts it couldn't reach. Nothing is concluded about those: their services are
+        returned, so the job can say they weren't checked."""
         try:
             scanned = parse_target(job.target)
         except ScopeError:
-            return
+            return []
+        quiet = []
         seen = {(s.host, s.port, s.protocol) for s in found}
         gone = []
         for svc in session.exec(select(Service).where(Service.engagement_id == job.engagement_id,
@@ -1008,8 +1097,11 @@ class JobRunner:
                 covered = matches(scanned, parse_target(svc.host))
             except ScopeError:
                 continue
-            if (covered and svc.host not in coverage.unreachable and coverage.covers(svc.protocol, svc.port)
-                    and (svc.host, svc.port, svc.protocol) not in seen):
+            if not covered or not coverage.covers(svc.protocol, svc.port):
+                continue
+            if svc.host in coverage.unreachable:
+                quiet.append(svc)
+            elif (svc.host, svc.port, svc.protocol) not in seen:
                 svc.gone_job = job.id
                 session.add(svc)
                 gone.append(f"{svc.host} {svc.port}/{svc.protocol}")
@@ -1018,6 +1110,7 @@ class JobRunner:
             log_activity(session, job.engagement_id, "services not seen", f"Job #{job.id} scanned but didn't find "
                          f"{len(gone)} port(s) that were open before: {', '.join(gone[:50])}"
                          + (f" and {len(gone) - 50} more" if len(gone) > 50 else ""))
+        return quiet
 
     @staticmethod
     def _save_probes(session, job: Job, probes) -> None:
@@ -1101,12 +1194,29 @@ class SessionMonitor:
         self.ok_at: datetime | None = None
         self.failed_at: datetime | None = None
         self.last_text = ""
+        self.no_answer = ""      # what to tell the tester when the target stopped answering the check
         self._done = threading.Event()
         self._thread: threading.Thread | None = None
 
+    def refused(self) -> str:
+        """Why the check mustn't be sent now: the scope or the dates may have changed since the job started."""
+        with session_scope() as session:
+            engagement = session.get(Engagement, self.profile.engagement_id)
+            return auth.check_refused(session, engagement, self.profile) if engagement else "The engagement was deleted"
+
     def check(self, when: str) -> bool | None:
+        reason = self.refused()
+        if reason:
+            self.last_text = reason
+            self.runner._emit(self.job_id, f"[session] {self.profile.name}: not checked. {reason}")
+            return None
         result = auth.run_check(self.profile, self.proxy)
         self.last_text = result.text
+        if result.ok is None and self.ok_at and not self.failed_at:
+            self.no_answer = (
+                f"the logged-in check got no answer after the scan (last answered {self.ok_at:%H:%M}), so the target may "
+                "have stopped responding." if when == "after" else
+                f"the target didn't answer the logged-in check at {result.at:%H:%M}, during the scan.")
         if result.ok:
             if not self.failed_at:
                 self.ok_at = result.at

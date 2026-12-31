@@ -73,6 +73,24 @@ class Response:
     def text(self) -> str:
         return self.body.decode("utf-8", errors="replace")
 
+    @property
+    def blocked(self) -> bool:
+        """An error page, a login wall or a block, not the page itself. Checking it says nothing about the site."""
+        return self.status in (401, 403, 429) or (self.status or 0) >= 500
+
+    @property
+    def throttled(self) -> bool:
+        """The site stopped answering properly part way through. Narrower than blocked: refusing a TRACE or a
+        foreign Origin with 403 or 501 is a good answer."""
+        return self.status in (429, 502, 503, 504)
+
+    @property
+    def unusable(self) -> str:
+        """Why this answer to a check decides nothing, or ""."""
+        if self.status is None:
+            return self.error
+        return f"the site answered {self.status}" if self.throttled else ""
+
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):   # report redirects, never follow them
@@ -187,6 +205,7 @@ class Results:
         self.inconclusive: list[dict] = []
         self.skipped: list[dict] = []
         self.passed: list[dict] = []
+        self.target_status: int | None = None      # what the target page itself answered
 
     def issue(self, *args, **kwargs) -> Issue:
         item = Issue(*args, **kwargs)
@@ -392,9 +411,9 @@ def check_cors(client: Client, pages: list[str], target: str, which: str, result
         reflected_any = False
         for kind, origin in origins:
             resp = client.send("GET", url, f"cors: {kind} origin", {"Origin": origin})
-            if resp.status is None:
+            if resp.unusable:
                 errors += 1
-                results.inconclusive_check("cors", url, resp.error, resp.number)
+                results.inconclusive_check("cors", url, resp.unusable, resp.number)
                 continue
             acao, acac = resp.header("Access-Control-Allow-Origin").strip(), resp.header("Access-Control-Allow-Credentials")
             creds = acac.strip().lower() == "true"
@@ -435,8 +454,8 @@ def check_cors(client: Client, pages: list[str], target: str, which: str, result
 
 def check_methods(client: Client, target: str, results: Results) -> None:
     resp = client.send("OPTIONS", target, "methods: OPTIONS")
-    if resp.status is None:
-        results.inconclusive_check("methods", target, resp.error, resp.number)
+    if resp.unusable:
+        results.inconclusive_check("methods", target, resp.unusable, resp.number)
     else:
         allow = resp.header("Allow") or resp.header("Public")
         if allow:
@@ -454,8 +473,8 @@ def check_methods(client: Client, target: str, results: Results) -> None:
             say(f"[methods] OPTIONS → {resp.status}, no Allow header")
     token = secrets.token_hex(8)
     resp = client.send("TRACE", target, "methods: TRACE", {"X-RunBook-Trace": token})
-    if resp.status is None:
-        results.inconclusive_check("methods", target, resp.error, resp.number)
+    if resp.unusable:
+        results.inconclusive_check("methods", target, resp.unusable, resp.number)
     elif resp.status == 200 and token in resp.text:
         echoed = [h for h in ("Cookie", "Authorization") if re.search(rf"^{h}:", resp.text, re.I | re.M)]
         title = "TRACE method enabled (request echoed" + (f", including the {' and '.join(echoed)} header" if echoed else "") + ")"
@@ -482,6 +501,10 @@ def check_redirect(client: Client, http_url: str, results: Results) -> None:
             results.inconclusive_check("redirect", http_url, resp.error, resp.number)
             say(f"[redirect] {http_url}: no response ({resp.error})")
         return
+    if resp.throttled:
+        results.inconclusive_check("redirect", http_url, resp.unusable, resp.number)
+        say(f"[redirect] {http_url}: {resp.unusable}")
+        return
     location = resp.header("Location")
     if 300 <= resp.status < 400 and location.lower().startswith("https://"):
         results.ok("redirect", f"{http_url} → {resp.status} {location}")
@@ -504,8 +527,8 @@ def check_host_header(client: Client, target: str, baseline: Response, results: 
     for header, marker, key, label in (("Host", HOST_MARKER, "host-header-reflected", "Host"),
                                        ("X-Forwarded-Host", FWD_MARKER, "forwarded-host-reflected", "X-Forwarded-Host")):
         resp = client.send("GET", target, f"hostheader: {header}", {header: marker})
-        if resp.status is None:
-            results.inconclusive_check("hostheader", target, resp.error, resp.number)
+        if resp.unusable:
+            results.inconclusive_check("hostheader", target, resp.unusable, resp.number)
             continue
         where = []
         if marker in resp.header("Location"):
@@ -531,8 +554,8 @@ def check_security_txt(client: Client, target: str, results: Results) -> None:
     for path in ("/.well-known/security.txt", "/security.txt"):
         resp = client.send("GET", root + path, "securitytxt")
         numbers.append(resp.number)
-        if resp.status is None:
-            results.inconclusive_check("securitytxt", root + path, resp.error, resp.number)
+        if resp.unusable:
+            results.inconclusive_check("securitytxt", root + path, resp.unusable, resp.number)
             return
         if resp.status == 200 and re.search(r"^\s*contact\s*:", resp.text, re.I | re.M):
             expires = re.search(r"^\s*expires\s*:\s*(\S+)", resp.text, re.I | re.M)
@@ -628,16 +651,31 @@ def main(argv=None) -> int:
                 say(f"Couldn't reach {target}: {resp.error}")
                 write_json(args, target, started, pages, client, results, status="unreachable", error=resp.error)
                 return 3
-            if resp.status is not None:
-                baseline.append((url, resp))
-            else:
+            if url == target:
+                results.target_status = resp.status
+            if resp.status is None:
                 results.inconclusive_check("page", url, resp.error, resp.number)
+            elif resp.blocked:
+                results.inconclusive_check("page", url, f"answered {resp.status}", resp.number)
+                say(f"[pages] {url} answered {resp.status}, so it isn't checked")
+            else:
+                baseline.append((url, resp))
+        if not baseline:
+            say(f"{target} answered {results.target_status}: nothing was checked")
+            write_json(args, target, started, pages, client, results, status="blocked",
+                       error=f"it answered {results.target_status}")
+            return 0
+        target_page = next((resp for url, resp in baseline if url == target), None)
+        if target_page is None:
+            for check in ("methods", "hostheader"):
+                if check in args.checks:
+                    results.skip(check, f"the target page answered {results.target_status}")
 
         if "cookies" in args.checks:
             check_cookies(baseline, https, results)
         if "cors" in args.checks:
             check_cors(client, [u for u, _ in baseline], target, args.cors_origins, results)
-        if "methods" in args.checks:
+        if "methods" in args.checks and target_page:
             check_methods(client, target, results)
         if "redirect" in args.checks:
             if not https:
@@ -647,8 +685,8 @@ def main(argv=None) -> int:
                 say("[redirect] skipped: http:// isn't in scope")
             else:
                 check_redirect(client, args.http_url, results)
-        if "hostheader" in args.checks:
-            check_host_header(client, target, baseline[0][1], results)
+        if "hostheader" in args.checks and target_page:
+            check_host_header(client, target, target_page, results)
         if "securitytxt" in args.checks:
             if urlsplit(target).path not in ("", "/"):
                 results.skip("securitytxt", "the target is beneath the site root, and the root isn't in scope")
@@ -665,7 +703,7 @@ def main(argv=None) -> int:
 def write_json(args, target, started, pages, client, results: Results, status="completed", error="") -> None:
     data = {
         "tool": "runbook-webcheck", "version": VERSION, "status": status, "error": error, "target": target,
-        "started": started.isoformat(timespec="seconds"), "finished": datetime.now().isoformat(timespec="seconds"),
+        "target_status": results.target_status, "started": started.isoformat(timespec="seconds"), "finished": datetime.now().isoformat(timespec="seconds"),
         "checks": args.checks, "pages": pages, "requests": client.count, "proxy": args.proxy,
         "headers": [f"{n}: «-H {n}»" for n, _ in args.headers],
         "issues": [i.as_dict() for i in results.issues], "inconclusive": results.inconclusive,

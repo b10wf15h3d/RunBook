@@ -322,7 +322,7 @@ def test_full_run_through_the_app(client, bad):
     assert wait_for(client, job_id, timeout=60) == "finished"
     page = client.get(f"/jobs/{job_id}").text
     # Port 80 on 127.0.0.1 has nothing listening, so the redirect check finds plain HTTP isn't offered.
-    assert "7 issues to rate · 3 pages" in page and "webcheck-requests.txt" in page
+    assert "7 issues to rate · the target answered 200 · 3 pages" in page and "webcheck-requests.txt" in page
     text = findings_text(client, eid)
     assert "CORS: any origin is trusted, with credentials (2 endpoints)" in text
     assert "TRACE method enabled" in text and "Cookie without security flags: session" not in text   # one source: own title

@@ -16,6 +16,17 @@
   <p class="set-desc">How many scans run at the same time, across <strong>different hosts</strong>. RunBook never runs two jobs against the same host at once, and a network sweep always runs on its own — so raising this only runs more different hosts in parallel, never hitting one target harder. Raise it on a powerful box; lower it for a small VPS or a fragile client network.</p>
 </section>
 
+<section class="card set-card">
+  <h2>Time limit</h2>
+  <div class="set-row">
+    <label class="conc-label">Stop a job after
+      <select id="time-limit" aria-label="How long a job may run">
+        {% for hours, text in time_limits.items() %}<option value="{{ hours }}"{{ ' selected' if hours == max_job_hours }}>{{ text }}</option>{% endfor %}
+      </select></label>
+  </div>
+  <p class="set-desc">A tool that hangs keeps its host busy, and other jobs for that host wait behind it. With a limit, RunBook stops it and keeps whatever it found, marked as partial. Slow scans, such as all ports with polite timing, can take many hours. Jobs already running count too.</p>
+</section>
+
 <p class="set-section">Appearance</p>
 <section class="card set-card">
   <h2>Display mode</h2>

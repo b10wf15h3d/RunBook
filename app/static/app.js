@@ -233,6 +233,15 @@
     } catch (e) { showError(concSelect, e.message); }
   });
 
+  // --- job time limit (Settings) -------------------------------------------------
+  const limitSelect = document.getElementById("time-limit");
+  if (limitSelect) limitSelect.addEventListener("change", async () => {
+    try {
+      await post("/settings/time-limit", { value: limitSelect.value });
+      clearError(limitSelect);
+    } catch (e) { showError(limitSelect, e.message); }
+  });
+
   // --- top-bar engagement switcher (bound here so the template carries no inline handler) ------
   const engSwitch = document.getElementById("engagement-switch");
   if (engSwitch) engSwitch.addEventListener("change", () => {
@@ -906,8 +915,8 @@
           await post("/engagements/" + bulkEngagement + "/findings/bulk", { ids, [field]: value });
           boxes.forEach((c) => show(c.closest("tr").querySelector("select." + field), value));
           clearError(sel);
-          saved("✓ " + (whole ? whole.issues : boxes.length) + " set to " + label);
           if (whole) { clear(); await refreshContent(); }     // pages other than this one changed too
+          saved("✓ " + (whole ? whole.issues : boxes.length) + " set to " + label);     // last: a refresh wipes it
         } catch (e) { showError(sel, "Not saved. " + e.message); }
       });
     };

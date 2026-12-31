@@ -11,7 +11,7 @@ def test_nmap_command_defaults():
     opts = nmap.resolve_options({})
     cmd = nmap.build_command("portal.example.test", opts, Context())
     assert cmd == ["nmap", "-sT", "-sV", "-sC", "-Pn", "-T3", "--top-ports", "1000",
-                   "-v", "--open",
+                   "-v",
                    "-oX", "nmap.xml", "-oN", "nmap.txt", "portal.example.test"]
     off = nmap.resolve_options({"scripts": "off"})
     assert "-sC" not in nmap.build_command("portal.example.test", off, Context())
@@ -103,10 +103,10 @@ def test_nuclei_command_safe_defaults():
     from modules.nuclei import module as nuclei
     opts = nuclei.resolve_options({})
     cmd = nuclei.build_command("https://a.test", opts, Context(proxy="http://127.0.0.1:8080"))
-    assert cmd == ["nuclei", "-u", "https://a.test", "-etags", "dos,intrusive,fuzz", "-rl", "10", "-ni",
+    assert cmd == ["nuclei", "-u", "https://a.test", "-etags", "dos,intrusive,fuzz,brute,default-login", "-rl", "10", "-ni",
                    "-proxy", "http://127.0.0.1:8080", "-duc", "-jle", "nuclei.jsonl"]
     opts = nuclei.resolve_options({"templates": "cve", "severity": "medium", "oob": "on", "intrusive": "include",
-                                   "rate": "50"})
+                                   "credentials": "include", "rate": "50"})
     cmd = nuclei.build_command("https://a.test", opts, Context())
     assert cmd == ["nuclei", "-u", "https://a.test", "-tags", "cve", "-s", "medium,high,critical,unknown",
                    "-rl", "50", "-duc", "-jle", "nuclei.jsonl"]
@@ -182,3 +182,10 @@ def test_httpx_command_uses_discovered_services_or_ports():
     assert httpx.build_command("a.test", opts, Context())[:5] == ["httpx-toolkit", "-u", "a.test", "-p", COMMON_PORTS]
     ports = httpx.resolve_options({"inputs": "ports"})
     assert httpx.build_command("a.test", ports, ctx)[:5] == ["httpx-toolkit", "-u", "a.test", "-p", COMMON_PORTS]
+
+
+def test_katana_asks_for_known_files_in_a_way_every_version_accepts():
+    """Katana 1.8 (Kali) refuses "robotstxt,sitemapxml" and stops before the crawl."""
+    from modules.katana import module as katana
+    cmd = katana.build_command("https://a.test", katana.resolve_options({}), Context())
+    assert cmd[cmd.index("-kf") + 1] == "all"

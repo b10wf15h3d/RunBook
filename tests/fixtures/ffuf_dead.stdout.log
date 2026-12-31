@@ -1,0 +1,8 @@
+[2026-12-30 23:17:01]  :: URL              : http://app.example.test:8199/FUZZ
+[2026-12-30 23:17:01]  :: Wordlist         : FUZZ: /usr/share/wordlists/raft-medium-directories.txt
+[2026-12-30 23:17:01] :: Progress: [0/4] :: Job [1/1] :: 0 req/sec :: Duration: [0:00:00] :: Errors: 0 ::
+[2026-12-30 23:17:01] :: Progress: [1/4] :: Job [1/1] :: 0 req/sec :: Duration: [0:00:00] :: Errors: 1 ::
+[2026-12-30 23:17:01] :: Progress: [2/4] :: Job [1/1] :: 0 req/sec :: Duration: [0:00:00] :: Errors: 2 ::
+[2026-12-30 23:17:01] :: Progress: [3/4] :: Job [1/1] :: 0 req/sec :: Duration: [0:00:00] :: Errors: 3 ::
+[2026-12-30 23:17:01] :: Progress: [4/4] :: Job [1/1] :: 0 req/sec :: Duration: [0:00:00] :: Errors: 4 ::
+[2026-12-30 23:17:01] :: Progress: [4/4] :: Job [1/1] :: 0 req/sec :: Duration: [0:00:00] :: Errors: 4 ::

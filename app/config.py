@@ -30,6 +30,9 @@ class Settings:
     # is never hit harder on any one target. This is the boot default; it can be changed live from the
     # Jobs tab (the UI value is stored in the database and takes precedence). See app/jobs.py.
     max_concurrent_jobs: int = 3
+    # Hours any job may run before RunBook stops it, so a stuck tool doesn't hold its host for ever. 0: no limit.
+    # Set on the Settings page and kept in the database.
+    max_job_hours: int = 0
 
 
 def _resolve(value: str, base: Path) -> Path:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -99,11 +100,25 @@ class FfufModule(Module):
     def input_files(self, opts: dict[str, str]) -> list[str]:
         return [opts["wordlist"]]
 
+    def request_errors(self, folder: Path) -> tuple[int, int]:
+        """(requests sent, requests that got no answer), from ffuf's progress lines. ffuf counts an unanswered
+        request as an error, carries on, and exits as if all was well. A recursive job starts the counts again,
+        so each job's last line is added up."""
+        sent = errors = 0
+        last = (0, 0)
+        for done, failed in re.findall(r"Progress: \[(\d+)/\d+\].*?Errors: (\d+)", self.console(folder)):
+            now = (int(done), int(failed))
+            if now[0] < last[0]:
+                sent, errors = sent + last[0], errors + last[1]
+            last = now
+        return sent + last[0], errors + last[1]
+
     def partial_reason(self, folder: Path) -> str:
-        log = folder / "stdout.log"
-        if log.exists() and "Maximum running time" in log.read_text(encoding="utf-8", errors="replace"):
+        if "Maximum running time" in self.console(folder):
             return "ffuf reached its time limit before finishing the wordlist"
-        return ""
+        sent, errors = self.request_errors(folder)
+        # When none did, parse() says nothing was tested, which is more than "partial"
+        return f"{errors:,} of {sent:,} requests got no answer" if 0 < errors < sent else ""
 
     def parse(self, folder: Path, target: str) -> ParseResult:
         path = folder / "ffuf.json"
@@ -120,7 +135,11 @@ class FfufModule(Module):
 
         results = [r for r in data["results"] if isinstance(r, dict) and r.get("url")]
         if not results:
-            # ffuf writes the file when it finishes, so an empty list means it completed and matched nothing.
+            sent, errors = self.request_errors(folder)
+            if errors and errors >= sent:
+                return ParseResult("empty", f"Nothing was tested: none of the {sent:,} requests got an answer. "
+                                            "The target may be down, or blocking this machine.")
+            # ffuf writes the file when it finishes, so otherwise an empty list means nothing matched.
             return ParseResult("ok", "No paths matched")
 
         findings: list[FindingData] = []
