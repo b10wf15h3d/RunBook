@@ -44,9 +44,10 @@ jobs:
           nuclei -update-templates -silent
           wpscan --update || true
       - name: Show what Kali ships
+        continue-on-error: true
         run: |
           dpkg-query -W nmap joomscan katana nuclei nikto wpscan httpx-toolkit feroxbuster ffuf whatweb wafw00f
-          echo "--- nmap"; head -c 600 /usr/bin/nmap | strings; ls -l /usr/bin/nmap /usr/lib/nmap/nmap || true
+          echo "--- nmap"; head -c 400 /usr/bin/nmap | tr -cd '[:print:]\n'; echo; ls -l /usr/bin/nmap /usr/lib/nmap/nmap || true
           getcap -r /usr/bin/nmap /usr/lib/nmap || true
           grep -n -i "cap" /var/lib/dpkg/info/nmap.postinst || echo "nmap's postinst sets no capabilities"
           echo "--- joomscan"; grep -rn "report" /usr/share/joomscan/core/header.pl || true
