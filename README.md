@@ -486,7 +486,7 @@ sudo rm /etc/sudoers.d/runbook-installs
 
 ### UDP and SYN scans
 
-UDP (`-sU`) and SYN (`-sS`) scans need raw sockets, which normally means root. The better way is to give the nmap program just the network capabilities it needs. **Current Kali already does**, so there's usually nothing to do: its `/usr/bin/nmap` is a script that starts `/usr/lib/nmap/nmap`, which has them.
+UDP (`-sU`) and SYN (`-sS`) scans need raw sockets, which normally means root. The better way is to give the nmap program just the network capabilities it needs. **Current Kali already does**, so there's usually nothing to do: its `/usr/bin/nmap` is a script that starts `/usr/lib/nmap/nmap`, which has them. Only a minimal system without the `libcap2-bin` package misses out.
 
 RunBook finds out by trying a UDP scan of one port on this machine. If that fails, `setup.sh` offers to set the capabilities, and Tool check has a **Set capabilities** button. By hand, on a system where `/usr/bin/nmap` is the program itself:
 

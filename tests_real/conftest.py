@@ -68,8 +68,8 @@ def serve():
     """serve(answer, host) -> server. answer(path) -> (status, headers, body). server.seen lists every request."""
     servers = []
 
-    def start(answer, host="127.0.0.1"):
-        server = Server((host, 0), Handler)
+    def start(answer, host="127.0.0.1", port=0):
+        server = Server((host, port), Handler)
         server.answer, server.seen = answer, []
         server.url = f"http://{host}:{server.server_address[1]}"
         threading.Thread(target=server.serve_forever, daemon=True).start()

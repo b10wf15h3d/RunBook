@@ -243,6 +243,7 @@ if [[ -n $NMAP_BIN ]] && (( EUID != 0 )); then
       [[ $answer =~ ^[Yy]$ ]] && set_caps=1
     fi
     if (( set_caps )); then
+      [[ -x $SETCAP ]] || apt_install libcap2-bin      # has setcap; a minimal system may not
       if sudo "$SETCAP" "$CAPS" "$NMAP_BIN" && raw_scans_work; then ok "nmap capabilities set ($NMAP_BIN)"
       else warn "couldn't set nmap's capabilities. Try: sudo setcap $CAPS $NMAP_BIN"; fi
     else

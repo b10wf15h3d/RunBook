@@ -182,3 +182,10 @@ def test_httpx_command_uses_discovered_services_or_ports():
     assert httpx.build_command("a.test", opts, Context())[:5] == ["httpx-toolkit", "-u", "a.test", "-p", COMMON_PORTS]
     ports = httpx.resolve_options({"inputs": "ports"})
     assert httpx.build_command("a.test", ports, ctx)[:5] == ["httpx-toolkit", "-u", "a.test", "-p", COMMON_PORTS]
+
+
+def test_katana_asks_for_known_files_in_a_way_every_version_accepts():
+    """Katana 1.8 (Kali) refuses "robotstxt,sitemapxml" and stops before the crawl."""
+    from modules.katana import module as katana
+    cmd = katana.build_command("https://a.test", katana.resolve_options({}), Context())
+    assert cmd[cmd.index("-kf") + 1] == "all"

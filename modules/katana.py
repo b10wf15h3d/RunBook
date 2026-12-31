@@ -78,7 +78,7 @@ class KatanaModule(Module):
         if opts["js"] == "on":
             cmd.append("-jc")
         if opts["known"] == "on":
-            cmd += ["-kf", "robotstxt,sitemapxml"]
+            cmd += ["-kf", "all"]         # robots.txt and sitemap.xml. Katana 1.8 refuses the two names as a list
         if opts["mode"] == "headless":
             cmd.append("-hl")
         cmd += ["-rl", opts["rate"], "-ct", opts["duration"]]

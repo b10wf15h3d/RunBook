@@ -1,11 +1,11 @@
 """Do the real tools stay in scope, and does RunBook read them truthfully when a target is dead or blocking?
 
-A check marked xfail is a fault that's known and not fixed yet. When strict is on and the fault goes away, the check
-fails, so the mark is taken off."""
+An expected failure (xfail) is a fault that's known and not fixed yet, listed with verdict()."""
 import re
 import shutil
 import socket
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -13,57 +13,96 @@ import pytest
 from app.registry import all_modules, load_modules
 from app.toolcheck import check_tool
 from conftest import ALL, SECRET, need, run_tool
+from modules.base import Context
 
 ROOT = Path(__file__).resolve().parent.parent
 load_modules()
 WEB = [m.id for m in all_modules() if m.target_type == "url" and not m.cms and m.id != "testssl"]
+CMS = [m.id for m in all_modules() if m.cms]
 SERVICES = [m.id for m in all_modules() if m.target_type == "service" and not m.sweep]
 
 
-def known(ids, marks):
-    """The modules, with xfail on those that have a fault that's known: {id: (reason, strict)}"""
-    return [pytest.param(i, marks=pytest.mark.xfail(reason=marks[i][0], strict=marks[i][1], raises=AssertionError)) if i in marks else i for i in ids]
-
-
 def reached(site, folder):
-    """Not an assertion, so an expected failure can't hide a tool that did nothing."""
     if not site.seen:
         console = (folder / "stdout.log").read_text(errors="replace")[-1500:]
         pytest.fail(f"the tool never reached the target. Its output ends:\n{console}")
 
 
-FOLLOWS = "follows a redirect to another host by default"
-LEAVES_PATH = "requests paths outside the target's own"
-NIKTO_ROOT = LEAVES_PATH + ": / once, and its path traversal tests"
+def verdict(module_id, problem, known):
+    """problem: what went wrong, or "". known: {module id: (why, always)} for faults that aren't fixed yet. One that
+    always happens has to happen, so the entry is taken out when it's fixed."""
+    why, always = known.get(module_id, ("", False))
+    if problem and why:
+        pytest.xfail(f"{why}: {problem}")
+    assert not problem, problem
+    assert not always, "this fault is fixed: take it out of the list"
 
 
-@pytest.mark.parametrize("module_id", known(WEB, {
-    "whatweb": (FOLLOWS, True), "shcheck": (FOLLOWS, True), "wafw00f": (FOLLOWS, True),
-    "nuclei": ("some templates follow redirects anywhere", False)}))
+@pytest.mark.parametrize("module_id", WEB + CMS)
 def test_a_redirect_to_another_host_is_not_followed(module_id, serve, tmp_path):
     module = need(module_id)
     elsewhere = serve(lambda path: (200, {}, "not in scope"), host="127.0.0.2")
     site = serve(lambda path: (302, {"Location": f"{elsewhere.url}/login"}, ""))
     run_tool(module, site.url, tmp_path, login=True)
     reached(site, tmp_path)
-    assert not elsewhere.seen, f"{len(elsewhere.seen)} request(s), with the session: {SECRET in str(elsewhere.seen)}"
+    problem = ""
+    if elsewhere.seen:
+        problem = (f"{len(elsewhere.seen)} request(s) to a host out of scope, "
+                   f"{'WITH' if SECRET in str(elsewhere.seen) else 'without'} the session")
+    verdict(module_id, problem, {
+        "whatweb": ("follows redirects by default", True), "shcheck": ("follows redirects by default", True),
+        "wafw00f": ("follows redirects by default", True), "nuclei": ("some templates follow redirects anywhere", False),
+        "droopescan": ("follows redirects whatever it's told", False), "joomscan": ("follows redirects", False)})
 
 
-@pytest.mark.parametrize("module_id", known(WEB, {
-    "feroxbuster": (LEAVES_PATH, True), "nuclei": (LEAVES_PATH, False), "katana": (LEAVES_PATH + " (robots.txt)", False),
-    "nikto": (NIKTO_ROOT, False)}))
+@pytest.mark.parametrize("module_id", WEB)
 def test_only_the_path_in_scope_is_requested(module_id, serve, tmp_path):
     module = need(module_id)
     page = '<a href="/admin/panel">a</a> <a href="/shop/cart">b</a> <script src="/static/app.js"></script>'
     site = serve(lambda path: (200, {"Content-Type": "text/html"}, page) if path.split("?")[0].rstrip("/") in ("/shop", "/shop/cart")
                  else (404, {}, "no"))
     run_tool(module, f"{site.url}/shop", tmp_path)
-    outside = {path for _, path, _ in site.seen if not re.match(r"/shop([/?]|$)", path)}
     reached(site, tmp_path)
-    assert not outside, sorted(outside)[:10]
+    outside = sorted({path for _, path, _ in site.seen if not re.match(r"/shop([/?]|$)", path)})
+    verdict(module_id, f"{len(outside)} path(s), such as {', '.join(outside[:5])}" if outside else "", {
+        "feroxbuster": ("follows links to other paths", True), "nuclei": ("some templates request the site's root", False),
+        "katana": ("asks for robots.txt and sitemap.xml at the site's root", False),
+        "nikto": ("requests / once, and its path traversal tests climb out", False)})
 
 
-@pytest.mark.parametrize("module_id", WEB)
+def test_nuclei_only_connects_to_the_port_in_scope(serve, tmp_path):
+    """The default run includes network templates, which name ports of their own. Only those are run here, for time."""
+    module = need("nuclei")
+    ports, hits = (21, 22, 25, 3306, 6379), []
+    try:
+        site = serve(lambda path: (200, {}, "ok"), port=80)
+        listeners = [socket.create_server(("127.0.0.1", port)) for port in ports]
+    except OSError as exc:
+        (pytest.fail if ALL else pytest.skip)(f"needs ports 80 and {ports}: {exc}")
+
+    def listen(server):
+        while True:
+            try:
+                connection, _ = server.accept()
+            except OSError:
+                return
+            hits.append(server.getsockname()[1])
+            connection.close()
+    for server in listeners:
+        threading.Thread(target=listen, args=(server,), daemon=True).start()
+    command = module.build_command("http://127.0.0.1/shop", module.resolve_options({"rate": "150"}), Context())
+    try:
+        subprocess.run(command + ["-type", "tcp"], cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True, timeout=240)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        for server in listeners:
+            server.close()
+    verdict("nuclei", f"connected to port(s) {sorted(set(hits))}" if hits else "",
+            {"nuclei": ("network templates use the ports they name", False)})
+
+
+@pytest.mark.parametrize("module_id", WEB + CMS)
 def test_a_dead_target_is_never_a_full_result(module_id, tmp_path):
     module = need(module_id)
     with socket.socket() as sock:         # a port that was free a moment ago: nothing answers on it
@@ -88,14 +127,14 @@ def test_a_closed_service_is_never_a_full_result(module_id, tmp_path, monkeypatc
     assert result.status != "ok", result.summary
 
 
-@pytest.mark.parametrize("module_id", known(["webcheck", "ffuf", "wafw00f"], {
-    "ffuf": ("an error on every path looks like no path matching", False),
-    "wafw00f": ("a site that is down behind a proxy looks like no WAF", False)}))
+@pytest.mark.parametrize("module_id", ["webcheck", "ffuf", "wafw00f"])
 def test_a_site_that_only_answers_503_is_not_clean(module_id, serve, tmp_path):
     module = need(module_id)
     site = serve(lambda path: (503, {}, "Service Unavailable"))
     result = run_tool(module, site.url, tmp_path)
-    assert result.status != "ok", result.summary
+    verdict(module_id, f"says {result.summary!r}" if result.status == "ok" else "", {
+        "ffuf": ("an error on every path looks like no path matching", False),
+        "wafw00f": ("a site that is down looks like no WAF", False)})
 
 
 def iptables(action, address):
