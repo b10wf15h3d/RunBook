@@ -22,7 +22,14 @@ SERVICES = [m.id for m in all_modules() if m.target_type == "service" and not m.
 
 def known(ids, marks):
     """The modules, with xfail on those that have a fault that's known: {id: (reason, strict)}"""
-    return [pytest.param(i, marks=pytest.mark.xfail(reason=marks[i][0], strict=marks[i][1])) if i in marks else i for i in ids]
+    return [pytest.param(i, marks=pytest.mark.xfail(reason=marks[i][0], strict=marks[i][1], raises=AssertionError)) if i in marks else i for i in ids]
+
+
+def reached(site, folder):
+    """Not an assertion, so an expected failure can't hide a tool that did nothing."""
+    if not site.seen:
+        console = (folder / "stdout.log").read_text(errors="replace")[-1500:]
+        pytest.fail(f"the tool never reached the target. Its output ends:\n{console}")
 
 
 FOLLOWS = "follows a redirect to another host by default"
@@ -38,7 +45,7 @@ def test_a_redirect_to_another_host_is_not_followed(module_id, serve, tmp_path):
     elsewhere = serve(lambda path: (200, {}, "not in scope"), host="127.0.0.2")
     site = serve(lambda path: (302, {"Location": f"{elsewhere.url}/login"}, ""))
     run_tool(module, site.url, tmp_path, login=True)
-    assert site.seen, "the tool never reached the target"
+    reached(site, tmp_path)
     assert not elsewhere.seen, f"{len(elsewhere.seen)} request(s), with the session: {SECRET in str(elsewhere.seen)}"
 
 
@@ -52,7 +59,8 @@ def test_only_the_path_in_scope_is_requested(module_id, serve, tmp_path):
                  else (404, {}, "no"))
     run_tool(module, f"{site.url}/shop", tmp_path)
     outside = {path for _, path, _ in site.seen if not re.match(r"/shop([/?]|$)", path)}
-    assert site.seen and not outside, sorted(outside)[:10]
+    reached(site, tmp_path)
+    assert not outside, sorted(outside)[:10]
 
 
 @pytest.mark.parametrize("module_id", WEB)
