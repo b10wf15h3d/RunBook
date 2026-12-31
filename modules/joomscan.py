@@ -66,8 +66,8 @@ class JoomscanModule(Module):
     supports_proxy = True
     order = 52
     apt_package = "joomscan"
-    stdout_file = "joomscan.out"     # joomscan's own reports go to its install folder, so -nr and keep the output
-    expected_flags = ("--url", "--no-report", "--enumerate-components", "--random-agent", "--proxy")
+    stdout_file = "joomscan.out"     # joomscan's own reports go to its install folder, so keep the output instead
+    expected_flags = ("--url", "--enumerate-components", "--random-agent", "--proxy")
     version_pattern = r"Version"
     no_targets_text = ("Run WhatWeb or httpx on your web targets first. JoomScan is offered the in-scope web targets "
                        "where either of them detected Joomla.")
@@ -91,7 +91,9 @@ class JoomscanModule(Module):
         ]
 
     def build_command(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
-        cmd = ["joomscan", "--url", target, "--no-report"]
+        # Not --no-report: Kali's 0.0.7 doesn't have it. Its report goes in joomscan's install folder, which a normal
+        # user can't write to, and says nothing that isn't in its output.
+        cmd = ["joomscan", "--url", target]
         if opts["components"] == "on":
             cmd.append("--enumerate-components")
         if opts["agent"] == "random":

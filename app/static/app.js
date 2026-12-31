@@ -915,8 +915,8 @@
           await post("/engagements/" + bulkEngagement + "/findings/bulk", { ids, [field]: value });
           boxes.forEach((c) => show(c.closest("tr").querySelector("select." + field), value));
           clearError(sel);
-          saved("✓ " + (whole ? whole.issues : boxes.length) + " set to " + label);
           if (whole) { clear(); await refreshContent(); }     // pages other than this one changed too
+          saved("✓ " + (whole ? whole.issues : boxes.length) + " set to " + label);     // last: a refresh wipes it
         } catch (e) { showError(sel, "Not saved. " + e.message); }
       });
     };

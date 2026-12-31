@@ -52,7 +52,8 @@ def test_a_redirect_to_another_host_is_not_followed(module_id, serve, tmp_path):
     verdict(module_id, problem, {
         "whatweb": ("follows redirects by default", True), "shcheck": ("follows redirects by default", True),
         "wafw00f": ("follows redirects by default", True), "nuclei": ("some templates follow redirects anywhere", False),
-        "droopescan": ("follows redirects whatever it's told", False), "joomscan": ("follows redirects", False)})
+        "droopescan": ("follows redirects whatever it's told", False), "joomscan": ("follows redirects", False),
+        "katana": ("requests the page it's redirected to", False), "wpscan": ("requests the page it's redirected to", False)})
 
 
 @pytest.mark.parametrize("module_id", WEB)

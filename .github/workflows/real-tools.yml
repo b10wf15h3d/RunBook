@@ -49,11 +49,6 @@ jobs:
           dpkg-query -W nmap joomscan katana nuclei nikto wpscan httpx-toolkit feroxbuster ffuf whatweb wafw00f
           echo "--- nmap"; head -c 400 /usr/bin/nmap | tr -cd '[:print:]\n'; echo; ls -l /usr/bin/nmap /usr/lib/nmap/nmap || true
           getcap -r /usr/lib/nmap || true
-          echo "--- joomscan"; ls -l $(which joomscan); joomscan --help 2>&1 | grep -- "--" || true
-          mkdir -p /tmp/j/administrator && echo '<meta name="generator" content="Joomla!">' > /tmp/j/index.html
-          (cd /tmp/j && python3 -m http.server 8999 --bind 127.0.0.1 >/dev/null 2>&1 & echo $! > /tmp/j.pid); sleep 2
-          runuser -u nobody -- joomscan --url http://127.0.0.1:8999 --no-report 2>&1 | head -80 || true
-          kill $(cat /tmp/j.pid) || true
       - name: Install RunBook
         run: python3 -m venv .venv && .venv/bin/pip install -q -r requirements-dev.txt
       - name: Run the checks

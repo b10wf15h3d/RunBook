@@ -541,9 +541,9 @@ Choose the type when you create the engagement. Tools are grouped on the Run tab
 
 > **RunBook checks the target, not every request a tool makes.** These can still go outside the scope:
 >
-> - WhatWeb, shcheck and wafw00f follow a redirect to another host unless you choose not to in their options. WhatWeb and shcheck send an authentication profile's headers there too. droopescan follows redirects whatever you choose.
+> - WhatWeb, shcheck and wafw00f follow a redirect to another host unless you choose not to in their options. WhatWeb and shcheck send an authentication profile's headers there too. droopescan and JoomScan follow redirects whatever you choose, and so do some of Nuclei's templates. Katana and WPScan made a few requests to the other host in RunBook's checks too.
 > - Feroxbuster follows links to other paths on the same host, even when the scope is one path.
-> - Nuclei has templates that request the site's root, or connect to other ports on the host.
+> - Nuclei requests the site's root, and **connects to other ports on the host**, such as 21, 22, 25, 3306 and 6379, even when the scope is one URL.
 > - Nikto requests the site's root once, and its path traversal tests climb out of the path you gave it.
 > - httpx follows redirects anywhere with *Follow all*, and its screenshots load whatever the page loads.
 >
@@ -866,7 +866,7 @@ Everything RunBook knows is in two places: its database (`runbook.db`) and the e
   - **Known vulnerabilities**: droopescan reports versions, modules, themes and interesting URLs, but not vulnerabilities. The job summary reminds you to check the version against the CMS's security advisories.
   - The defaults are the 100 most common module names and one thread.
   - **Install**: it isn't packaged for Kali, and its last release imports two modules that Python 3.12 removed (`imp` and `distutils`). `setup.sh` and the Install button run `pipx install droopescan` and then `pipx inject droopescan zombie-imp setuptools`, which put them back in droopescan's own environment.
-- **JoomScan** (OWASP) runs with `--no-report`, because the Kali package writes its reports inside its install folder. RunBook saves its terminal output as `joomscan.out` and reads it.
+- **JoomScan** (OWASP) writes its own reports inside its install folder, which a normal user can't write to on Kali. RunBook doesn't use them: it saves the terminal output as `joomscan.out` and reads it.
   - **Reading results**: JoomScan prints a result in yellow and "nothing found" in red. RunBook reads the colours, and falls back to JoomScan's own "not found" messages if there are no colours.
   - **Known core vulnerabilities** are matched on the detected version alone, by a list JoomScan last updated in 2018. So each one is *unrated*, with a note to confirm it.
   - **Other unrated findings**: directory listing, backup, log and config files, debug mode, full path disclosure and user registration. The version, admin page, robots.txt, firewall and components are *info*.
