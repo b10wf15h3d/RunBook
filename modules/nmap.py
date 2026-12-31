@@ -1,6 +1,7 @@
 """Nmap: port and service discovery. Web services it finds become targets for the web modules."""
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import shutil
@@ -72,9 +73,35 @@ def scripts_of(element) -> list[tuple[str, str]]:
 
 
 def nmap_path() -> str:
-    """The real nmap binary (capabilities are set on the file itself, not on a symlink)."""
+    """The real nmap binary: capabilities are set on the program itself, not on a symlink or a script. Kali's
+    /usr/bin/nmap is a script that starts /usr/lib/nmap/nmap."""
     found = shutil.which("nmap")
-    return os.path.realpath(found) if found else ""
+    path = os.path.realpath(found) if found else ""
+    try:
+        with open(path, "rb") as fh:
+            start = fh.read(4096)
+    except OSError:
+        return path
+    if start.startswith(b"#!"):
+        for name in re.findall(rb"(?<![\w./-])/[\w./+-]*/nmap(?![\w./-])", start.split(b"\n", 1)[-1]):
+            program = os.path.realpath(name.decode())
+            if program != path and os.access(program, os.X_OK) and os.path.isfile(program):
+                return program
+    return path
+
+
+# A UDP scan of one local port. It fails at once when nmap can't open a raw socket.
+RAW_TEST = ["nmap", "--privileged", "-sU", "-Pn", "-n", "-p", "9", "127.0.0.1"]
+RAW_CACHE_SECONDS = 600
+
+
+def _file_id(path: str) -> tuple:
+    """Changes when a file is replaced (an nmap update) or its capabilities are changed."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return ()
+    return info.st_ino, info.st_mtime_ns, info.st_ctime_ns
 
 
 def clear_raw_cache() -> None:
@@ -86,20 +113,20 @@ def clear_sudo_cache() -> None:
 
 
 def raw_sockets_available() -> bool:
-    """Can nmap open raw sockets: running as root, or nmap has the capabilities? Cached for 30 seconds."""
+    """Can nmap open raw sockets: running as root, or nmap has the capabilities? Found out by trying it, because
+    where the capabilities are set differs between systems. Kept until nmap changes, or Recheck in Tool check."""
     if os.geteuid() == 0:
         return True
-    if _raw_cache["value"] is not None and time.time() - _raw_cache["at"] < 30:
+    program = _file_id(nmap_path())
+    if (_raw_cache["value"] is not None and _raw_cache.get("program", program) == program
+            and time.time() - _raw_cache["at"] < RAW_CACHE_SECONDS):
         return _raw_cache["value"]
-    value = False
-    path, getcap = nmap_path(), shutil.which("getcap") or "/usr/sbin/getcap"
-    if path and os.path.exists(getcap):
-        try:
-            out = subprocess.run([getcap, path], capture_output=True, text=True, timeout=10).stdout
-            value = "cap_net_raw" in out and "cap_net_admin" in out
-        except (OSError, subprocess.TimeoutExpired):
-            value = False
-    _raw_cache.update(at=time.time(), value=value)
+    try:
+        value = bool(program) and subprocess.run(RAW_TEST, capture_output=True, stdin=subprocess.DEVNULL,
+                                                 timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        value = False
+    _raw_cache.update(at=time.time(), value=value, program=program)
     return value
 
 
@@ -171,7 +198,7 @@ class NmapModule(Module):
     supports_proxy = False
     order = 10
     apt_package = "nmap"
-    expected_flags = ("-sT", "-sS", "-sV", "-sC", "-Pn", "--top-ports", "--open", "-v", "-oX", "-oN", "--privileged")
+    expected_flags = ("-sT", "-sS", "-sV", "-sC", "-Pn", "--top-ports", "-v", "-oX", "-oN", "--privileged")
     xml_file, text_file = "nmap.xml", "nmap.txt"
 
     def help_command(self) -> list[str]:
@@ -197,6 +224,11 @@ class NmapModule(Module):
                 Choice("skip", "Skip ping (-Pn)"),
                 Choice("ping", "Ping first"),
             ], default="skip"),
+            Option("addresses", "Addresses of a hostname", [
+                Choice("first", "The first only"),
+                Choice("all", "All of them (--resolve-all)"),
+            ], default="first", help="A name can have several addresses, each a different server. With the first only, "
+                                     "the job lists the ones it left out. Check they're all in scope before scanning them."),
             Option("timing", "Timing", [
                 Choice("T2", "Polite (-T2)"),
                 Choice("T3", "Normal (-T3)"),
@@ -220,6 +252,8 @@ class NmapModule(Module):
         if opts["ping"] == "skip":
             cmd.append("-Pn")
         cmd += ipv6_args(target)
+        if opts["addresses"] == "all" and _is_name(target):
+            cmd.append("--resolve-all")
         cmd.append(f"-{opts['timing']}")
         if opts["ports"] == "web":
             cmd += ["-p", WEB_PORTS]
@@ -227,7 +261,8 @@ class NmapModule(Module):
             cmd.append("-p-")
         else:
             cmd += ["--top-ports", "1000"]
-        cmd += PROGRESS + ["--open", "-oX", "nmap.xml", "-oN", "nmap.txt", target]
+        # Not --open: it leaves out the filtered ports, which are what shows that a host never answered.
+        cmd += PROGRESS + ["-oX", "nmap.xml", "-oN", "nmap.txt", target]
         return cmd
 
     def notes(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
@@ -272,17 +307,26 @@ class NmapModule(Module):
         if not problem and totals is not None and totals.get("up") == "0":
             warning = re.search(r"Failed to resolve [^\n]*|WARNING: No targets [^\n]*", self.console(folder))
             why = (f" Nmap said: {warning[0].strip()}" if warning else "" if totals.get("total") == "0" else
-                   " No host answered Nmap's ping. If you know it's up, choose \"Skip host discovery\".")
+                   " No host answered Nmap's ping. If you know it's up, choose \"Skip ping (-Pn)\".")
             return ParseResult("empty", f"No hosts were scanned, so nothing was tested.{why}")
         no_response: list[str] = []   # UDP ports that didn't answer: open|filtered
         issues = 0                    # issues flagged from default script output
 
         findings: list[FindingData] = []
         services: list[ServiceData] = []
+        by_port: dict[tuple, ServiceData] = {}
+        addresses_of: dict[str, set[str]] = {}      # the addresses each name was scanned on
+        for host in root.findall("host"):
+            name, _, address = _host_label(host).partition(" (")
+            addresses_of.setdefault(name, set()).add(address or name)
+        silent: list[str] = []        # scanned with -Pn, and nothing at all came back
         hosts_up = 0
         for host in root.findall("host"):
             status = host.find("status")
             if status is not None and status.get("state") != "up":
+                continue
+            if not _answered(host) and (status is None or status.get("reason") == "user-set"):
+                silent.append(_host_label(host))
                 continue
             hosts_up += 1
             address = ""
@@ -290,15 +334,10 @@ class NmapModule(Module):
                 if addr.get("addrtype") in ("ipv4", "ipv6"):
                     address = addr.get("addr", "")
                     break
-            user_name = ""
-            ptr_name = ""
-            for hn in host.findall("hostnames/hostname"):
-                if hn.get("type") == "user" and not user_name:
-                    user_name = hn.get("name", "")
-                elif not ptr_name:
-                    ptr_name = hn.get("name", "")
+            user_name = next((hn.get("name", "") for hn in host.findall("hostnames/hostname")
+                              if hn.get("type") == "user"), "")
             display = (user_name or address).lower()
-            label = f"{display} ({address})" if user_name and address and user_name != address else display
+            label = _host_label(host)
 
             for port in host.findall("ports/port"):
                 state = port.find("state")
@@ -328,7 +367,15 @@ class NmapModule(Module):
                     host_part = f"[{display}]" if ":" in display else display
                     default = (scheme == "http" and portid == 80) or (scheme == "https" and portid == 443)
                     url = f"{scheme}://{host_part}" + ("" if default else f":{portid}")
-                services.append(ServiceData(display, portid, protocol, name, product, version, tls, url, method))
+                # With --resolve-all, several addresses share one name. Tools are given name:port, so that's one
+                # service, which records every address it was found on.
+                same = by_port.get((display, portid, protocol))
+                if same is None:
+                    same = by_port[(display, portid, protocol)] = ServiceData(
+                        display, portid, protocol, name, product, version, tls, url, method=method)
+                    services.append(same)
+                if address and address not in same.addresses and len(addresses_of.get(display, ())) > 1:
+                    same.addresses.append(address)
                 detail = " ".join(p for p in (product, version, f"({extra})" if extra else "") if p)
                 scripts = scripts_of(port)
                 if scripts:
@@ -357,14 +404,21 @@ class NmapModule(Module):
                         findings.append(FindingData(title=title, severity="unrated", target=label,
                                                     detail=f"Nmap script {sid}:\n{out}", raw_file=self.text_file))
 
-        # With --open, Nmap leaves out hosts that had no open ports, so count hosts from its run statistics.
+        # Nmap leaves out hosts with nothing to say about them, so count hosts from its run statistics.
         stats = root.find("runstats/hosts")
         if stats is not None and str(stats.get("up", "")).isdigit():
-            hosts_up = int(stats.get("up"))
+            hosts_up = max(hosts_up, int(stats.get("up")) - len(silent))
         web = sum(1 for s in services if s.url)
         if problem:
-            hosts_up = len(root.findall("host"))
+            hosts_up = len(root.findall("host")) - len(silent)
+        if silent and not hosts_up and not problem:
+            who = silent[0] if len(silent) == 1 else f"any of the {len(silent)} addresses"
+            return ParseResult("empty", f"No answer from {who}: every port scanned was filtered, so nothing was tested. "
+                               "The host may be down, or a firewall may be blocking this machine.")
         summary = f"{hosts_up} host(s) up, {len(services)} open port(s), {web} web service(s)"
+        if silent:
+            summary += (f", {len(silent)} address(es) didn't answer on any port: {', '.join(silent[:5])}"
+                        + (f" and {len(silent) - 5} more, listed in {self.text_file}" if len(silent) > 5 else ""))
         if issues:
             summary += f", {issues} issue(s) from scripts"
         if no_response:
@@ -377,7 +431,53 @@ class NmapModule(Module):
         if problem:
             return ParseResult("partial", f"Partial: {problem}, so only the hosts Nmap had finished are here. {summary}",
                                findings, services)
-        return ParseResult("ok", summary, findings, services, coverage=_coverage(root, bool(no_response)))
+        coverage = _coverage(root, bool(no_response))
+        v4, v6 = self.addresses_left_out(folder)
+        if v6:
+            summary += f". Its IPv6 address(es) weren't scanned: {', '.join(v6[:5])}. Add them to scope to scan them"
+        if v4:
+            return ParseResult("partial", f"Partial: only one of its addresses was scanned. Not scanned: "
+                               f"{', '.join(v4[:10])}. Choose \"All of them\" under \"Addresses of a hostname\" to "
+                               f"scan them too. {summary}",
+                               findings, services)
+        return ParseResult("ok", summary, findings, services, coverage=coverage)
+
+    def addresses_left_out(self, folder: Path) -> tuple[list[str], list[str]]:
+        """(IPv4, IPv6) addresses of the target's name that Nmap says it didn't scan."""
+        path = folder / self.text_file
+        text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+        v4, v6 = [], []
+        for listed in re.findall(r"^Other addresses for \S+ \(not scanned\): (.+)$", text, re.M):
+            for item in re.split(r"[\s,]+", listed.strip()):
+                try:
+                    (v4 if ipaddress.ip_address(item).version == 4 else v6).append(item)
+                except ValueError:
+                    continue
+        return list(dict.fromkeys(v4)), list(dict.fromkeys(v6))
+
+
+def _is_name(target: str) -> bool:
+    try:
+        ipaddress.ip_network(target, strict=False)
+    except ValueError:
+        return True
+    return False
+
+
+def _answered(host: ET.Element) -> bool:
+    """Did any scanned port reply? With -Pn, Nmap calls every address up. When a firewall drops everything, or
+    nothing is there, every port is "filtered"."""
+    states = [s.get("state") for s in host.findall("ports/port/state")]
+    states += [e.get("state") for e in host.findall("ports/extraports")]
+    return not states or any(state != "filtered" for state in states)
+
+
+def _host_label(host: ET.Element) -> str:
+    """name (address), or the address: how findings name the host."""
+    address = next((a.get("addr", "") for a in host.findall("address") if a.get("addrtype") in ("ipv4", "ipv6")), "")
+    name = next((h.get("name", "") for h in host.findall("hostnames/hostname") if h.get("type") == "user"), "")
+    display = (name or address).lower()
+    return f"{display} ({address})" if name and address and name != address else display
 
 
 def _finished_hosts(text: str) -> ET.Element | None:
@@ -420,13 +520,17 @@ def _coverage(root: ET.Element, silent_udp: bool) -> Coverage | None:
             first, _, last = part.partition("-")
             ports.setdefault(protocol, []).append((int(first), int(last or first)))
     unreachable = set()
+    listed_down = False
     for host in root.findall("host"):
         status = host.find("status")
-        if (status is not None and status.get("state") != "up") or host.get("timedout") == "true":
+        is_down = status is not None and status.get("state") != "up"
+        listed_down = listed_down or is_down
+        # Every port filtered: the host is gone, or blocking us. What it had before may still be there.
+        if is_down or host.get("timedout") == "true" or not _answered(host):
             unreachable |= {a.get("addr", "").lower() for a in host.findall("address")}
             unreachable |= {h.get("name", "").lower() for h in host.findall("hostnames/hostname")}
     down = root.find("runstats/hosts")
-    if down is None or not down.get("down", "").isdigit() or (int(down.get("down")) and not unreachable):
+    if down is None or not down.get("down", "").isdigit() or (int(down.get("down")) and not listed_down):
         return None         # some hosts were down, and Nmap didn't say which
     return Coverage(ports, unreachable) if ports else None
 

@@ -140,9 +140,9 @@ def sudo_step(tmp_path, *options, existing=None, answers=None):
         step = step.replace("[[ -t 0 ]]", "true")      # as if a person were typing
     head = setup[:setup.index("# --- output helpers")].replace('cd "$(dirname "$0")"', "")
     helpers = setup[setup.index("# --- output helpers"):setup.index("confirm() {")]
-    stubs = ('sudo() { case $1 in grep) shift; command grep "$@" ;; visudo) return 0 ;;\n'
+    stubs = ('sudo() { case $1 in cat) command cat "$2" ;; visudo) return 0 ;;\n'
              '         install) cp "${@: -2:1}" "${@: -1}" ;; *) return 1 ;; esac; }\n'
-             'NMAP_BIN=/usr/bin/nmap; SETCAP=/usr/sbin/setcap; CAPS="cap_net_raw,cap_net_admin+eip"\n')
+             'NMAP_CMD=/usr/bin/nmap; NMAP_BIN=/usr/bin/nmap; SETCAP=/usr/sbin/setcap; CAPS="cap_net_raw,cap_net_admin+eip"\n')
     script = tmp_path / "step.sh"
     script.write_text(head + helpers + stubs + step)
     done = subprocess.run(["bash", str(script), *options], input=answers or "", capture_output=True, text=True,

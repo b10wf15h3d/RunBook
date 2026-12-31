@@ -7,8 +7,9 @@
 <div id="refreshable">
 <section class="card table-card">
   <form class="filters" method="get" id="service-filters">
+    <input type="hidden" name="proto" value="{{ filters.proto }}">
     {% for key, label in [('all', 'All'), ('tcp', 'TCP'), ('udp', 'UDP')] %}
-    <label class="chip {{ 'on' if filters.proto == key }}"><input type="radio" name="proto" value="{{ key }}" {% if filters.proto == key %}checked{% endif %} hidden>{{ label }} {{ proto_counts[key] }}</label>
+    <button type="submit" class="chip {{ 'on' if filters.proto == key }}" name="proto" value="{{ key }}" aria-pressed="{{ 'true' if filters.proto == key else 'false' }}">{{ label }} {{ proto_counts[key] }}</button>
     {% endfor %}
     <input type="hidden" name="scope" value="0">
     <label class="toggle"><input type="checkbox" name="scope" value="1" {% if filters.scope %}checked{% endif %}> In scope only</label>
@@ -28,7 +29,7 @@
       <tbody>
       {% for r in b.rows %}{% set s = r.service %}
       <tr id="svc-{{ s.id }}">
-        <td class="nowrap">{{ s.port }}/{{ s.protocol }}</td>
+        <td class="nowrap">{{ s.port }}/{{ s.protocol }}{% if s.addresses %}<br><span class="muted small wrap-text" title="The addresses of this name that Nmap found it on">on {{ s.addresses }}</span>{% endif %}</td>
         <td>{{ s.name }}{% if s.method == 'table' %}<span class="muted" title="Named from the port number only; service detection didn't identify it">?</span>{% endif %}{{ ' (TLS)' if s.tls else '' }}
           {% if not r.in_scope %}<br><span class="pill pill-neutral">out of scope</span>{% endif %}
           {% if s.gone_job %}<br><span class="pill pill-pending" title="That scan covered this port and didn't find it open. Tools aren't offered it. Scan again if you think it's still there.">not open in <a href="/jobs/{{ s.gone_job }}">job #{{ s.gone_job }}</a></span>{% endif %}</td>
@@ -48,7 +49,7 @@
     </table>
   </details>
   {% else %}
-  <p class="muted pad">{% if proto_counts.all %}No services match these filters ({{ proto_counts.all }} discovered).{% else %}No services discovered yet. Run Nmap from the <a href="/engagements/{{ engagement.id }}">Run</a> tab.{% endif %}</p>
+  <p class="muted pad">{% if proto_counts.all %}No services match these filters ({{ proto_counts.all }} discovered).{% elif gone %}{{ gone }} service{{ ' was' if gone == 1 else 's were' }} found earlier, but {{ "wasn't" if gone == 1 else "weren't" }} open in the latest scan. Tick "Show {{ gone }} no longer open" to see {{ 'it' if gone == 1 else 'them' }}.{% else %}No services discovered yet. Run Nmap from the <a href="/engagements/{{ engagement.id }}">Run</a> tab.{% endif %}</p>
   {% endfor %}
 </section>
 {% if blocks %}<p class="muted small tab-hint">Showing {{ shown }} of {{ proto_counts.all }} service{{ "" if proto_counts.all == 1 else 's' }}. "Run a tool on it" opens the Run tab with that tool and this service selected; nothing runs until you press Run. "Tool output" links to each finished run's stdout.log.</p>{% endif %}

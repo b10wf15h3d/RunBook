@@ -3,12 +3,15 @@ manifest. Exports always merge duplicate findings (see app/merge.py), and keep e
 from __future__ import annotations
 
 import csv
+import errno
 import hashlib
 import io
 import json
 import os
 import re
+import shutil
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,6 +19,7 @@ from pathlib import Path
 
 from sqlmodel import Session, col, select
 
+from app.config import settings
 from app.core import ENGAGEMENT_TYPES, command_text, engagement_type, scope_entries, slugify
 from app.issues import findings_of
 from app.merge import Issue, merge_findings
@@ -245,9 +249,38 @@ class _Writer:
         info.compress_type = zipfile.ZIP_DEFLATED
         with path.open("rb") as src, self.zf.open(info, "w", force_zip64=True) as dst:
             for chunk in iter(lambda: src.read(1 << 20), b""):
+                _check_space(Path(self.zf.filename).parent)
                 digest.update(chunk)
                 dst.write(chunk)
         self.hashes.append((digest.hexdigest(), name))
+
+
+class NotEnoughSpace(Exception):
+    """The disk hasn't room for the export."""
+
+
+KEEP_FREE = 200 * 1024 * 1024      # the database is on the same disk, and scans need room for their evidence
+_PREFIX = ".runbook-export-"
+
+
+def _check_space(folder: Path) -> None:
+    free = shutil.disk_usage(folder).free
+    if free < KEEP_FREE:
+        raise NotEnoughSpace(f"The export needs more space than is free on the disk that holds {folder}: "
+                             f"{free // (1024 * 1024)} MB is left, and {KEEP_FREE // (1024 * 1024)} MB is kept free")
+
+
+def _temporary_file() -> Path:
+    """Beside the database rather than in /tmp, which is often kept in memory and too small for evidence. Files left
+    by an export that was cut off are removed."""
+    folder = settings.database.parent
+    for old in folder.glob(f"{_PREFIX}*.zip"):
+        if time.time() - old.stat().st_mtime > 24 * 3600:
+            old.unlink(missing_ok=True)
+    _check_space(folder)
+    fd, name = tempfile.mkstemp(prefix=_PREFIX, suffix=".zip", dir=folder)
+    os.close(fd)
+    return Path(name)
 
 
 def build_zip(session: Session, engagement: Engagement, include_evidence: bool = True) -> ExportResult:
@@ -257,9 +290,7 @@ def build_zip(session: Session, engagement: Engagement, include_evidence: bool =
                                  .order_by(col(Activity.id))))
     now = datetime.now()
     filename = f"{slugify(engagement.name)}-{engagement.id}-export-{now:%Y%m%d-%H%M%S}.zip"
-    fd, tmp = tempfile.mkstemp(prefix="runbook-export-", suffix=".zip")
-    os.close(fd)
-    path = Path(tmp)
+    path = _temporary_file()
     skipped: list[str] = []
     try:
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
@@ -333,7 +364,9 @@ def build_zip(session: Session, engagement: Engagement, include_evidence: bool =
                        + "".join(f"{s}\n" for s in skipped))
             manifest = "".join(f"{digest}  {name}\n" for digest, name in w.hashes)
             zf.writestr("SHA256SUMS", manifest)
-    except BaseException:
+    except BaseException as exc:
         path.unlink(missing_ok=True)
+        if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise NotEnoughSpace(f"The disk that holds {path.parent} filled up during the export") from exc
         raise
     return ExportResult(path, filename, len(w.hashes), hashlib.sha256(manifest.encode()).hexdigest())

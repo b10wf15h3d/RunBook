@@ -7,11 +7,12 @@
 {% block content %}
 <h1 class="sr-only">{{ engagement.name }}: Findings</h1>
 
+{% if request.query_params.get('export_error') == 'space' %}<div class="alert alert-danger" role="alert">The export wasn't made: there isn't enough free space on the disk that holds RunBook's database. Free some space and try again, or choose <a href="/engagements/{{ engagement.id }}/export.zip?evidence=0">Zip without raw evidence</a>.</div>{% endif %}
 <div id="refreshable">
 <div class="findings-bar" id="findings-card" data-engagement="{{ engagement.id }}">
   <div class="findings-tools">
   <form class="filters" method="get" id="finding-filters">
-    {% for c in chips %}<a class="chip {{ 'on' if c.on }}" href="{{ c.link }}" data-severity="{{ c.severity }}" data-chip="{{ c.severity }}">{{ c.severity|capitalize }} {{ c.count }}</a>{% endfor %}
+    {% for c in chips %}<a class="chip {{ 'on' if c.on }}" href="{{ c.link }}" {% if c.on %}aria-current="true"{% endif %} title="{{ 'Shown. Select to hide' if c.on else 'Hidden. Select to show' }} {{ c.severity }}" data-severity="{{ c.severity }}" data-chip="{{ c.severity }}">{{ c.severity|capitalize }} {{ c.count }}</a>{% endfor %}
     <input type="hidden" name="sev" value="{{ filters.sev or 'none' }}">
     <select name="triage" aria-label="Triage">
       <option value="">Triage: any</option>
@@ -42,8 +43,8 @@
     <details class="menu" id="export-menu">
       <summary class="button">Export ▾</summary>
       <div class="menu-panel">
-        <a class="menu-item" href="/engagements/{{ engagement.id }}/export.zip" download><strong>Evidence zip</strong><span class="muted small">Findings, jobs, activity log and every job's raw evidence, with a SHA-256 manifest</span></a>
-        <a class="menu-item" href="/engagements/{{ engagement.id }}/export.zip?evidence=0" download><strong>Zip without raw evidence</strong><span class="muted small">The same, small enough to send</span></a>
+        <a class="menu-item" href="/engagements/{{ engagement.id }}/export.zip"><strong>Evidence zip</strong><span class="muted small">Findings, jobs, activity log and every job's raw evidence, with a SHA-256 manifest</span></a>
+        <a class="menu-item" href="/engagements/{{ engagement.id }}/export.zip?evidence=0"><strong>Zip without raw evidence</strong><span class="muted small">The same, small enough to send</span></a>
         <a class="menu-item" href="/engagements/{{ engagement.id }}/findings.md" target="_blank"><strong>Markdown</strong><span class="muted small">Every issue for your report; false positives and info left out</span></a>
         <a class="menu-item" href="/engagements/{{ engagement.id }}/findings.md?by=issue" target="_blank"><strong>Markdown, grouped by issue</strong><span class="muted small">The same, with each kind of issue once and a table of every place it affects</span></a>
         <a class="menu-item" href="/engagements/{{ engagement.id }}/issues.csv" download><strong>Issues CSV</strong><span class="muted small">One row per issue, duplicates merged</span></a>
@@ -95,14 +96,14 @@
         {% if i.findings|selectattr('after_session_expired')|list %}<span class="pill pill-pending" title="Reported after the job's session expired: may be an unauthenticated result">after session expired</span>{% endif %}
         <div class="muted small finding-meta"><strong class="issue-number" title="This issue's number. It stays the same in every export.">{{ i.label }}</strong> · {% if i.merged %}<span class="pill pill-accent" title="The same issue from {{ i.findings|length }} findings">{{ i.findings|length }} sources</span> {% for mid in i.modules %}{{ modules[mid].name if mid in modules else mid }}{{ ', ' if not loop.last }}{% endfor %}{% else %}{{ modules[f.module].name if f.module in modules else f.module }} · <a href="/jobs/{{ f.job_id }}">job #{{ f.job_id }}</a>{% endif %} · {% for t in i.targets[:3] %}{{ t }}{{ ', ' if not loop.last }}{% endfor %}{% if i.targets|length > 3 %} +{{ i.targets|length - 3 }} more{% endif %}</div>
       </td>
-      <td><select class="triage" {% if i.merged %}data-ids="{{ ids }}"{% else %}data-id="{{ f.id }}"{% endif %} aria-label="Triage">
+      <td><select class="triage" {% if i.merged %}data-ids="{{ ids }}"{% else %}data-id="{{ f.id }}"{% endif %} aria-label="Triage of {{ i.label }} {{ i.title }}">
         {% if i.triage == 'mixed' %}<option value="" selected disabled>Mixed</option>{% endif %}
         {% for key, label in TRIAGE.items() %}<option value="{{ key }}" {% if i.triage == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
-      <select class="retest" {% if i.merged %}data-ids="{{ ids }}"{% else %}data-id="{{ f.id }}"{% endif %} aria-label="Retest" {% if i.triage != 'confirmed' and not i.retest %}hidden{% endif %}>
+      <select class="retest" {% if i.merged %}data-ids="{{ ids }}"{% else %}data-id="{{ f.id }}"{% endif %} aria-label="Retest of {{ i.label }} {{ i.title }}" {% if i.triage != 'confirmed' and not i.retest %}hidden{% endif %}>
         {% for key, label in RETEST.items() %}<option value="{{ key or 'none' }}" {% if i.retest == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select></td>
-      <td><input class="notes" {% if i.merged %}data-ids="{{ ids }}" title="Saved on all {{ i.findings|length }} sources"{% else %}data-id="{{ f.id }}"{% endif %} value="{{ i.notes }}" placeholder="Add a note" aria-label="Notes"></td>
+      <td><input class="notes" {% if i.merged %}data-ids="{{ ids }}" title="Saved on all {{ i.findings|length }} sources"{% else %}data-id="{{ f.id }}"{% endif %} value="{{ i.notes }}" placeholder="Add a note" aria-label="Notes on {{ i.label }} {{ i.title }}"></td>
       <td>{% for job_id, raw in i.sources %}<a href="/jobs/{{ job_id }}/files/{{ raw }}" target="_blank">{% if i.merged %}#{{ job_id }} {% endif %}{{ raw }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
     </tr>
     {% endfor %}

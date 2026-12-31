@@ -122,6 +122,7 @@ class ServiceData:
     version: str = ""
     tls: bool = False
     url: str = ""
+    addresses: list[str] = field(default_factory=list)   # where it was found, for a name with several addresses
     method: str = ""     # how Nmap named the service: "probed" (identified by -sV) or "table" (from the port number)
 
 
@@ -239,8 +240,6 @@ class Module:
     # the program name, with «Profile: Header» placeholders; the real values are only filled in when the
     # tool starts, and never written to command.txt, the live output or stdout.log.
     auth_header_flag: str = ""
-    # The tool takes every header in one argument, separated by "; " (WPScan's --headers).
-    auth_headers_joined: bool = False
     # The tool can be told not to request some paths (an authentication profile's "never request").
     excludes_paths: bool = False
 
@@ -296,8 +295,6 @@ class Module:
         """Arguments that add these request headers: ["-H", "Cookie: …", ...] by default."""
         if not headers or not self.auth_header_flag:
             return []
-        if self.auth_headers_joined:
-            return [self.auth_header_flag, "; ".join(f"{n}: {v}" for n, v in headers)]
         args: list[str] = []
         for name, value in headers:
             args += [self.auth_header_flag, f"{name}: {value}"]

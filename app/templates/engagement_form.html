@@ -9,9 +9,10 @@
   <div class="alert alert-danger">
     <strong>Fix these before saving:</strong>
     <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+    {% if values.wide %}<label class="toggle"><input type="checkbox" name="wide_ok" value="{{ values.wide|join(',') }}" form="engagement-form"> All of {{ values.wide|join(', ') }} is in scope</label>{% endif %}
   </div>
   {% endif %}
-  <form method="post" action="{{ '/engagements/%d' % engagement.id if engagement else '/engagements' }}">
+  <form method="post" id="engagement-form" action="{{ '/engagements/%d' % engagement.id if engagement else '/engagements' }}">
     <div class="grid-2">
       <label>Name<input name="name" value="{{ values.name }}" required placeholder="ACME-2026-12 customer portal"></label>
       <label>Client<input name="client" value="{{ values.client }}" placeholder="ACME Ltd"></label>
@@ -37,7 +38,7 @@
       </span>
     </div>
     <p class="muted small">To upload targets, use a plain .txt file with one target per line. Blank lines and lines starting with # are skipped, and targets are added to the box so you can check them before saving.
-      Scope entries can be URLs, hostnames, IP addresses or CIDR networks. A URL allows only that URL and paths beneath it. A hostname or IP also allows port scanning that host and any web service on it. No DNS lookups are made, so a hostname never matches an IP entry.</p>
+      Scope entries can be URLs, hostnames, IP addresses or CIDR networks. An IPv4 range such as 203.0.113.10-20 is saved as the networks that cover exactly it. A URL allows only that URL and paths beneath it. A hostname or IP also allows port scanning that host and any web service on it. No DNS lookups are made, so a hostname never matches an IP entry.</p>
     <div class="grid-2">
       <label>Upstream proxy (optional)<input name="proxy" value="{{ values.proxy }}" placeholder="http://127.0.0.1:8080"><small>Supporting tools send their traffic through this, e.g. Burp.</small></label>
       <label>Results folder (optional)<input name="results_dir" value="{{ values.results_dir }}" placeholder="Default: results/&lt;engagement&gt;"><small>Where raw evidence for this engagement is saved.</small></label>

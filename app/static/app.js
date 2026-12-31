@@ -233,6 +233,15 @@
     } catch (e) { showError(concSelect, e.message); }
   });
 
+  // --- job time limit (Settings) -------------------------------------------------
+  const limitSelect = document.getElementById("time-limit");
+  if (limitSelect) limitSelect.addEventListener("change", async () => {
+    try {
+      await post("/settings/time-limit", { value: limitSelect.value });
+      clearError(limitSelect);
+    } catch (e) { showError(limitSelect, e.message); }
+  });
+
   // --- top-bar engagement switcher (bound here so the template carries no inline handler) ------
   const engSwitch = document.getElementById("engagement-switch");
   if (engSwitch) engSwitch.addEventListener("change", () => {

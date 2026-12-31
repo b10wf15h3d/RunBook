@@ -29,7 +29,6 @@ ENTRIES = scope(
     ("https://portal.example.test:8443", "https://portal.example.test:8443"),
     ("API.example.test.", "api.example.test"),
     ("203.0.113.5", "203.0.113.5"),
-    ("203.0.113.5/24", "203.0.113.0/24"),
     ("203.0.113.5/32", "203.0.113.5"),
     ("http://[2001:db8::1]:8080/", "http://[2001:db8::1]:8080"),
 ])

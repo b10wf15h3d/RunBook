@@ -1,0 +1,75 @@
+[
+ {
+  "end_time": "2026-12-30 23:28:15 +0000",
+  "host": "192.0.2.10",
+  "ip": "192.0.2.10",
+  "port": 8105,
+  "server_banner": null,
+  "start_time": "2026-12-30 23:28:12 +0000",
+  "vulnerabilities": [
+   {
+    "id": "750500",
+    "method": "GET",
+    "msg": "Directory indexing found.",
+    "references": "CWE-548",
+    "url": "/icons/"
+   },
+   {
+    "id": "013587",
+    "method": "GET",
+    "msg": "Suggested security header missing: strict-transport-security.",
+    "references": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security",
+    "url": "/"
+   },
+   {
+    "id": "013587",
+    "method": "GET",
+    "msg": "Suggested security header missing: permissions-policy.",
+    "references": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Permissions-Policy",
+    "url": "/"
+   },
+   {
+    "id": "013587",
+    "method": "GET",
+    "msg": "Suggested security header missing: referrer-policy.",
+    "references": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy",
+    "url": "/"
+   },
+   {
+    "id": "013587",
+    "method": "GET",
+    "msg": "Suggested security header missing: x-content-type-options.",
+    "references": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Content-Type-Options",
+    "url": "/"
+   },
+   {
+    "id": "013587",
+    "method": "GET",
+    "msg": "Suggested security header missing: content-security-policy.",
+    "references": "https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP",
+    "url": "/"
+   },
+   {
+    "id": "750500",
+    "method": "GET",
+    "msg": "Directory indexing found.",
+    "references": "CWE-548",
+    "url": "/backup/"
+   },
+   {
+    "id": "750500",
+    "method": "GET",
+    "msg": "Directory indexing found.",
+    "references": "CWE-548",
+    "url": "/css/"
+   },
+   {
+    "id": "750500",
+    "method": "GET",
+    "msg": "Directory indexing found.",
+    "references": "CWE-548",
+    "url": "/images/"
+   }
+  ]
+ }
+]

@@ -17,7 +17,7 @@ the list. Every service is checked against scope when the job is queued and agai
 from __future__ import annotations
 
 from modules.base import Choice, Context, Option
-from modules.nuclei import NucleiModule
+from modules.nuclei import CREDENTIAL_TAGS, INTRUSIVE_TAGS as ALWAYS_EXCLUDED, NucleiModule, credentials_option
 
 TYPES = {
     "all": "tcp,javascript,ssl",
@@ -30,8 +30,6 @@ SEVERITY = {
     "low": ["-s", "low,medium,high,critical,unknown"],
     "medium": ["-s", "medium,high,critical,unknown"],
 }
-ALWAYS_EXCLUDED = "dos,intrusive,fuzz"
-CREDENTIAL_TAGS = "brute,default-login"
 
 
 class NucleiNetworkModule(NucleiModule):
@@ -69,12 +67,7 @@ class NucleiNetworkModule(NucleiModule):
                 Choice("all", "All (info and above)"),
                 Choice("medium", "Medium and above"),
             ], default="low"),
-            Option("credentials", "Credential checks", [
-                Choice("exclude", "Leave out (brute, default-login)"),
-                Choice("include", "Include (can lock accounts)"),
-            ], default="exclude",
-                help="Some templates try default or common credentials. They can lock accounts, so they're "
-                     "left out by default."),
+            credentials_option(),
             Option("rate", "Request rate", [
                 Choice("10", "10 req/s"),
                 Choice("50", "50 req/s"),

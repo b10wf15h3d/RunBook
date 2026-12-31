@@ -185,7 +185,7 @@ class KatanaModule(Module):
             summary += f", {len(failed)} request(s) failed"
         if bad_lines:
             summary += f" ({bad_lines} unreadable line(s): check raw output)"
-        return ParseResult("ok", summary, findings)
+        return ParseResult("partial" if bad_lines else "ok", summary, findings)
 
     def exclude_args(self, target: str, paths: list[str]) -> list[str]:
         """-cos: don't crawl URLs matching this regex (the profile's never-request paths on this site)."""

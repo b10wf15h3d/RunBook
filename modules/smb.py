@@ -186,10 +186,12 @@ class SmbModule(Module):
                     accessible.append(name)
 
             if accessible:
-                add(f"SMB: {len(accessible)} accessible share(s) (of {len(all_shares)})",
-                    "unrated",
-                    f"The following shares are accessible:\n"
-                    + "\n".join(f"  {s}" for s in accessible)
+                # One finding for each, named as NetExec names them, so the same share from both is one issue.
+                for name in accessible:
+                    add(f"Accessible share: {name}", "unrated",
+                        next(line.strip() for line in all_shares if line.startswith(f"  {name} (")))
+                add(f"SMB: {len(accessible)} accessible share(s) (of {len(all_shares)})", "info",
+                    "Accessible:\n" + "\n".join(f"  {s}" for s in accessible)
                     + "\n\nAll shares:\n" + "\n".join(all_shares))
                 parts.append(f"{len(accessible)} accessible share(s)")
             else:

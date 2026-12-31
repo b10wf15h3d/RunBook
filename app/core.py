@@ -358,7 +358,7 @@ def run_all_label(engagement: Engagement, module: Module, subset: str = "") -> s
         return ""   # the sweep target already covers every service
     if module.target_type == "service" or subset == "services":
         return module.service_label or "/".join(module.service_names)
-    return "web" if module.target_type == "url" else ""
+    return {"url": "web", "host": "host"}.get(module.target_type, "")
 
 
 @dataclass

@@ -51,7 +51,7 @@ class SnmpModule(Module):
     name = "SNMP"
     description = "SNMP enumeration: system info, users, processes, interfaces, routing, software."
     binary = "snmp-check"
-    apt_package = "snmp-check"
+    apt_package = "snmpcheck"        # the command is snmp-check; Kali's package isn't spelled that way
     target_type = "service"
     group = "infra"
     service_names = ("snmp",)

@@ -28,7 +28,7 @@ class NmapUdpModule(NmapModule):
     description = "UDP port and service discovery: DNS, SNMP, NTP, IKE and more. Slow; needs nmap's capabilities."
     order = 11
     engagement_types = ("infra",)
-    expected_flags = ("-sU", "-sV", "-sC", "--version-light", "-Pn", "--top-ports", "--open", "-v", "-oX", "-oN", "--privileged")
+    expected_flags = ("-sU", "-sV", "-sC", "--version-light", "-Pn", "--top-ports", "-v", "-oX", "-oN", "--privileged")
     xml_file, text_file = "nmap-udp.xml", "nmap-udp.txt"
 
     def options(self) -> list[Option]:
@@ -68,7 +68,7 @@ class NmapUdpModule(NmapModule):
             cmd += ["-p", COMMON_UDP]
         else:
             cmd += ["--top-ports", opts["ports"][3:]]
-        return cmd + PROGRESS + ["--open", "-oX", self.xml_file, "-oN", self.text_file, target]
+        return cmd + PROGRESS + ["-oX", self.xml_file, "-oN", self.text_file, target]
 
     def notes(self, target: str, opts: dict[str, str], ctx: Context) -> list[str]:
         return []   # Nmap's notes are about TCP timing

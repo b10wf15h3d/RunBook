@@ -58,7 +58,7 @@ def test_udp_command(with_caps):
     opts = nmap_udp.resolve_options({})
     assert nmap_udp.build_command("192.0.2.5", opts, Context()) == [
         "nmap", "-sU", "--privileged", "-Pn", "-sV", "--version-light", "-sC", "-T2", "--top-ports", "20",
-        "-v", "--open", "-oX", "nmap-udp.xml", "-oN", "nmap-udp.txt", "192.0.2.5"]
+        "-v", "-oX", "nmap-udp.xml", "-oN", "nmap-udp.txt", "192.0.2.5"]
     opts = nmap_udp.resolve_options({"ports": "common", "version": "off", "scripts": "off"})
     cmd = nmap_udp.build_command("192.0.2.5", opts, Context())
     assert "-T2" in cmd and "-sV" not in cmd and "-sC" not in cmd and cmd[cmd.index("-p") + 1] == COMMON_UDP
@@ -92,14 +92,20 @@ def test_udp_parse_all_closed_and_broken(tmp_path):
 
 
 def test_raw_socket_detection(monkeypatch, normal_user, tmp_path):
-    getcap = tmp_path / "getcap"
-    monkeypatch.setattr(nmap_mod.shutil, "which", lambda name: str(getcap) if name == "getcap" else "/usr/bin/nmap")
-    monkeypatch.setattr(nmap_mod.os.path, "realpath", lambda p: p)
-    getcap.write_text("#!/bin/sh\necho '/usr/bin/nmap cap_net_bind_service,cap_net_admin,cap_net_raw=eip'\n")
-    getcap.chmod(0o755)
+    """Found out by trying a scan. Kali's /usr/bin/nmap is a script, and the program it starts has the capabilities."""
+    program = tmp_path / "lib" / "nmap"
+    program.parent.mkdir()
+    program.write_text("#!/bin/sh\nexit 0\n")
+    wrapper = tmp_path / "bin" / "nmap"
+    wrapper.parent.mkdir()
+    wrapper.write_text(f'#!/bin/sh\n# starts the real one\nexec {program} --privileged "$@"\n')
+    for file in (program, wrapper):
+        file.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{wrapper.parent}:/usr/bin:/bin")
+    assert nmap_mod.nmap_path() == str(program)           # where setcap has to be used
     assert nmap_mod.raw_sockets_available()
-    nmap_mod.clear_raw_cache()
-    getcap.write_text("#!/bin/sh\nexit 0\n")    # no capabilities: getcap prints nothing
+    # Replaced by an update that has no capabilities: noticed without pressing Recheck
+    program.write_text("#!/bin/sh\necho \"Couldn't open a raw socket\" >&2\nexit 1\n")
     assert not nmap_mod.raw_sockets_available()
 
 

@@ -42,6 +42,8 @@ HEADER_LABELS = {
 _NIKTO_MISSING = re.compile(r"\b(x-frame-options|x-content-type-options|strict-transport-security|"
                             r"content-security-policy|referrer-policy|permissions-policy)\b.*"
                             r"\b(not present|not set|not defined|is missing|missing)\b", re.I)
+_NIKTO_SUGGESTED = re.compile(r"security header missing: ([\w-]+)", re.I)       # Nikto 2.6
+_NIKTO_URL = re.compile(r"^Nikto ID \S* · \S* (/\S*)", re.M)                     # where modules/nikto.py puts the item's URL
 _NIKTO_DISCLOSURE = re.compile(r"retrieved (x-powered-by|x-aspnet-version|x-aspnetmvc-version) header", re.I)
 _NUCLEI_TEMPLATE = re.compile(r"^Template: (\S+)(?: \(([^)]*)\))?", re.M)
 # Templates about a readable .git folder. Others called git-… are different issues, such as leaked credentials.
@@ -68,6 +70,7 @@ _SMB_TITLES = (                                         # (start of the title, l
     ("smb: weak minimum password length", "smb-password-length", "Weak minimum password length"),
 )
 _SMB_TEMPLATES = {"smb-signing-not-required": ("smb-signing", "SMB signing not required"),
+                  "smb-signing": ("smb-signing", "SMB signing not required"),
                   "smb-v1-enabled": ("smb-v1", "SMBv1 enabled"), "smb-v1-supported": ("smb-v1", "SMBv1 enabled")}
 _PORT_LABEL = re.compile(r" \(\d+/(?:tcp|udp)\)$")
 _SENSITIVE = re.compile(r"^Potentially sensitive path: (\S+)")
@@ -87,10 +90,14 @@ def _listing(finding: Finding) -> tuple[str, str]:
     """A directory listing, by its path: one on /backup/ and one on /icons/ are different issues."""
     path = ""
     if finding.module == "nikto":
+        # Older versions start the message with the path; Nikto 2.6 only gives it in the item's URL.
+        in_detail = _NIKTO_URL.search(finding.detail or "")
         path = finding.title.split(":", 1)[0]
+        if not path.startswith("/") and in_detail:
+            path = in_detail[1]
     elif finding.module == "wpscan":
         path = "/wp-content/uploads/"
-    elif finding.module == "nuclei":
+    elif finding.module.startswith("nuclei"):
         matched = re.search(r"^Matched at: (\S+)", finding.detail or "", re.M)
         path = urlsplit(matched[1] if matched else finding.target).path
     path = path if path.startswith("/") else ""
@@ -104,7 +111,7 @@ def issue_key(finding: Finding) -> tuple[str, str] | None:
     module, title = finding.module, finding.title
     low = title.lower()
     template, matcher = "", ""
-    if module == "nuclei":
+    if module.startswith("nuclei"):      # Nuclei and Nuclei (network)
         match = _NUCLEI_TEMPLATE.search(finding.detail or "")
         if match:
             template, matcher = match[1].lower(), (match[2] or "").lower()
@@ -115,7 +122,7 @@ def issue_key(finding: Finding) -> tuple[str, str] | None:
     if template == "http-missing-security-headers" and matcher:
         return _missing(matcher)
     if module == "nikto":
-        match = _NIKTO_MISSING.search(title)
+        match = _NIKTO_SUGGESTED.search(title) or _NIKTO_MISSING.search(title)
         if match:
             return _missing(match[1])
     if module == "testssl" and low.startswith("hsts: not offered"):
@@ -183,6 +190,11 @@ def issue_key(finding: Finding) -> tuple[str, str] | None:
                 return key, name
     if template in _SMB_TEMPLATES:
         return _SMB_TEMPLATES[template]
+    if module in ("netexec", "smb") and title.startswith("Accessible share: "):
+        share = title.split(": ", 1)[1].strip()
+        return f"smb-share:{share.lower()}", f"Accessible share: {share}"
+    if (module == "redis" and title == "Redis: unauthenticated access") or template == "exposed-redis":
+        return "redis-no-auth", "Redis: unauthenticated access"
     return None
 
 
@@ -284,7 +296,7 @@ class Issue:
         return "\n".join(f"{f.title}\n{f.detail}\n{f.target}\n{f.notes}" for f in self.findings) + f"\n{self.title}\n{self.label}"
 
 
-def _identity(finding: Finding) -> str:
+def identity(finding: Finding) -> str:
     """What stays the same when a tool reports the same thing again."""
     title = finding.title
     if finding.module == "testssl":          # "id: message"; numbers in the message are days left, key sizes...
@@ -312,13 +324,13 @@ def merge_findings(findings: list[Finding]) -> list[Issue]:
     said: dict[tuple, set[str]] = {}
     for f, recognised in keys:
         if not recognised:
-            said.setdefault((f.job_id, _identity(f)), set()).add(_steady(f.detail))
-    shared = {identity for (_, identity), details in said.items() if len(details) > 1}
+            said.setdefault((f.job_id, identity(f)), set()).add(_steady(f.detail))
+    shared = {name for (_, name), details in said.items() if len(details) > 1}
     for f, recognised in keys:
         if recognised:
             key, title = recognised
         else:
-            key, title = _identity(f), f.title
+            key, title = identity(f), f.title
             if key in shared:
                 key += "\n" + _steady(f.detail)
         place = _place(key, location(f), addresses)

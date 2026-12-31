@@ -209,7 +209,7 @@ def test_run_on_all_refusals(client):
     swapped = client.post(f"/engagements/{eid}/modules/smtp/run-all", data={
         "expected_count": "3", "expected_targets": "127.0.0.1:25\n127.0.0.1:26\n127.0.0.1:27"})
     assert swapped.status_code == 409 and "Reload the page" in swapped.json()["error"]
-    assert client.post(f"/engagements/{eid}/modules/nmap/run-all", data={}).status_code == 400
+    assert client.post(f"/engagements/{eid}/modules/nuclei-network/run-all", data={}).status_code == 400   # has its sweep
     bad = client.post(f"/engagements/{eid}/modules/smtp/run-all", data={"opt_checks": "everything"})
     assert bad.status_code == 400 and "Nothing was queued" in bad.json()["error"]
     jobs = client.get(f"/engagements/{eid}/status").json()

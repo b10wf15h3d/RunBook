@@ -5,6 +5,11 @@ Offered the services Nmap identified as ms-sql-s (TCP 1433) or ms-sql-m (UDP 143
 SQL Browser service). The scripts are prefixed with "+" so they run on the identified port
 whatever its number.
 
+SQL Browser lists the server's instances, and the ports of any that aren't on 1433. It isn't a
+database itself, so RunBook asks it for that list with its own small script, in a UDP scan
+(tools/nse/runbook-sql-browser.nse: Nmap's ms-sql-info prints nothing when only this port is
+scanned). To test an instance, scan its port with Nmap first.
+
 Findings:
 - ms-sql-info reports the SQL Server version, instance name, TCP/named-pipe endpoints.
 - ms-sql-ntlm-info extracts NTLM information (domain, server name) from the TDS handshake.
@@ -18,8 +23,11 @@ from pathlib import Path
 
 from app.scope import ScopeError, parse_target
 from modules.base import Choice, Context, FindingData, Module, Option, ParseError, ParseResult
-from modules.nmap import ipv6_args
+from modules.nmap import ipv6_args, udp_blocked, udp_scan_command
 
+SQL_BROWSER = "ms-sql-m"       # Nmap's name for the SQL Browser service
+INSTANCES = "runbook-sql-browser"
+INSTANCES_SCRIPT = Path(__file__).resolve().parent.parent / "tools" / "nse" / f"{INSTANCES}.nse"
 SQL_INFO = "ms-sql-info"
 SQL_NTLM = "ms-sql-ntlm-info"
 SQL_EMPTY = "ms-sql-empty-password"
@@ -40,11 +48,12 @@ class MssqlModule(Module):
     apt_package = "nmap"
     target_type = "service"
     group = "infra"
-    service_names = ("ms-sql-s", "ms-sql-m")
+    service_names = ("ms-sql-s", SQL_BROWSER)
+    protocols = ("tcp", "udp")
     service_label = "MSSQL"
     family = "databases"
     order = 55
-    expected_flags = ("-sT", "-Pn", "-p", "--script", "-oX", "-oN")
+    expected_flags = ("-sT", "-sU", "-Pn", "-p", "--script", "-oX", "-oN")
 
     def options(self) -> list[Option]:
         return [
@@ -68,6 +77,12 @@ class MssqlModule(Module):
             raise ValueError(str(exc)) from exc
         if t.kind != "service":
             raise ValueError("The MSSQL module needs a host:port service target")
+        if ctx.service_name.lower() == SQL_BROWSER:
+            blocked = udp_blocked()
+            if blocked:
+                raise ValueError(blocked[0])
+            return udp_scan_command() + ["-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script",
+                                         str(INSTANCES_SCRIPT), "-oX", "mssql.xml", "-oN", "mssql.txt", t.host]
         scripts = ",".join("+" + s for s in CHECK_SCRIPTS[opts["checks"]])
         return ["nmap", "-sT", "-Pn", *ipv6_args(t.host), f"-{opts['timing']}", "-p", str(t.port), "--script", scripts,
                 "-oX", "mssql.xml", "-oN", "mssql.txt", t.host]
@@ -101,6 +116,8 @@ class MssqlModule(Module):
             return ParseResult("empty", f"Nmap didn't report port {port_number}: nothing was tested. "
                                "Check the raw output.")
         state = port.find("state")
+        if port.get("protocol") == "udp":
+            return self._parse_browser(port, target)
         if state is None or state.get("state") != "open":
             how = f"{state.get('state')} ({state.get('reason')})" if state is not None else "not open"
             return ParseResult("empty", f"Port {port_number} is {how}: nothing was tested.")
@@ -114,6 +131,29 @@ class MssqlModule(Module):
                     outputs[sid] = (s.get("output") or "").strip()
 
         return self._parse_outputs(outputs, target)
+
+    @staticmethod
+    def _parse_browser(port, target: str) -> ParseResult:
+        """The instances SQL Browser listed. A silent UDP port may be open, so its answer decides, not the state."""
+        out = next(((s.get("output") or "").strip() for s in port.findall("script") if s.get("id") == INSTANCES), "")
+        if not out or out.startswith(("no reply", "unexpected reply")):
+            return ParseResult("empty", f"SQL Browser didn't answer ({out or 'the script printed nothing'}), so nothing "
+                               "was listed. Check the raw output.")
+        findings, names = [], []
+        for line in out.splitlines():
+            fields = line.removeprefix("instance: ").split(";")
+            info = dict(zip(fields[::2], fields[1::2]))
+            if "InstanceName" not in info:
+                continue
+            name = f"{info.get('ServerName', '?')}\\{info['InstanceName']}"
+            where = f"port {info['tcp']}" if info.get("tcp") else "no TCP port"
+            names.append(f"{info['InstanceName']} ({where})")
+            findings.append(FindingData(
+                f"MSSQL instance: {name}, {where}", "info", target,
+                "\n".join(f"{k}: {v}" for k, v in info.items())
+                + (f"\n\nTo test this instance, scan port {info['tcp']} with Nmap." if info.get("tcp") else ""), "mssql.txt"))
+        return ParseResult("ok", f"SQL Browser lists {len(names)} instance(s)" + (f": {', '.join(names)}" if names else ""),
+                           findings)
 
     def _parse_host_scripts(self, outputs: dict[str, str], target: str) -> ParseResult:
         return self._parse_outputs(outputs, target)

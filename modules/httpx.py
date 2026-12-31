@@ -189,7 +189,7 @@ class HttpxModule(Module):
             summary += f", {taken} screenshot(s)" + (f" ({len(live) - taken} not taken)" if taken < len(live) else "")
         if bad_lines:
             summary += f" ({bad_lines} unreadable line(s): check raw output)"
-        return ParseResult("ok", summary, findings, probes=probes)
+        return ParseResult("partial" if bad_lines else "ok", summary, findings, probes=probes)
 
 
 module = HttpxModule()

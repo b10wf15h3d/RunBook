@@ -31,13 +31,13 @@ from app.core import (web_url_choices, ENGAGEMENT_TYPES, GROUP_LABELS, GROUPS_FO
                       needs_confirmation,
                       delete_engagement, engagement_folder, engagement_type, has_url_entries, has_web_services, no_targets_message,
                       in_subset, panel_subsets, prepare, run_all_label, scope_domains, scope_entries, service_notes, target_choices)
-from app.db import (CONCURRENCY_KEY, MAX_CONCURRENCY, clamp_concurrency, get_session, init_db, load_runtime_settings,
-                    log_activity, session_scope, set_app_setting)
+from app.db import (CONCURRENCY_KEY, MAX_CONCURRENCY, TIME_LIMIT_KEY, TIME_LIMITS, clamp_concurrency, get_session, init_db,
+                    load_runtime_settings, log_activity, session_scope, set_app_setting)
 from app.jobs import ACTIVE, runner
 from app.models import Activity, AuthProfile, Engagement, Finding, Job, ScopeEntry, Service
 from app.registry import all_modules, get_module, load_errors, load_modules
-from app.scope import ScopeError, check_target, engagement_status, in_scope, normalise
-from app import auth, backup, export, toolcheck
+from app.scope import ScopeError, check_target, engagement_status, expand_range, in_scope, is_wide, normalise
+from app import auth, backup, export, instance, toolcheck
 from app.sites import left_out
 from app.sections import (infra_services_found, infra_sections, job_result, needs_check, plain_section, run_key,
                           sidebar, web_sections)
@@ -53,15 +53,20 @@ SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "unrated": 4,
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    init_db()
-    load_runtime_settings()   # apply UI-set overrides (e.g. concurrency) on top of config.toml
-    load_modules()
-    settings.results_dir.mkdir(parents=True, exist_ok=True)
-    runner.start()
+    taken = instance.acquire()    # first: a second RunBook must not get as far as runner.start()
     try:
-        yield
+        init_db()
+        load_runtime_settings()   # apply UI-set overrides (e.g. concurrency) on top of config.toml
+        load_modules()
+        settings.results_dir.mkdir(parents=True, exist_ok=True)
+        runner.start()
+        try:
+            yield
+        finally:
+            runner.shutdown()   # stop the running tool so a scan doesn't outlive the portal
     finally:
-        runner.shutdown()   # stop the running tool so a scan doesn't outlive the portal
+        if taken:
+            instance.release()
 
 
 app = FastAPI(title="RunBook", lifespan=lifespan)
@@ -209,7 +214,8 @@ def _parse_scope(text: str, errors: list[str]) -> list[str]:
         if not line:
             continue
         try:
-            result.append(str(normalise(line)))
+            covered = expand_range(line)      # 203.0.113.10-20 becomes the networks that cover exactly it
+            result += [str(normalise(part)) for part in ([line] if covered is None else covered)]
         except ScopeError as exc:
             errors.append(f"{line}: {exc}")
     return result
@@ -261,7 +267,7 @@ def save_engagement(request: Request, engagement_id: int | None = None,
                     name: str = Form(""), client: str = Form(""), start_date: str = Form(""),
                     end_date: str = Form(""), notes: str = Form(""), proxy: str = Form(""),
                     results_dir: str = Form(""), scope: str = Form(""),
-                    kind: str = Form(""), session: Session = Depends(get_session)):
+                    kind: str = Form(""), wide_ok: str = Form(""), session: Session = Depends(get_session)):
     engagement = get_engagement(session, engagement_id) if engagement_id else None
     values = {"name": name, "client": client, "start_date": start_date, "end_date": end_date, "notes": notes,
               "proxy": proxy, "results_dir": results_dir, "scope": scope, "kind": kind}
@@ -285,6 +291,12 @@ def save_engagement(request: Request, engagement_id: int | None = None,
         if value in seen:
             errors.append(f"{value} is listed more than once")
         seen.add(value)
+    # A very large network is more often a slip than a scope, so a new one has to be confirmed.
+    saved = {e.value for e in scope_entries(session, engagement.id)} if engagement else set()
+    values["wide"] = [v for v in targets if v not in saved and is_wide(normalise(v))]
+    if values["wide"] and wide_ok != ",".join(values["wide"]):
+        errors.append(f"{', '.join(values['wide'])}: that's a very large network. Check it, then tick the box to "
+                      "confirm it's all in scope")
     if errors:
         if engagement:
             return _edit_page(request, session, engagement, values, errors)
@@ -310,7 +322,10 @@ def save_engagement(request: Request, engagement_id: int | None = None,
             session.add(ScopeEntry(engagement_id=engagement.id, value=value))
         session.commit()
         for svc in session.exec(select(Service).where(Service.engagement_id == engagement.id)):
-            svc.in_scope = bool(svc.url) and in_scope(scope_entries(session, engagement.id), normalise(svc.url))
+            try:
+                svc.in_scope = bool(svc.url) and in_scope(scope_entries(session, engagement.id), normalise(svc.url))
+            except ScopeError:      # found by an older RunBook, at an address that's no longer accepted
+                svc.in_scope = False
             session.add(svc)
         session.commit()
         added = sorted(new - old)
@@ -511,6 +526,9 @@ async def test_auth_profile(engagement_id: int, request: Request):
             return JSONResponse({"error": str(exc)}, status_code=400)
         if not profile.check_url:
             return JSONResponse({"error": "Enter a logged-in check URL to test the session"}, status_code=400)
+        reason = auth.check_refused(session, engagement, profile)
+        if reason:
+            return JSONResponse({"error": f"Not checked, and nothing was sent. {reason}"}, status_code=400)
         result = auth.run_check(profile, engagement.proxy)
         data = {"ok": result.ok, "text": f"GET {profile.check_url} → {result.text}", "at": f"{result.at:%H:%M:%S}"}
         if profile.mode == "headers" and result.ok:
@@ -671,6 +689,7 @@ def _panel(session: Session, engagement: Engagement, module, subset: str = "", a
                         if module.sweep and targets else {}),
              "run_all": "" if not label or len(available) < 2 else
                         f"Run on all {len(available)} web targets" if label == "web" else
+                        f"Run on all {len(available)} hosts and networks in scope" if module.target_type == "host" else
                         f"Run on all {len(targets)} discovered {label} services"}
     try:
         if targets:
@@ -1063,7 +1082,7 @@ async def run_module_on_all(engagement_id: int, module_id: str, request: Request
         job_ids = [create_job(session, engagement, module, target, submitted).id for target in plans]
         log_activity(session, engagement_id, "run on all",
                      f"{module.name}: {len(job_ids)} job(s) queued, one per "
-                     f"{run_all_label(engagement, module, subset)} target (jobs #{job_ids[0]} to #{job_ids[-1]})")
+                     f"{run_all_label(engagement, module, subset) or module.target_type} target (jobs #{job_ids[0]} to #{job_ids[-1]})")
     for job_id in job_ids:
         runner.enqueue(job_id)
     return {"job_ids": job_ids, "count": len(job_ids)}
@@ -1242,6 +1261,18 @@ def set_concurrency(value: int = Form(...), session: Session = Depends(get_sessi
     return {"value": value}
 
 
+@app.post("/settings/time-limit")
+def set_time_limit(value: int = Form(...), session: Session = Depends(get_session)):
+    """How long any job may run, in hours. 0 is no limit. Applies to jobs already running too."""
+    if value not in TIME_LIMITS:
+        return JSONResponse({"error": "Choose one of the listed limits"}, status_code=400)
+    settings.max_job_hours = value
+    set_app_setting(session, TIME_LIMIT_KEY, value)
+    log_activity(session, None, "job time limit changed", f"Jobs may run for {TIME_LIMITS[value].lower()}")
+    runner.kick()
+    return {"value": value}
+
+
 # For files from a job's folder: opened on their own (an SVG, say) they can't run anything or reach RunBook,
 # and the browser doesn't guess a different type for them.
 EVIDENCE_HEADERS = {"Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
@@ -1286,7 +1317,11 @@ def export_zip(engagement_id: int, request: Request, session: Session = Depends(
     """Everything about the engagement in one zip, with a SHA-256 manifest. ?evidence=0 leaves out raw evidence."""
     engagement = get_engagement(session, engagement_id)
     include = request.query_params.get("evidence", "1") != "0"
-    result = export.build_zip(session, engagement, include_evidence=include)
+    try:
+        result = export.build_zip(session, engagement, include_evidence=include)
+    except export.NotEnoughSpace as exc:
+        log_activity(session, engagement_id, "export failed", str(exc))
+        return RedirectResponse(f"/engagements/{engagement_id}/findings?export_error=space", status_code=303)
     log_activity(session, engagement_id, "evidence exported",
                  f"{result.filename}: {result.files} file(s){'' if include else ', raw evidence left out'}. "
                  f"SHA256SUMS sha256 {result.manifest_sha256}")
@@ -1396,7 +1431,7 @@ def settings_page(request: Request, session: Session = Depends(get_session)):
     tools, checked_at = toolcheck.check_tools()   # cached — don't re-run every check on each open
     progs = toolcheck.programs(tools)
     stale = backup.staleness(session)
-    return page(request, "settings.html", tab="settings",
+    return page(request, "settings.html", tab="settings", time_limits=TIME_LIMITS, max_job_hours=settings.max_job_hours,
                 max_concurrent=settings.max_concurrent_jobs, conc_options=concurrency_options(),
                 tool_ready=sum(1 for p in progs if p.state == "ok"), tool_total=len(progs),
                 tool_checked_at=datetime.fromtimestamp(checked_at),

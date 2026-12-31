@@ -47,6 +47,7 @@ h1 { font-size: 18px; font-weight: 600; margin: 0; }
 .small { font-size: 12px; }
 .mono { font-family: var(--mono); font-size: 12px; word-break: break-all; }
 .nowrap { white-space: nowrap; }
+.nowrap .wrap-text { white-space: normal; }
 .warn { color: var(--warning); }
 
 .pill { display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: var(--radius); white-space: nowrap; background: var(--neutral-bg); color: var(--text-2); }
@@ -203,6 +204,8 @@ input[type="checkbox"] { width: 16px; height: 16px; padding: 0; margin: 2px 0 0;
 .filters input[type=search] { width: 230px; }
 .toggle { font-size: 12px; color: var(--text-2); display: flex; gap: 5px; align-items: center; cursor: pointer; }
 .toggle input { margin: 0; }
+.alert label.toggle, .form-card .alert label.toggle { flex-direction: row; justify-content: flex-start; margin-top: 8px; color: inherit; font-weight: 600; }
+.alert .toggle input { width: auto; }
 
 .panel.highlight { outline: 2px solid var(--accent); outline-offset: -2px; transition: outline-color .3s; }
 
@@ -249,6 +252,17 @@ input[type="checkbox"] { width: 16px; height: 16px; padding: 0; margin: 2px 0 0;
 .col-pick { width: 40px; } .col-severity { width: 188px; } .col-triage { width: 180px; } .col-notes { width: 190px; } .col-evidence { width: 150px; }
 .findings td select { width: 100%; }
 .findings input[type="checkbox"] { margin-top: 6px; }
+/* Laptop windows beside another one: the finding keeps its width, and its controls go in a row beneath it */
+@media (min-width: 701px) and (max-width: 1100px) {
+  .table.findings { display: block; min-width: 0; }
+  .findings thead, .findings tbody { display: block; }
+  .findings thead tr, .findings tbody tr { display: grid; grid-template-columns: 40px 170px 1fr 1fr 1fr; border-bottom: 1px solid var(--border); }
+  .findings th, .findings tbody td { width: auto; border-bottom: none; min-width: 0; }
+  .findings tr > :nth-child(3) { grid-column: 3 / -1; }
+  .findings tr > :nth-child(4) { grid-column: 3; }
+  .findings thead tr > :nth-child(n+4) { display: none; }
+  .findings tbody td:nth-child(n+4) { padding-top: 0; }
+}
 .findings thead input[type="checkbox"] { margin-top: 0; }
 .finding-meta { margin-top: 2px; }
 select.severity option { background: var(--surface); color: var(--text); }
@@ -603,11 +617,15 @@ kbd { font-family: var(--mono); font-size: 12px; padding: 1px 6px; border: 1px s
 
 .hosthead a { display: inline-block; padding: 3px 2px; }
 .narrow-only { display: none; }
+/* Links that sit close together are at least 24 pixels high, so the right one can be hit */
+.table td a:not(.button), .finding-meta a, .hostjobs a { display: inline-flex; align-items: center; min-height: 24px; }
+@media (max-width: 1100px) {
+  .wide-only { display: none; }
+  .narrow-only { display: inline-block; }
+}
 
 /* Narrow screens: the less used top bar buttons go in a menu, and each table row becomes a card */
 @media (max-width: 700px) {
-  .wide-only { display: none; }
-  .narrow-only { display: inline-block; }
   .engagement-switch { max-width: 100%; }
   .page-top { position: static; }
   .findings-bar { position: static; }

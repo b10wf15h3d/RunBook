@@ -24,7 +24,7 @@
         {% elif p.status == 'ok' %}<span class="pill pill-ok">Logged in</span> <span class="muted small">checked {{ p.checked_at.strftime('%H:%M') }} · {{ p.status_detail }}</span>
         {% elif p.status == 'expired' %}<span class="pill pill-danger">Session expired</span> <span class="muted small">checked {{ p.checked_at.strftime('%H:%M') if p.checked_at else '' }} · {{ p.status_detail }}</span><div class="sub">Jobs using it are refused until you update the values{% if p.mode == 'burp' %} or Burp logs back in{% endif %}</div>
         {% elif p.status == 'error' %}<span class="pill pill-pending">Check failed</span> <span class="muted small">{{ p.status_detail }}</span>
-        {% else %}<span class="pill pill-neutral">Not checked yet</span>{% endif %}
+        {% else %}<span class="pill pill-neutral">Not checked yet</span>{% if p.status_detail %} <span class="muted small">{{ p.status_detail }}</span>{% endif %}{% endif %}
         <div class="sub">{% if p.check_url and p.interval %}Checked every {{ p.interval }} min during jobs{% elif p.check_url %}Checked before and after jobs{% endif %}{% if r.jobs %}{{ ' · ' if p.check_url }}Used by {{ r.jobs }} job{{ '' if r.jobs == 1 else 's' }}{% endif %}{% if r.excludes %} · never requests {{ r.excludes|join(', ') }}{% endif %}</div>
         {% if r.unusable and p.status != 'expired' and not p.cleared %}<div class="sub warn">{{ r.unusable }}</div>{% endif %}
         <div class="auth-check-result small" aria-live="polite"></div>

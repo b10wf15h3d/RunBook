@@ -9,6 +9,10 @@ Scope rules:
 - No DNS lookups are made: a hostname never matches an IP or network entry.
 A URL entry does NOT allow scanning the whole host. Add the hostname to scope if port scanning is allowed.
 
+Anything a tool could read as a different target than the one written here is refused: 203.0.113.10-20 (Nmap
+scans a range), 203.0.113.010 (octal to some tools), 127.1, and 203.0.113.5/24 (one address, or 256?). A range
+typed into an engagement's scope is turned into the networks that cover exactly it (expand_range).
+
 Jobs can also target a single service, written host:port (e.g. mail.example.com:25 or [2001:db8::1]:22).
 A service is in scope wherever its host would be: a hostname, IP or network entry, never a URL entry.
 Service targets are only accepted as job targets, not as scope entries.
@@ -27,6 +31,11 @@ _HOSTNAME_RE = re.compile(
     r"^(?=.{1,253}$)(?!-)[a-z0-9_-]{1,63}(?<!-)(\.(?!-)[a-z0-9_-]{1,63}(?<!-))*$"
 )
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+# The last label of a name can't be a number (RFC 1123, and no such top-level domain exists). Tools read such a
+# "name" as an address or a range: 127.1, 203.0.113.010, 0x7f.1 or Nmap's 203.0.113.10-20.
+_NUMERIC_LABEL_RE = re.compile(r"^(\d+(-\d+)?|0x[0-9a-f]*)$")
+_RANGE_RE = re.compile(r"^(?P<first>\d{1,3}(?:\.\d{1,3}){3})\s*[-\u2013]\s*(?P<last>\d{1,3}(?:\.\d{1,3}){3}|\d{1,3})$")
+WIDE_PREFIX = {4: 16, 6: 48}      # a network wider than this is confirmed before it's added to a scope
 
 
 class ScopeError(ValueError):
@@ -66,6 +75,9 @@ def _host_kind(host: str) -> tuple[str, str]:
         return "ip", str(ipaddress.ip_address(host))
     except ValueError:
         pass
+    if _NUMERIC_LABEL_RE.match(host.rsplit(".", 1)[-1]):
+        raise ScopeError(f"'{host}' looks like an IP address or range that tools would read in different ways. Write "
+                         "each address in full, or use CIDR for a network, e.g. 203.0.113.0/28")
     if _HOSTNAME_RE.match(host):
         return "host", host
     raise ScopeError(f"'{host}' is not a valid hostname or IP address")
@@ -124,6 +136,10 @@ def normalise(value: str) -> Target:
             network = ipaddress.ip_network(text, strict=False)
         except ValueError as exc:
             raise ScopeError(f"'{text}' is not a valid network (use CIDR, e.g. 203.0.113.0/28)") from exc
+        address = ipaddress.ip_address(text.split("/", 1)[0])
+        if address != network.network_address:      # one address, or the whole network it's in?
+            raise ScopeError(f"it isn't clear whether you mean one address or {network.num_addresses:,}. Use {network} "
+                             f"for the whole network, or {address} for the one address")
         if network.num_addresses == 1:
             return Target("ip", str(network.network_address))
         return Target("network", str(network))
@@ -133,6 +149,33 @@ def normalise(value: str) -> Target:
 
     kind, host = _host_kind(text)
     return Target(kind, host)
+
+
+def expand_range(text: str) -> list[str] | None:
+    """An IPv4 range, 203.0.113.10-20 or 203.0.113.10-203.0.113.20, as the fewest addresses and networks that
+    cover exactly it. None if the text isn't a range."""
+    match = _RANGE_RE.match(text.strip())
+    if not match:
+        return None
+    first, last = match["first"], match["last"]
+    if "." not in last:
+        last = first.rsplit(".", 1)[0] + "." + last
+    try:
+        start, end = ipaddress.IPv4Address(first), ipaddress.IPv4Address(last)
+    except ValueError as exc:
+        raise ScopeError(f"'{text}' is not a valid range of IP addresses") from exc
+    if end < start:
+        raise ScopeError(f"'{text}' ends before it starts")
+    return [str(net.network_address if net.num_addresses == 1 else net)
+            for net in ipaddress.summarize_address_range(start, end)]
+
+
+def is_wide(target: Target) -> bool:
+    """A network so large that a typing mistake is likelier than a real scope."""
+    if target.kind != "network":
+        return False
+    network = ipaddress.ip_network(target.host)
+    return network.prefixlen < WIDE_PREFIX[network.version]
 
 
 _SERVICE_RE = re.compile(r"^(?:\[(?P<v6>[0-9a-fA-F:.]+)\]|(?P<host>[^\s:/\[\]]+)):(?P<port>\d{1,5})$")

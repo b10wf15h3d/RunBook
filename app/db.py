@@ -22,6 +22,9 @@ log = logging.getLogger("runbook.db")
 # and overrides the config.toml boot default, so a choice made in the app survives a restart.
 CONCURRENCY_KEY = "max_concurrent_jobs"
 MAX_CONCURRENCY = 20   # a sane ceiling, whatever is asked for
+TIME_LIMIT_KEY = "max_job_hours"
+TIME_LIMITS = {0: "No limit", 1: "1 hour", 2: "2 hours", 4: "4 hours", 8: "8 hours", 12: "12 hours", 24: "24 hours",
+               48: "48 hours"}
 
 settings.database.parent.mkdir(parents=True, exist_ok=True)
 engine = create_engine(
@@ -230,5 +233,8 @@ def load_runtime_settings() -> None:
     at startup, after init_db()."""
     with session_scope() as session:
         stored = get_app_setting(session, CONCURRENCY_KEY)
+        limit = get_app_setting(session, TIME_LIMIT_KEY)
     if stored is not None:
         settings.max_concurrent_jobs = clamp_concurrency(stored)
+    if limit is not None and limit.isdigit() and int(limit) in TIME_LIMITS:
+        settings.max_job_hours = int(limit)

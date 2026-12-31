@@ -47,6 +47,7 @@ class Service(SQLModel, table=True):
     version: str = ""
     tls: bool = False
     url: str = ""            # set for web services
+    addresses: str = ""      # where Nmap found it, for a name with several addresses: "203.0.113.5, 203.0.113.6"
     method: str = ""         # Nmap's naming method: "probed" (service detection) or "table" (port number guess)
     in_scope: bool = False
     discovered_at: NaiveDatetime = Field(default_factory=datetime.now)
@@ -77,6 +78,7 @@ class Job(SQLModel, table=True):
     finished_at: NaiveDatetime | None = None
     folder: str = ""
     pid: int | None = None   # the running tool's process-group leader, while it runs (for orphan cleanup)
+    pid_started: str = ""    # when that process started, so a PID used again by another program isn't mistaken for it
     parse_status: str = ""   # ok, empty, failed
     summary: str = ""
     error: str = ""

@@ -23,8 +23,8 @@ from urllib.parse import quote, urlsplit
 from sqlmodel import Session, select
 
 from app.db import log_activity
-from app.models import AuthProfile, Engagement
-from app.scope import ScopeError, parse_target
+from app.models import AuthProfile, Engagement, ScopeEntry
+from app.scope import ScopeError, check_target, parse_target
 
 MODES = {"headers": "RunBook sends these headers", "burp": "Burp keeps the session"}
 CHECK_KINDS = {"contains": "has status 200 and contains", "status": "has status 200",
@@ -278,6 +278,16 @@ def run_check(profile: AuthProfile, proxy: str, with_headers: bool = True) -> Ch
     return CheckResult(ok, status, text, now)
 
 
+def check_refused(session: Session, engagement: Engagement, profile: AuthProfile) -> str:
+    """Why the logged-in check mustn't be sent now, or "": it's a request to the client like any other, so the
+    scope and the engagement's dates apply to it. Called before every run_check()."""
+    if not profile.check_url:
+        return ""
+    entries = session.exec(select(ScopeEntry).where(ScopeEntry.engagement_id == engagement.id)).all()
+    result = check_target(engagement, entries, profile.check_url)
+    return "" if result.allowed else result.reason
+
+
 def check_profile(session: Session, engagement: Engagement, profile: AuthProfile, compare: bool = False) -> dict:
     """The "Check session" button: check, save the result on the profile, log it. With compare, also
     request the page without the headers, to show the headers are what logs it in."""
@@ -286,6 +296,14 @@ def check_profile(session: Session, engagement: Engagement, profile: AuthProfile
     reason = unusable(profile, engagement, expired_too=False)
     if reason:
         return {"ok": None, "text": reason}
+    reason = check_refused(session, engagement, profile)
+    if reason:
+        if profile.status == "unchecked":
+            profile.status_detail = reason
+            session.add(profile)
+            session.commit()
+        log_activity(session, engagement.id, "auth session check refused", f"{profile.name}: {reason}")
+        return {"ok": None, "text": f"Not checked, and nothing was sent. {reason}", "status": profile.status}
     result = run_check(profile, engagement.proxy)
     profile.checked_at = result.at
     profile.status = {True: "ok", False: "expired", None: "error"}[result.ok]
